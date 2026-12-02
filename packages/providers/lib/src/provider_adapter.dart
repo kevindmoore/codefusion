@@ -1,0 +1,95 @@
+import 'dart:async';
+
+import 'package:core/core.dart';
+
+class ProviderTurnRequest {
+  const ProviderTurnRequest({
+    required this.conversationId,
+    required this.workingDirectory,
+    required this.prompt,
+    this.nativeSessionId,
+    this.model,
+    this.effort,
+    this.systemPromptAppend,
+    this.onPermissionRequest,
+  });
+
+  final String conversationId;
+  final String workingDirectory;
+  final String prompt;
+  final String? nativeSessionId;
+  final String? model;
+  final String? effort;
+  final String? systemPromptAppend;
+  final Future<bool> Function(
+    String requestId,
+    String toolName,
+    String description,
+  )?
+  onPermissionRequest;
+}
+
+abstract interface class AiProviderAdapter {
+  ProviderCapabilities get capabilities;
+
+  Future<bool> isAvailable();
+
+  Stream<AgentEvent> runTurn(ProviderTurnRequest request);
+
+  Future<void> cancel(String conversationId);
+}
+
+class ProviderRegistry {
+  final Map<ProviderKind, AiProviderAdapter> _adapters = {};
+
+  void register(AiProviderAdapter adapter) {
+    _adapters[adapter.capabilities.kind] = adapter;
+  }
+
+  AiProviderAdapter? get(ProviderKind kind) => _adapters[kind];
+
+  List<ProviderCapabilities> listCapabilities() =>
+      _adapters.values.map((a) => a.capabilities).toList();
+}
+
+class ContextHandoffBuilder {
+  static String buildHandoffPrompt({
+    required ProviderKind fromProvider,
+    required ProviderKind toProvider,
+    required String conversationTitle,
+    required List<String> recentMessages,
+    List<String> modifiedFiles = const [],
+    String? projectRules,
+  }) {
+    final buffer = StringBuffer()
+      ..writeln('# CodeFusion Provider Handoff')
+      ..writeln(
+        'Continuing conversation "$conversationTitle" (switched from ${fromProvider.name} to ${toProvider.name}).',
+      )
+      ..writeln();
+
+    if (projectRules != null && projectRules.trim().isNotEmpty) {
+      buffer
+        ..writeln('## Project Rules')
+        ..writeln(projectRules.trim())
+        ..writeln();
+    }
+
+    if (modifiedFiles.isNotEmpty) {
+      buffer
+        ..writeln('## Modified Files')
+        ..writeln(modifiedFiles.map((f) => '- $f').join('\n'))
+        ..writeln();
+    }
+
+    if (recentMessages.isNotEmpty) {
+      buffer
+        ..writeln('## Recent Context')
+        ..writeln(recentMessages.take(8).join('\n---\n'))
+        ..writeln();
+    }
+
+    buffer.writeln('Continue assisting with the active assignment.');
+    return buffer.toString();
+  }
+}

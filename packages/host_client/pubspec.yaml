@@ -1,0 +1,16 @@
+name: host_client
+description: Shared WebSocket client for CodeFusion Desktop and Mobile clients.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  core:
+    path: ../core
+  web_socket_channel: ^3.0.3
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.0

@@ -1,0 +1,437 @@
+import 'package:codefusion/features/git/syntax_highlighter.dart';
+import 'package:codefusion/features/home/state/workspace_store.dart';
+import 'package:core/core.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:signals/signals_flutter.dart';
+
+class GraphicalDiffViewer extends StatefulWidget {
+  const GraphicalDiffViewer({super.key, required this.store});
+
+  final WorkspaceStore store;
+
+  @override
+  State<GraphicalDiffViewer> createState() => _GraphicalDiffViewerState();
+}
+
+class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
+  bool _sideBySide = false;
+  final Set<int> _collapsedHunks = {};
+
+  Future<void> _promptComment(
+    BuildContext context,
+    String filePath,
+    int line,
+  ) async {
+    final controller = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Review Comment ($filePath:$line)'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            hintText: 'Enter review comment...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (text != null && text.isNotEmpty) {
+      widget.store.addReviewComment(
+        filePath: filePath,
+        lineNumber: line,
+        text: text,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SignalBuilder(
+      builder: (context) {
+        final filePath = widget.store.selectedChangedFilePath.value;
+        if (filePath == null) {
+          final baseline = widget.store.activeBaseline.value;
+          return Center(
+            child: Text(
+              baseline == null
+                  ? 'Select a Git project or click Review Changes to inspect diffs.'
+                  : 'No modified or untracked files since ${baseline.branch} (${baseline.baseSha.substring(0, 7)}).',
+            ),
+          );
+        }
+
+        final hunks =
+            widget.store.hunksByFile.value[filePath] ?? const <DiffHunk>[];
+        final isReviewed = widget.store.reviewedFilePaths.value.contains(
+          filePath,
+        );
+        final comments =
+            widget.store.reviewCommentsByFile.value[filePath] ??
+            const <ReviewComment>[];
+
+        return Column(
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    filePath,
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      IconButton(
+                        tooltip: 'Open in External Editor',
+                        icon: const Icon(Icons.open_in_new, size: 16),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => widget.store.openInExternalEditor(
+                          filePath,
+                          line: hunks.isNotEmpty ? hunks.first.newStart : 1,
+                        ),
+                      ),
+                      if (comments.isNotEmpty)
+                        FilledButton.tonalIcon(
+                          onPressed: () {
+                            final cid =
+                                widget.store.selectedConversationId.value;
+                            if (cid == null) return;
+                            final summary = comments
+                                .map(
+                                  (c) =>
+                                      '- $filePath:${c.lineNumber}: ${c.text}',
+                                )
+                                .join('\n');
+                            widget.store.sendMessage(
+                              cid,
+                              'Please address these review comments:\n$summary',
+                            );
+                          },
+                          icon: const Icon(Icons.send, size: 14),
+                          label: Text(
+                            'Send (${comments.length})',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ),
+                      FilterChip(
+                        label: Text(
+                          isReviewed ? 'Reviewed' : 'Mark Reviewed',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        selected: isReviewed,
+                        onSelected: (_) =>
+                            widget.store.toggleFileReviewed(filePath),
+                      ),
+                      SegmentedButton<bool>(
+                        style: ButtonStyle(
+                          visualDensity: VisualDensity.compact,
+                          textStyle: WidgetStateProperty.all(
+                            const TextStyle(fontSize: 11),
+                          ),
+                        ),
+                        segments: const [
+                          ButtonSegment(value: false, label: Text('Inline')),
+                          ButtonSegment(
+                            value: true,
+                            label: Text('Side-by-Side'),
+                          ),
+                        ],
+                        selected: {_sideBySide},
+                        onSelectionChanged: (s) =>
+                            setState(() => _sideBySide = s.first),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            if (hunks.isEmpty)
+              const Expanded(
+                child: Center(
+                  child: Text('No diff hunks available for this file.'),
+                ),
+              )
+            else
+              Expanded(
+                child: ListView.builder(
+                  itemCount: hunks.length,
+                  itemBuilder: (context, hunkIdx) {
+                    final hunk = hunks[hunkIdx];
+                    final isCollapsed = _collapsedHunks.contains(hunkIdx);
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        InkWell(
+                          onTap: () => setState(() {
+                            if (isCollapsed) {
+                              _collapsedHunks.remove(hunkIdx);
+                            } else {
+                              _collapsedHunks.add(hunkIdx);
+                            }
+                          }),
+                          child: Container(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .surfaceContainerHighest,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  isCollapsed
+                                      ? Icons.chevron_right
+                                      : Icons.expand_more,
+                                  size: 14,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    hunk.header,
+                                    style: const TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ),
+                                TextButton.icon(
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                    ),
+                                  ),
+                                  onPressed: () =>
+                                      widget.store.stageHunk(filePath, hunk),
+                                  icon: const Icon(Icons.add_task, size: 14),
+                                  label: const Text(
+                                    'Stage Section',
+                                    style: TextStyle(fontSize: 11),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (!isCollapsed)
+                          if (_sideBySide)
+                            ...hunk.lines.map(
+                              (l) => _buildSideBySideRow(
+                                context,
+                                filePath,
+                                l,
+                                comments,
+                              ),
+                            )
+                          else
+                            ...hunk.lines.map(
+                              (l) => _buildInlineRow(
+                                context,
+                                filePath,
+                                l,
+                                comments,
+                              ),
+                            ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildInlineRow(
+    BuildContext context,
+    String filePath,
+    DiffLine line,
+    List<ReviewComment> comments,
+  ) {
+    final bg = switch (line.kind) {
+      DiffLineKind.add => Colors.green.withValues(alpha: 0.18),
+      DiffLineKind.delete => Colors.red.withValues(alpha: 0.18),
+      DiffLineKind.context => Colors.transparent,
+    };
+    final prefix = switch (line.kind) {
+      DiffLineKind.add => '+',
+      DiffLineKind.delete => '-',
+      DiffLineKind.context => ' ',
+    };
+    final targetLine = line.newLineNumber ?? line.oldLineNumber;
+    final lineComments = targetLine == null
+        ? const <ReviewComment>[]
+        : comments.where((c) => c.lineNumber == targetLine).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          onTap: targetLine == null
+              ? null
+              : () => _promptComment(context, filePath, targetLine),
+          child: Container(
+            color: bg,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 36,
+                  child: Text(
+                    line.oldLineNumber?.toString() ?? '',
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      color: Colors.grey,
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 36,
+                  child: Text(
+                    line.newLineNumber?.toString() ?? '',
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      color: Colors.grey,
+                    ),
+                  ),
+                ),
+                Text(
+                  prefix,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: SelectableText.rich(
+                      CodeSyntaxHighlighter.instance.highlightLine(
+                        line.content,
+                        filePath: filePath,
+                        isDark: Theme.of(context).brightness == Brightness.dark,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        for (final c in lineComments)
+          Container(
+            margin: const EdgeInsets.only(
+              left: 72,
+              right: 12,
+              top: 2,
+              bottom: 2,
+            ),
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.secondaryContainer,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              'Comment (L${c.lineNumber}): ${c.text}',
+              style: const TextStyle(fontSize: 11),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildSideBySideRow(
+    BuildContext context,
+    String filePath,
+    DiffLine line,
+    List<ReviewComment> comments,
+  ) {
+    final isDel = line.kind == DiffLineKind.delete;
+    final isAdd = line.kind == DiffLineKind.add;
+    final targetLine = line.newLineNumber ?? line.oldLineNumber;
+    final lineComments = targetLine == null
+        ? const <ReviewComment>[]
+        : comments.where((c) => c.lineNumber == targetLine).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Container(
+                color: isDel
+                    ? Colors.red.withValues(alpha: 0.18)
+                    : Colors.transparent,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                child: Text(
+                  isAdd ? '' : '${line.oldLineNumber ?? ''}  ${line.content}',
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+            const VerticalDivider(width: 1),
+            Expanded(
+              child: Container(
+                color: isAdd
+                    ? Colors.green.withValues(alpha: 0.18)
+                    : Colors.transparent,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                child: Text(
+                  isDel ? '' : '${line.newLineNumber ?? ''}  ${line.content}',
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+          ],
+        ),
+        for (final c in lineComments)
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.secondaryContainer,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              'Comment (L${c.lineNumber}): ${c.text}',
+              style: const TextStyle(fontSize: 11),
+            ),
+          ),
+      ],
+    );
+  }
+}

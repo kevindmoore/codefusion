@@ -1,0 +1,16 @@
+name: connectivity
+description: Secure pairing offers and X25519 + ChaCha20-Poly1305 E2EE channel for CodeFusion Host and Mobile.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  core:
+    path: ../core
+  cryptography: ^2.9.0
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.0

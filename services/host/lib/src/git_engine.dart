@@ -1,0 +1,446 @@
+import 'dart:io';
+
+import 'package:core/core.dart';
+
+class GitEngine {
+  Future<ProcessResult> _git(String dir, List<String> args) {
+    return Process.run('git', args, workingDirectory: dir, runInShell: false);
+  }
+
+  static const _emptyTreeSha = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
+  Future<GitBaseline> captureBaseline({
+    required String assignmentId,
+    required String repositoryDir,
+    required String executionDir,
+    String? worktreePath,
+  }) async {
+    final shaRes = await _git(executionDir, ['rev-parse', 'HEAD']);
+    if (shaRes.exitCode != 0) {
+      final insideRes = await _git(executionDir, [
+        'rev-parse',
+        '--is-inside-work-tree',
+      ]);
+      if (insideRes.exitCode != 0 ||
+          (insideRes.stdout as String).trim() != 'true') {
+        throw StateError('git rev-parse HEAD failed: ${shaRes.stderr}');
+      }
+      final symRes = await _git(executionDir, [
+        'symbolic-ref',
+        '--short',
+        'HEAD',
+      ]);
+      final branch = symRes.exitCode == 0
+          ? (symRes.stdout as String).trim()
+          : 'main';
+      return GitBaseline(
+        assignmentId: assignmentId,
+        repositoryDir: repositoryDir,
+        executionDir: executionDir,
+        branch: branch.isEmpty ? 'main' : branch,
+        baseSha: _emptyTreeSha,
+        worktreePath: worktreePath,
+        capturedAt: DateTime.now().toUtc(),
+      );
+    }
+    final branchRes = await _git(executionDir, [
+      'rev-parse',
+      '--abbrev-ref',
+      'HEAD',
+    ]);
+    final currentBranch = (branchRes.stdout as String).trim();
+    var baseSha = (shaRes.stdout as String).trim();
+
+    // If this directory is a linked worktree (or non-main branch), compare against
+    // the merge-base with the main worktree / main branch so committed worktree
+    // changes are immediately visible in Review Changes.
+    final worktrees = await listWorktrees(executionDir);
+    final mainWorktree = worktrees.isNotEmpty ? worktrees.first : null;
+    final mainBranch = mainWorktree?.branch;
+    final targetRef = (mainBranch != null && mainBranch != currentBranch)
+        ? mainBranch
+        : (currentBranch != 'main' && currentBranch != 'master'
+              ? 'main'
+              : null);
+
+    if (targetRef != null) {
+      final mergeBase = await _git(executionDir, [
+        'merge-base',
+        'HEAD',
+        targetRef,
+      ]);
+      if (mergeBase.exitCode == 0) {
+        final candidate = (mergeBase.stdout as String).trim();
+        if (candidate.isNotEmpty) {
+          baseSha = candidate;
+        }
+      } else if (mainWorktree != null && mainWorktree.headSha.isNotEmpty) {
+        final fallbackBase = await _git(executionDir, [
+          'merge-base',
+          'HEAD',
+          mainWorktree.headSha,
+        ]);
+        if (fallbackBase.exitCode == 0 &&
+            (fallbackBase.stdout as String).trim().isNotEmpty) {
+          baseSha = (fallbackBase.stdout as String).trim();
+        }
+      }
+    }
+
+    return GitBaseline(
+      assignmentId: assignmentId,
+      repositoryDir: mainWorktree?.path ?? repositoryDir,
+      executionDir: executionDir,
+      branch: currentBranch,
+      baseSha: baseSha,
+      worktreePath:
+          worktreePath ??
+          (mainWorktree != null && mainWorktree.path != executionDir
+              ? executionDir
+              : null),
+      capturedAt: DateTime.now().toUtc(),
+    );
+  }
+
+  Future<List<GitWorktreeInfo>> listWorktrees(String repoDir) async {
+    final res = await _git(repoDir, ['worktree', 'list', '--porcelain']);
+    if (res.exitCode != 0) {
+      throw StateError('git worktree list failed: ${res.stderr}');
+    }
+    final blocks = (res.stdout as String).trim().split('\n\n');
+    final out = <GitWorktreeInfo>[];
+    for (var i = 0; i < blocks.length; i++) {
+      String? path;
+      String? head;
+      String? branch;
+      for (final line in blocks[i].split('\n')) {
+        if (line.startsWith('worktree ')) path = line.substring(9).trim();
+        if (line.startsWith('HEAD ')) head = line.substring(5).trim();
+        if (line.startsWith('branch ')) {
+          branch = line.substring(7).replaceFirst('refs/heads/', '').trim();
+        }
+      }
+      if (path != null && head != null) {
+        out.add(
+          GitWorktreeInfo(
+            path: path,
+            headSha: head,
+            branch: branch,
+            isMain: i == 0,
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  Future<List<GitChangedFile>> getChangedFiles(
+    String executionDir,
+    String baseSha,
+  ) async {
+    final numstat = await _git(executionDir, ['diff', '--numstat', baseSha]);
+    final status = await _git(executionDir, ['diff', '--name-status', baseSha]);
+    if (numstat.exitCode != 0 || status.exitCode != 0) {
+      throw StateError('git diff failed: ${numstat.stderr} ${status.stderr}');
+    }
+    final statusMap = <String, String>{};
+    for (final line in (status.stdout as String).split('\n')) {
+      if (line.trim().isEmpty) continue;
+      final parts = line.split('\t');
+      if (parts.length >= 2) {
+        statusMap[parts.last.trim()] = parts.first.trim().substring(0, 1);
+      }
+    }
+    final files = <GitChangedFile>[];
+    for (final line in (numstat.stdout as String).split('\n')) {
+      if (line.trim().isEmpty) continue;
+      final parts = line.split('\t');
+      if (parts.length >= 3) {
+        final path = parts[2].trim();
+        files.add(
+          GitChangedFile(
+            path: path,
+            status: statusMap[path] ?? 'M',
+            additions: int.tryParse(parts[0]) ?? 0,
+            deletions: int.tryParse(parts[1]) ?? 0,
+          ),
+        );
+      }
+    }
+
+    // Include untracked files so newly created files appear immediately in Review Changes.
+    final untrackedRes = await _git(executionDir, [
+      'ls-files',
+      '--others',
+      '--exclude-standard',
+    ]);
+    if (untrackedRes.exitCode == 0) {
+      for (final line in (untrackedRes.stdout as String).split('\n')) {
+        final path = line.trim();
+        if (path.isEmpty || statusMap.containsKey(path)) continue;
+        final file = File('$executionDir/$path');
+        var lineCount = 0;
+        if (file.existsSync()) {
+          try {
+            lineCount = file.readAsLinesSync().length;
+          } catch (_) {
+            // Binary or non-UTF8 untracked files should still appear in the list.
+            lineCount = 0;
+          }
+        }
+        files.add(
+          GitChangedFile(
+            path: path,
+            status: '?',
+            additions: lineCount,
+            deletions: 0,
+          ),
+        );
+      }
+    }
+    return files;
+  }
+
+  Future<List<Map<String, String>>> getRecentCommits(
+    String executionDir, {
+    int limit = 25,
+  }) async {
+    final res = await _git(executionDir, [
+      'log',
+      '-n',
+      '$limit',
+      '--pretty=format:%h\t%an\t%ar\t%s',
+    ]);
+    if (res.exitCode != 0) return const [];
+    final out = <Map<String, String>>[];
+    for (final line in (res.stdout as String).split('\n')) {
+      final parts = line.split('\t');
+      if (parts.length >= 4) {
+        out.add({
+          'sha': parts[0],
+          'author': parts[1],
+          'date': parts[2],
+          'message': parts.sublist(3).join('\t'),
+        });
+      }
+    }
+    return out;
+  }
+
+  Future<GitWorktreeInfo> createWorktree({
+    required String repoDir,
+    required String branchName,
+    required String targetPath,
+  }) async {
+    final res = await _git(repoDir, [
+      'worktree',
+      'add',
+      '-b',
+      branchName,
+      targetPath,
+    ]);
+    if (res.exitCode != 0) {
+      throw StateError('git worktree add failed: ${res.stderr}');
+    }
+    final list = await listWorktrees(repoDir);
+    return list.firstWhere(
+      (w) => w.path == targetPath || w.branch == branchName,
+      orElse: () =>
+          GitWorktreeInfo(path: targetPath, headSha: '', branch: branchName),
+    );
+  }
+
+  Future<void> removeWorktree({
+    required String repoDir,
+    required String worktreePath,
+  }) async {
+    final res = await _git(repoDir, ['worktree', 'remove', worktreePath]);
+    if (res.exitCode != 0) {
+      throw StateError('git worktree remove failed: ${res.stderr}');
+    }
+  }
+
+  Future<List<DiffHunk>> getFileDiff(
+    String executionDir,
+    String baseSha,
+    String filePath,
+  ) async {
+    final res = await _git(executionDir, [
+      'diff',
+      '-U3',
+      baseSha,
+      '--',
+      filePath,
+    ]);
+    if (res.exitCode != 0) {
+      throw StateError('git diff file failed: ${res.stderr}');
+    }
+    final raw = res.stdout as String;
+    if (raw.trim().isNotEmpty) {
+      return parseUnifiedDiff(raw);
+    }
+
+    // Fallback for untracked files: diff against /dev/null.
+    final untrackedFile = File('$executionDir/$filePath');
+    if (untrackedFile.existsSync()) {
+      final noIndex = await _git(executionDir, [
+        'diff',
+        '--no-index',
+        '--',
+        '/dev/null',
+        filePath,
+      ]);
+      if ((noIndex.stdout as String).trim().isNotEmpty) {
+        return parseUnifiedDiff(noIndex.stdout as String);
+      }
+    }
+    return const [];
+  }
+
+  static List<DiffHunk> parseUnifiedDiff(String rawDiff) {
+    final hunks = <DiffHunk>[];
+    final headerRegex = RegExp(
+      r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$',
+    );
+    DiffHunk? current;
+    var lines = <DiffLine>[];
+    var oldLine = 0;
+    var newLine = 0;
+
+    for (final raw in rawDiff.split('\n')) {
+      final m = headerRegex.firstMatch(raw);
+      if (m != null) {
+        if (current != null) hunks.add(current.copyWith(lines: lines));
+        final oldStart = int.parse(m.group(1)!);
+        final oldCount = int.tryParse(m.group(2) ?? '1') ?? 1;
+        final newStart = int.parse(m.group(3)!);
+        final newCount = int.tryParse(m.group(4) ?? '1') ?? 1;
+        oldLine = oldStart;
+        newLine = newStart;
+        lines = [];
+        current = DiffHunk(
+          header: raw,
+          oldStart: oldStart,
+          oldCount: oldCount,
+          newStart: newStart,
+          newCount: newCount,
+        );
+        continue;
+      }
+      if (current == null) continue;
+      if (raw.startsWith('+') && !raw.startsWith('+++')) {
+        lines.add(
+          DiffLine(
+            kind: DiffLineKind.add,
+            content: raw.substring(1),
+            newLineNumber: newLine++,
+          ),
+        );
+      } else if (raw.startsWith('-') && !raw.startsWith('---')) {
+        lines.add(
+          DiffLine(
+            kind: DiffLineKind.delete,
+            content: raw.substring(1),
+            oldLineNumber: oldLine++,
+          ),
+        );
+      } else if (raw.startsWith(' ')) {
+        lines.add(
+          DiffLine(
+            kind: DiffLineKind.context,
+            content: raw.substring(1),
+            oldLineNumber: oldLine++,
+            newLineNumber: newLine++,
+          ),
+        );
+      }
+    }
+    if (current != null) hunks.add(current.copyWith(lines: lines));
+    return hunks;
+  }
+
+  Future<void> stageFiles(String dir, List<String> paths) async {
+    final args = paths.isEmpty ? ['add', '-A'] : ['add', '--', ...paths];
+    final res = await _git(dir, args);
+    if (res.exitCode != 0) {
+      throw StateError('git add failed: ${res.stderr}');
+    }
+  }
+
+  Future<void> unstageFiles(String dir, List<String> paths) async {
+    final hasHead =
+        (await _git(dir, ['rev-parse', '--verify', 'HEAD'])).exitCode == 0;
+    final args = hasHead
+        ? (paths.isEmpty
+              ? ['reset', 'HEAD']
+              : ['reset', 'HEAD', '--', ...paths])
+        : (paths.isEmpty
+              ? ['rm', '--cached', '-r', '.']
+              : ['rm', '--cached', '-r', '--', ...paths]);
+    final res = await _git(dir, args);
+    if (res.exitCode != 0) {
+      throw StateError('git unstage failed: ${res.stderr}');
+    }
+  }
+
+  Future<List<String>> listStagedPaths(String dir) async {
+    final res = await _git(dir, ['diff', '--cached', '--name-only']);
+    if (res.exitCode != 0) return const [];
+    return (res.stdout as String)
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+  }
+
+  Future<void> stageHunk(String dir, String filePath, DiffHunk hunk) async {
+    final tracked =
+        (await _git(dir, [
+          'ls-files',
+          '--error-unmatch',
+          '--',
+          filePath,
+        ])).exitCode ==
+        0;
+    if (!tracked) {
+      await stageFiles(dir, [filePath]);
+      return;
+    }
+    final buf = StringBuffer()
+      ..writeln('--- a/$filePath')
+      ..writeln('+++ b/$filePath')
+      ..writeln(hunk.header);
+    for (final line in hunk.lines) {
+      final prefix = switch (line.kind) {
+        DiffLineKind.add => '+',
+        DiffLineKind.delete => '-',
+        DiffLineKind.context => ' ',
+      };
+      buf.writeln('$prefix${line.content}');
+    }
+    final proc = await Process.start(
+      'git',
+      ['apply', '--cached', '--unidiff-zero', '-'],
+      workingDirectory: dir,
+      runInShell: false,
+    );
+    proc.stdin.write(buf.toString());
+    await proc.stdin.close();
+    final err = await proc.stderr
+        .transform(const SystemEncoding().decoder)
+        .join();
+    final code = await proc.exitCode;
+    if (code != 0) {
+      throw StateError('git apply --cached failed: $err');
+    }
+  }
+
+  Future<String> commit(String dir, String message) async {
+    final res = await _git(dir, ['commit', '-m', message]);
+    if (res.exitCode != 0) {
+      throw StateError('git commit failed: ${res.stderr}');
+    }
+    final sha = await _git(dir, ['rev-parse', '--short', 'HEAD']);
+    return (sha.stdout as String).trim();
+  }
+}

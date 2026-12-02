@@ -1,0 +1,27 @@
+name: codefusion_mobile
+description: Lightweight Flutter mobile remote-control client for CodeFusion Host.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  signals: ^7.1.0
+  core:
+    path: ../../packages/core
+  host_client:
+    path: ../../packages/host_client
+  connectivity:
+    path: ../../packages/connectivity
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

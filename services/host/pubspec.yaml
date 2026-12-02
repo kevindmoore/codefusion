@@ -1,0 +1,31 @@
+name: codefusion_host
+description: Persistent CodeFusion Host daemon service.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  connectivity:
+    path: ../../packages/connectivity
+  core:
+    path: ../../packages/core
+  drift: ^2.32.0
+  intelligence:
+    path: ../../packages/intelligence
+  path: ^1.9.1
+  persistence:
+    path: ../../packages/persistence
+  providers:
+    path: ../../packages/providers
+  shelf: ^1.4.3
+  shelf_web_socket: ^3.0.0
+  sqlite3: ^3.9.2
+  web_socket_channel: ^3.0.3
+
+dev_dependencies:
+  host_client:
+    path: ../../packages/host_client
+  lints: ^6.0.0
+  test: ^1.25.0
