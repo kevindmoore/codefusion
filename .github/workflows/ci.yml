@@ -1,0 +1,58 @@
+name: CodeFusion CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  dart-packages:
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        package:
+          - packages/core
+          - packages/persistence
+          - packages/providers
+          - packages/intelligence
+          - packages/connectivity
+          - packages/host_client
+          - services/host
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: '3.14.0'
+      - name: Install dependencies
+        working-directory: ${{ matrix.package }}
+        run: dart pub get
+      - name: Analyze
+        working-directory: ${{ matrix.package }}
+        run: dart analyze
+      - name: Test
+        working-directory: ${{ matrix.package }}
+        run: |
+          if [ -d "${{ matrix.package }}/test" ]; then
+            dart test
+          fi
+
+  flutter-apps:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+      - name: Desktop Analyze & Test
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+      - name: Mobile Analyze & Test
+        working-directory: apps/mobile
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
