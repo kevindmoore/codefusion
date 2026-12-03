@@ -113,4 +113,59 @@ extension WorkspaceAgentEvents on WorkspaceStore {
       cid: current,
     };
   }
+
+  void handleAgentError(Map<String, Object?> payload) {
+    final cid = payload['conversationId'] as String?;
+    final message = (payload['message'] as String?)?.trim();
+    if (cid == null || message == null || message.isEmpty) return;
+
+    final now = DateTime.now().toUtc();
+    final id =
+        (payload['id'] as String?) ?? 'err-${now.microsecondsSinceEpoch}';
+    final createdAt =
+        DateTime.tryParse(payload['createdAt'] as String? ?? '') ?? now;
+    final current =
+        errorsByConversation.value[cid] ?? const <ConversationError>[];
+    if (current.any((e) => e.id == id)) return;
+
+    errorsByConversation.value = {
+      ...errorsByConversation.value,
+      cid: [
+        ...current,
+        ConversationError(
+          id: id,
+          conversationId: cid,
+          title: (payload['title'] as String?) ?? 'Execution error',
+          message: message,
+          toolName: payload['toolName'] as String?,
+          toolInput: payload['toolInput'] as String?,
+          createdAt: createdAt,
+        ),
+      ],
+    };
+  }
+
+  void dismissConversationError(String conversationId, String errorId) {
+    final current =
+        errorsByConversation.value[conversationId] ??
+        const <ConversationError>[];
+    final next = current.where((e) => e.id != errorId).toList();
+    final updated = Map<String, List<ConversationError>>.from(
+      errorsByConversation.value,
+    );
+    if (next.isEmpty) {
+      updated.remove(conversationId);
+    } else {
+      updated[conversationId] = next;
+    }
+    errorsByConversation.value = updated;
+  }
+
+  void clearConversationErrors(String conversationId) {
+    if (!errorsByConversation.value.containsKey(conversationId)) return;
+    final updated = Map<String, List<ConversationError>>.from(
+      errorsByConversation.value,
+    )..remove(conversationId);
+    errorsByConversation.value = updated;
+  }
 }

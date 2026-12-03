@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:codefusion/features/home/state/chat_entry.dart';
+import 'package:codefusion/features/home/state/conversation_error.dart';
 import 'package:codefusion/features/home/state/git_comparison_mode.dart';
 import 'package:codefusion/features/home/state/pending_permission.dart';
 import 'package:codefusion/features/home/state/review_comment.dart';
 import 'package:codefusion/features/home/state/workspace_agent_events.dart';
+import 'package:codefusion/features/home/state/workspace_sync_events.dart';
 import 'package:codefusion/features/home/state/workspace_git_actions.dart';
 import 'package:codefusion/features/home/state/workspace_runner_actions.dart';
 import 'package:core/core.dart';
@@ -13,6 +15,7 @@ import 'package:host_client/host_client.dart';
 import 'package:signals/signals_flutter.dart';
 
 export 'chat_entry.dart';
+export 'conversation_error.dart';
 export 'git_comparison_mode.dart';
 export 'pending_permission.dart';
 export 'review_comment.dart';
@@ -35,11 +38,17 @@ class WorkspaceStore {
 
   final conversationsByProject = signal<Map<String, List<Conversation>>>({});
   final selectedConversationId = signal<String?>(null);
+
+  /// Bumped only when the user opens or creates a conversation, never on
+  /// automatic reselection (startup, project switch); the phone layout
+  /// follows it to the Chat tab.
+  final conversationOpenRequests = signal<int>(0);
   final showHiddenConversations = signal<bool>(false);
   final showArchivedConversations = signal<bool>(false);
   final providerFilter = signal<ProviderKind?>(null);
 
   final messagesByConversation = signal<Map<String, List<ChatEntry>>>({});
+  final errorsByConversation = signal<Map<String, List<ConversationError>>>({});
   final pendingPermissions = signal<List<PendingPermission>>([]);
   final autoApproveConversations = signal<Set<String>>({});
   final isDarkTheme = signal<bool>(true);
@@ -56,6 +65,9 @@ class WorkspaceStore {
   final hunksByFile = signal<Map<String, List<DiffHunk>>>({});
   final reviewedFilePaths = signal<Set<String>>({});
   final stagedFilePaths = signal<Set<String>>({});
+  final changedFilesTreeMode = signal<bool>(true);
+  final collapsedChangedDirs = signal<Set<String>>({});
+  final collapsedStagedDirs = signal<Set<String>>({});
   final commitDraftMessage = signal<String>('');
   final reviewCommentsByFile = signal<Map<String, List<ReviewComment>>>({});
 
@@ -164,8 +176,11 @@ class WorkspaceStore {
   }
 
   void _onHostEvent(HostEnvelope env) {
+    if (applySyncEvent(env)) return;
     if (env.method == HostMethods.eventAgentDelta) {
       handleAgentDelta(env.payload);
+    } else if (env.method == HostMethods.eventAgentError) {
+      handleAgentError(env.payload);
     } else if (env.method == HostMethods.eventPermissionRequested) {
       final reqId = env.payload['requestId'] as String;
       final cid = env.payload['conversationId'] as String;
@@ -274,6 +289,12 @@ class WorkspaceStore {
     }
   }
 
+  /// The user picked [conversationId]: select it and show it.
+  Future<void> openConversation(String conversationId) {
+    conversationOpenRequests.value++;
+    return selectConversation(conversationId);
+  }
+
   Future<void> selectConversation(String conversationId) async {
     selectedConversationId.value = conversationId;
     if (!client.isConnected) return;
@@ -328,13 +349,9 @@ class WorkspaceStore {
             createdAt: now,
             updatedAt: now,
           );
-    final existing =
-        conversationsByProject.value[projectId] ?? const <Conversation>[];
-    conversationsByProject.value = {
-      ...conversationsByProject.value,
-      projectId: [conv, ...existing],
-    };
+    upsertConversation(conv);
     selectedConversationId.value = conv.id;
+    conversationOpenRequests.value++;
     return conv;
   }
 
@@ -342,15 +359,7 @@ class WorkspaceStore {
     final saved = client.isConnected
         ? await client.updateConversation(updated)
         : updated;
-    final list =
-        conversationsByProject.value[saved.projectId] ?? const <Conversation>[];
-    conversationsByProject.value = {
-      ...conversationsByProject.value,
-      saved.projectId: [
-        for (final c in list)
-          if (c.id == saved.id) saved else c,
-      ],
-    };
+    upsertConversation(saved);
   }
 
   Future<void> deleteConversation(
@@ -360,16 +369,7 @@ class WorkspaceStore {
     if (client.isConnected) {
       await client.deleteConversation(conversationId);
     }
-    final list =
-        conversationsByProject.value[projectId] ?? const <Conversation>[];
-    conversationsByProject.value = {
-      ...conversationsByProject.value,
-      projectId: list.where((c) => c.id != conversationId).toList(),
-    };
-    if (selectedConversationId.value == conversationId) {
-      final next = visibleConversationsFor(projectId);
-      selectedConversationId.value = next.isNotEmpty ? next.first.id : null;
-    }
+    removeConversation(conversationId);
   }
 
   Future<void> sendMessage(String conversationId, String text) async {
@@ -487,7 +487,7 @@ class WorkspaceStore {
       }
       _fsDebounce?.cancel();
       _fsDebounce = Timer(const Duration(milliseconds: 450), () {
-        unawaited(refreshChangedFiles());
+        unawaited(refreshChangedFiles(forceBaseline: path.contains('/.git/')));
       });
     }, onError: (_) {});
   }

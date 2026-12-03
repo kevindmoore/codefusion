@@ -1,5 +1,6 @@
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
+import 'package:host_client/host_client.dart';
 
 extension WorkspaceRunnerAndMemoryActions on WorkspaceStore {
   Future<void> saveRunner(RunnerConfig runner) async {

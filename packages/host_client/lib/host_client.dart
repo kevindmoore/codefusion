@@ -5,11 +5,17 @@ import 'package:core/core.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 export 'src/host_client_git_actions.dart';
+export 'src/host_client_intelligence_actions.dart';
+export 'src/host_client_pairing_actions.dart';
 
 class HostClient {
-  HostClient(this.uri);
+  HostClient(this.uri, {this.accessToken});
 
-  final Uri uri;
+  Uri uri;
+
+  /// Sent as the first request on every connection when set. Takes effect on
+  /// the next [connect].
+  String? accessToken;
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _sub;
   int _reqCounter = 0;
@@ -22,7 +28,35 @@ class HostClient {
   int get lastSeenSeq => _lastSeenSeq;
   bool get isConnected => _channel != null;
 
+  /// Updates the target WebSocket endpoint and resets any active connection.
+  Future<void> setUri(Uri nextUri) async {
+    if (uri == nextUri && isConnected) return;
+    await _sub?.cancel();
+    _sub = null;
+    await _channel?.sink.close();
+    _channel = null;
+    uri = nextUri;
+  }
+
+  /// True when [target] keeps the session (access token, prompts, code)
+  /// off the network in clear text: `wss://`, or `ws://` to this machine.
+  static bool isSecureTransport(Uri target) {
+    if (target.scheme == 'wss') return true;
+    if (target.scheme != 'ws') return false;
+    final host = target.host.toLowerCase();
+    return host == 'localhost' ||
+        host == '::1' ||
+        host == '[::1]' ||
+        RegExp(r'^127(\.\d{1,3}){3}$').hasMatch(host);
+  }
+
   Future<void> connect({bool resumeEvents = false}) async {
+    if (!isSecureTransport(uri)) {
+      throw StateError(
+        'Refusing unencrypted connection to $uri. '
+        'Remote Hosts must use wss:// (TLS).',
+      );
+    }
     final channel = WebSocketChannel.connect(uri);
     await channel.ready;
     _channel = channel;
@@ -52,16 +86,44 @@ class HostClient {
           }
         }
       },
-      onDone: () {
-        _channel = null;
-      },
-      onError: (_) {
-        _channel = null;
-      },
+      onDone: () => _closed(channel),
+      onError: (_) => _closed(channel),
     );
+
+    // Prove the connection is usable before reporting success: authenticate
+    // when we hold a token, otherwise ping so an auth-enforcing Host answers
+    // "Authentication required" here rather than on some later call.
+    try {
+      final token = accessToken?.trim();
+      if (token != null && token.isNotEmpty) {
+        await request(HostMethods.hostAuthenticate, {'token': token});
+      } else {
+        await request(HostMethods.hostPing);
+      }
+    } catch (_) {
+      await disconnect();
+      rethrow;
+    }
 
     if (resumeEvents && _lastSeenSeq > 0) {
       await request(HostMethods.eventsResume, {'afterSeq': _lastSeenSeq});
+    }
+  }
+
+  /// Fails every in-flight request so callers never wait on a dead socket.
+  void _closed(WebSocketChannel channel) {
+    if (!identical(_channel, channel)) return;
+    _channel = null;
+    _failPending();
+  }
+
+  void _failPending() {
+    final pending = _pending.values.toList();
+    _pending.clear();
+    for (final completer in pending) {
+      if (!completer.isCompleted) {
+        completer.completeError(StateError('Connection to Host closed'));
+      }
     }
   }
 
@@ -85,6 +147,19 @@ class HostClient {
     );
     channel.sink.add(jsonEncode(env.toJson()));
     return completer.future;
+  }
+
+  /// Reads the tail of the Host's own log file through the Host, so clients
+  /// never need filesystem access to the Host's data directory.
+  Future<({String? path, bool exists, List<String> lines})> tailHostLog({
+    int maxLines = 400,
+  }) async {
+    final res = await request(HostMethods.hostLogTail, {'maxLines': maxLines});
+    return (
+      path: res['path'] as String?,
+      exists: res['exists'] == true,
+      lines: (res['lines'] as List? ?? const []).cast<String>(),
+    );
   }
 
   Future<List<Project>> listProjects() async {
@@ -252,34 +327,6 @@ class HostClient {
     );
   }
 
-  Future<List<GitChangedFile>> getChangedFiles(
-    String executionDir,
-    String baseSha,
-  ) async {
-    final res = await request(HostMethods.gitGetChanges, {
-      'executionDir': executionDir,
-      'baseSha': baseSha,
-    });
-    final items = (res['files'] as List? ?? const [])
-        .cast<Map<String, Object?>>();
-    return items.map(GitChangedFile.fromJson).toList();
-  }
-
-  Future<List<DiffHunk>> getFileDiff(
-    String executionDir,
-    String baseSha,
-    String filePath,
-  ) async {
-    final res = await request(HostMethods.gitGetFileDiff, {
-      'executionDir': executionDir,
-      'baseSha': baseSha,
-      'filePath': filePath,
-    });
-    final items = (res['hunks'] as List? ?? const [])
-        .cast<Map<String, Object?>>();
-    return items.map(DiffHunk.fromJson).toList();
-  }
-
   Future<List<GitWorktreeInfo>> listWorktrees(String rootPath) async {
     final res = await request(HostMethods.projectWorktrees, {
       'rootPath': rootPath,
@@ -391,79 +438,6 @@ class HostClient {
     });
   }
 
-  Future<List<MemoryEntry>> listMemory({String? projectId}) async {
-    final res = await request(HostMethods.memoryList, {
-      'projectId': ?projectId,
-    });
-    final items = (res['entries'] as List? ?? const [])
-        .cast<Map<String, Object?>>();
-    return items.map(MemoryEntry.fromJson).toList();
-  }
-
-  Future<MemoryEntry> saveMemory(MemoryEntry entry) async {
-    final res = await request(HostMethods.memorySave, {
-      'entry': entry.toJson(),
-    });
-    return MemoryEntry.fromJson((res['entry'] as Map).cast<String, Object?>());
-  }
-
-  Future<void> deleteMemory(String id) async {
-    await request(HostMethods.memoryDelete, {'id': id});
-  }
-
-  Future<IntelligenceStatus> getIntelligenceStatus() async {
-    final res = await request(HostMethods.intelligenceStatus);
-    return IntelligenceStatus.fromJson(
-      (res['status'] as Map).cast<String, Object?>(),
-    );
-  }
-
-  Future<IntelligenceStatus> configureIntelligence({
-    required bool enabled,
-    required IntelligenceMode mode,
-  }) async {
-    final res = await request(HostMethods.intelligenceConfigure, {
-      'enabled': enabled,
-      'mode': mode.name,
-    });
-    return IntelligenceStatus.fromJson(
-      (res['status'] as Map).cast<String, Object?>(),
-    );
-  }
-
-  Future<({PairingOffer offer, String offerUri})> createPairingOffer() async {
-    final res = await request(HostMethods.pairingCreateOffer);
-    return (
-      offer: PairingOffer.fromJson(
-        (res['offer'] as Map).cast<String, Object?>(),
-      ),
-      offerUri: res['offerUri'] as String? ?? '',
-    );
-  }
-
-  Future<PairedDevice> pairDevice({
-    required String deviceName,
-    required String publicKeyB64,
-  }) async {
-    final res = await request(HostMethods.pairingPairDevice, {
-      'deviceName': deviceName,
-      'publicKeyB64': publicKeyB64,
-    });
-    return PairedDevice.fromJson(
-      (res['device'] as Map).cast<String, Object?>(),
-    );
-  }
-
-  Future<List<PairedDevice>> listPairedDevices() async {
-    final res = await request(HostMethods.pairingListDevices);
-    final items = (res['devices'] as List? ?? const [])
-        .cast<Map<String, Object?>>();
-    return items.map(PairedDevice.fromJson).toList();
-  }
-
-  Future<void> revokePairedDevice(String id) =>
-      request(HostMethods.pairingRevokeDevice, {'id': id});
-
   Future<void> respondToPermission(String requestId, bool approved) => request(
     HostMethods.permissionRespond,
     {'requestId': requestId, 'approved': approved},
@@ -490,6 +464,7 @@ class HostClient {
     _sub = null;
     await _channel?.sink.close();
     _channel = null;
+    _failPending();
   }
 
   Future<void> dispose() async {

@@ -1,3 +1,6 @@
+import 'package:codefusion/app/app_theme.dart';
+import 'package:codefusion/features/conversation/message_bubble.dart';
+import 'package:codefusion/features/git/git_status_badge.dart';
 import 'package:core/core.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -13,93 +16,103 @@ class TurnChangedFilesCard extends StatelessWidget {
   final VoidCallback onReviewAll;
   final ValueChanged<GitChangedFile> onReviewFile;
 
+  static const _maxRows = 12;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Card(
-      margin: const EdgeInsets.only(top: 8),
-      color: scheme.surfaceContainerHigh,
-      child: Padding(
-        padding: const EdgeInsets.all(10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.difference_outlined, size: 16),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    'Changed Files on This Turn (${files.length})',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                FilledButton.tonalIcon(
-                  onPressed: onReviewAll,
-                  icon: const Icon(Icons.rate_review_outlined, size: 15),
-                  label: const Text('Review', style: TextStyle(fontSize: 12)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            for (final f in files.take(12))
-              InkWell(
-                onTap: () => onReviewFile(f),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Row(
-                    children: [
-                      Text(
-                        f.status,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: f.status == 'D'
-                              ? Colors.red
-                              : (f.status == 'A' || f.status == '?'
-                                    ? Colors.green
-                                    : Colors.amber),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          f.path,
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontFamily: 'monospace',
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '+${f.additions} -${f.deletions}',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontFamily: 'monospace',
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            if (files.length > 12)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
+    final cf = context.cfColors;
+    final shown = files.take(_maxRows).toList();
+    return Container(
+      margin: const EdgeInsets.fromLTRB(MessageBubble.assistantIndent, 4, 0, 8),
+      padding: const EdgeInsets.fromLTRB(12, 6, 6, 8),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
                 child: Text(
-                  '+${files.length - 12} more files',
+                  'Changed Files on This Turn (${files.length})',
                   style: TextStyle(
                     fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.2,
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
               ),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: onReviewAll,
+                icon: const Icon(Icons.rate_review_outlined, size: 14),
+                label: const Text('Review', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+          for (var i = 0; i < shown.length; i++) ...[
+            if (i > 0) Divider(color: scheme.outlineVariant),
+            InkWell(
+              borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
+              onTap: () => onReviewFile(shown[i]),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: Row(
+                  children: [
+                    GitStatusBadge(label: shown[i].status),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        shown[i].path,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontFamily: 'monospace',
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: '+${shown[i].additions}',
+                            style: TextStyle(color: cf.added),
+                          ),
+                          const TextSpan(text: ' '),
+                          TextSpan(
+                            text: '−${shown[i].deletions}',
+                            style: TextStyle(color: cf.removed),
+                          ),
+                        ],
+                      ),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                ),
+              ),
+            ),
           ],
-        ),
+          if (files.length > _maxRows)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '+${files.length - _maxRows} more files',
+                style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+              ),
+            ),
+        ],
       ),
     );
   }

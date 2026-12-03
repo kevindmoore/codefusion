@@ -1,9 +1,15 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:codefusion/app/di.dart';
 import 'package:codefusion/features/git/syntax_highlighter.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
+import 'package:codefusion/services/macos_bookmark_service.dart';
+import 'package:host_client/host_client.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
+
+typedef _FsEntry = ({String path, String name, bool isDir});
 
 class FileExplorerPanel extends StatefulWidget {
   const FileExplorerPanel({super.key, required this.store});
@@ -16,53 +22,106 @@ class FileExplorerPanel extends StatefulWidget {
 
 class _FileExplorerPanelState extends State<FileExplorerPanel> {
   String _query = '';
+  String? _lastProjectRoot;
   String? _selectedFilePath;
+  String? _accessError;
   List<String> _lines = const [];
   final Set<String> _expandedDirs = {};
+  final Map<String, List<_FsEntry>> _dirCache = {};
+  final Set<String> _loadingDirs = {};
 
-  List<FileSystemEntity> _sortedChildren(String dirPath) {
-    final dir = Directory(dirPath);
-    if (!dir.existsSync()) return const [];
-    final entries = <FileSystemEntity>[];
-    for (final entity in dir.listSync(followLinks: false)) {
-      final name = entity.path.split('/').last;
-      if (name.startsWith('.') || name == 'build' || name == 'node_modules') {
-        continue;
+  Future<void> _loadDir(String dirPath) async {
+    if (_loadingDirs.contains(dirPath)) return;
+    _loadingDirs.add(dirPath);
+    try {
+      if (widget.store.client.isConnected) {
+        final entries = await widget.store.client.listDirectory(dirPath);
+        if (mounted) {
+          setState(() {
+            _dirCache[dirPath] = entries;
+            _accessError = null;
+          });
+        }
+      } else {
+        if (getIt.isRegistered<MacosBookmarkService>()) {
+          await getIt<MacosBookmarkService>().ensureAccess(dirPath);
+        }
+        final local = _readLocalDir(dirPath);
+        if (mounted) setState(() => _dirCache[dirPath] = local);
       }
-      if (_query.isEmpty ||
-          entity is Directory ||
-          name.toLowerCase().contains(_query.toLowerCase())) {
-        entries.add(entity);
-      }
+    } catch (e) {
+      if (mounted) setState(() => _accessError = e.toString());
+    } finally {
+      _loadingDirs.remove(dirPath);
     }
-    entries.sort((a, b) {
-      final aDir = a is Directory ? 0 : 1;
-      final bDir = b is Directory ? 0 : 1;
-      if (aDir != bDir) return aDir.compareTo(bDir);
-      return a.path.compareTo(b.path);
-    });
-    return entries;
+  }
+
+  List<_FsEntry> _readLocalDir(String dirPath) {
+    final dir = Directory(dirPath);
+    try {
+      if (!dir.existsSync()) return const [];
+      final entries = <_FsEntry>[];
+      for (final entity in dir.listSync(followLinks: false)) {
+        final name = entity.path.split('/').last;
+        if (name.startsWith('.') || name == 'build' || name == 'node_modules') {
+          continue;
+        }
+        entries.add((
+          path: entity.path,
+          name: name,
+          isDir: entity is Directory,
+        ));
+      }
+      entries.sort((a, b) {
+        final aDir = a.isDir ? 0 : 1;
+        final bDir = b.isDir ? 0 : 1;
+        if (aDir != bDir) return aDir.compareTo(bDir);
+        return a.path.compareTo(b.path);
+      });
+      return entries;
+    } on FileSystemException catch (e) {
+      _accessError = e.message;
+      return const [];
+    }
+  }
+
+  List<_FsEntry> _childrenFor(String dirPath) {
+    var entries = _dirCache[dirPath];
+    if (entries == null) {
+      if (widget.store.client.isConnected) {
+        unawaited(_loadDir(dirPath));
+        return const [];
+      }
+      entries = _readLocalDir(dirPath);
+      _dirCache[dirPath] = entries;
+    }
+    if (_query.isEmpty) return entries;
+    final q = _query.toLowerCase();
+    return entries
+        .where((e) => e.isDir || e.name.toLowerCase().contains(q))
+        .toList();
   }
 
   List<Widget> _buildTreeRows(String dirPath, int depth) {
     final rows = <Widget>[];
-    for (final e in _sortedChildren(dirPath)) {
-      final name = e.path.split('/').last;
-      final isDir = e is Directory;
+    for (final e in _childrenFor(dirPath)) {
       final isExpanded = _expandedDirs.contains(e.path);
       rows.add(
         InkWell(
           onTap: () {
-            if (isDir) {
+            if (e.isDir) {
               setState(() {
                 if (isExpanded) {
                   _expandedDirs.remove(e.path);
                 } else {
                   _expandedDirs.add(e.path);
+                  if (!_dirCache.containsKey(e.path)) {
+                    unawaited(_loadDir(e.path));
+                  }
                 }
               });
             } else {
-              _openFile(e.path);
+              unawaited(_openFile(e.path));
             }
           },
           child: Container(
@@ -79,7 +138,7 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
             child: Row(
               children: [
                 Icon(
-                  isDir
+                  e.isDir
                       ? (isExpanded ? Icons.expand_more : Icons.chevron_right)
                       : Icons.description_outlined,
                   size: 16,
@@ -87,7 +146,7 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
-                    name,
+                    e.name,
                     style: const TextStyle(fontSize: 12),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -97,20 +156,37 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
           ),
         ),
       );
-      if (isDir && isExpanded) {
+      if (e.isDir && isExpanded) {
         rows.addAll(_buildTreeRows(e.path, depth + 1));
       }
     }
     return rows;
   }
 
-  void _openFile(String path) {
-    final file = File(path);
-    if (!file.existsSync()) return;
-    setState(() {
-      _selectedFilePath = path;
-      _lines = file.readAsLinesSync();
-    });
+  Future<void> _openFile(String path) async {
+    try {
+      final List<String> lines;
+      if (widget.store.client.isConnected) {
+        lines = await widget.store.client.readFileLines(path);
+      } else {
+        final file = File(path);
+        if (!file.existsSync()) return;
+        lines = file.readAsLinesSync();
+      }
+      if (mounted) {
+        setState(() {
+          _selectedFilePath = path;
+          _lines = lines;
+        });
+      }
+    } on FileSystemException catch (e) {
+      if (mounted) {
+        setState(() {
+          _selectedFilePath = path;
+          _lines = ['Cannot read file: ${e.message}'];
+        });
+      }
+    }
   }
 
   @override
@@ -120,6 +196,14 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
         final project = widget.store.selectedProject.value;
         if (project == null) {
           return const Center(child: Text('Select a project to browse files.'));
+        }
+        if (_lastProjectRoot != project.rootPath) {
+          _lastProjectRoot = project.rootPath;
+          _selectedFilePath = null;
+          _lines = const [];
+          _accessError = null;
+          _expandedDirs.clear();
+          _dirCache.clear();
         }
         final treeRows = _buildTreeRows(project.rootPath, 0);
         final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -132,17 +216,50 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
                 children: [
                   Padding(
                     padding: const EdgeInsets.all(6),
-                    child: TextField(
-                      decoration: const InputDecoration(
-                        hintText: 'Filter files...',
-                        isDense: true,
-                        prefixIcon: Icon(Icons.search, size: 16),
-                        border: OutlineInputBorder(),
-                      ),
-                      onChanged: (v) => setState(() => _query = v),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            decoration: const InputDecoration(
+                              hintText: 'Filter files...',
+                              isDense: true,
+                              prefixIcon: Icon(Icons.search, size: 16),
+                              border: OutlineInputBorder(),
+                            ),
+                            onChanged: (v) => setState(() => _query = v),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton(
+                          tooltip: 'Refresh Files',
+                          icon: const Icon(Icons.refresh, size: 18),
+                          onPressed: () {
+                            setState(() {
+                              _dirCache.clear();
+                              _accessError = null;
+                            });
+                          },
+                        ),
+                      ],
                     ),
                   ),
-                  Expanded(child: ListView(children: treeRows)),
+                  Expanded(
+                    child: treeRows.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Text(
+                                _accessError != null
+                                    ? 'Cannot list ${project.rootPath}: $_accessError'
+                                    : (_loadingDirs.contains(project.rootPath)
+                                          ? 'Loading...'
+                                          : 'No files found.'),
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          )
+                        : ListView(children: treeRows),
+                  ),
                 ],
               ),
             ),
@@ -175,51 +292,45 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
                               IconButton(
                                 tooltip: 'Open in External Editor',
                                 icon: const Icon(Icons.open_in_new, size: 16),
-                                onPressed: () =>
-                                    widget.store.openInExternalEditor(
-                                      _selectedFilePath!,
-                                      line: 1,
-                                    ),
+                                onPressed: () => widget.store
+                                    .openInExternalEditor(_selectedFilePath!),
                               ),
                             ],
                           ),
                         ),
                         Expanded(
                           child: ListView.builder(
+                            padding: const EdgeInsets.all(8),
                             itemCount: _lines.length,
-                            itemBuilder: (_, idx) => Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 1,
-                              ),
-                              child: Row(
-                                children: [
-                                  SizedBox(
-                                    width: 42,
-                                    child: Text(
-                                      '${idx + 1}',
-                                      style: const TextStyle(
-                                        fontFamily: 'monospace',
-                                        fontSize: 11,
-                                        color: Colors.grey,
-                                      ),
+                            itemBuilder: (_, i) => Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SizedBox(
+                                  width: 44,
+                                  child: Text(
+                                    '${i + 1}',
+                                    textAlign: TextAlign.right,
+                                    style: TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 11,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .outline,
                                     ),
                                   ),
-                                  Expanded(
-                                    child: SingleChildScrollView(
-                                      scrollDirection: Axis.horizontal,
-                                      child: SelectableText.rich(
-                                        CodeSyntaxHighlighter.instance
-                                            .highlightLine(
-                                              _lines[idx],
-                                              filePath: _selectedFilePath!,
-                                              isDark: isDark,
-                                            ),
-                                      ),
-                                    ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: RichText(
+                                    text: CodeSyntaxHighlighter.instance
+                                        .highlightLine(
+                                          _lines[i],
+                                          filePath: _selectedFilePath!,
+                                          isDark: isDark,
+                                        ),
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
                         ),

@@ -1,10 +1,32 @@
+import 'dart:io';
+
 import 'package:codefusion_host/src/git_engine.dart';
+import 'package:codefusion_host/src/host_path_policy.dart';
 import 'package:core/core.dart';
+import 'package:path/path.dart' as p;
 
 class HostGitHandler {
-  HostGitHandler({required this.gitEngine});
+  HostGitHandler({required this.gitEngine, required this.pathPolicy});
 
   final GitEngine gitEngine;
+  final HostPathPolicy pathPolicy;
+
+  /// Every directory a client names must be inside a registered project.
+  Future<String> _dir(Map<String, Object?> payload, String key) =>
+      pathPolicy.requireAllowed(payload[key] as String);
+
+  /// A repository-relative path that must stay inside [dir].
+  String _file(String dir, Map<String, Object?> payload) =>
+      HostPathPolicy.requireInside(dir, payload['filePath'] as String);
+
+  String _rev(Map<String, Object?> payload, String key) =>
+      HostPathPolicy.requireRevision(payload[key] as String, key);
+
+  List<String> _paths(String dir, Map<String, Object?> payload) => [
+    for (final path
+        in ((payload['paths'] as List?) ?? const []).whereType<String>())
+      p.relative(HostPathPolicy.requireInside(dir, path), from: dir),
+  ];
 
   Future<Map<String, Object?>> handle(
     String method,
@@ -13,93 +35,156 @@ class HostGitHandler {
     switch (method) {
       case HostMethods.projectWorktrees:
         final worktrees = await gitEngine.listWorktrees(
-          payload['rootPath'] as String,
+          await _dir(payload, 'rootPath'),
         );
         return {'worktrees': worktrees.map((w) => w.toJson()).toList()};
 
       case HostMethods.gitCaptureBaseline:
+        final worktreePath = payload['worktreePath'] as String?;
         final baseline = await gitEngine.captureBaseline(
           assignmentId: payload['assignmentId'] as String,
-          repositoryDir: payload['repositoryDir'] as String,
-          executionDir: payload['executionDir'] as String,
-          worktreePath: payload['worktreePath'] as String?,
+          repositoryDir: await _dir(payload, 'repositoryDir'),
+          executionDir: await _dir(payload, 'executionDir'),
+          worktreePath: worktreePath == null
+              ? null
+              : await pathPolicy.requireAllowed(worktreePath),
         );
         return {'baseline': baseline.toJson()};
 
       case HostMethods.gitGetChanges:
         final files = await gitEngine.getChangedFiles(
-          payload['executionDir'] as String,
-          payload['baseSha'] as String,
+          await _dir(payload, 'executionDir'),
+          _rev(payload, 'baseSha'),
+          mode: payload['mode'] as String?,
         );
         return {'files': files.map((f) => f.toJson()).toList()};
 
       case HostMethods.gitGetFileDiff:
+        final dir = await _dir(payload, 'executionDir');
         final hunks = await gitEngine.getFileDiff(
-          payload['executionDir'] as String,
-          payload['baseSha'] as String,
-          payload['filePath'] as String,
+          dir,
+          _rev(payload, 'baseSha'),
+          p.relative(_file(dir, payload), from: dir),
+          mode: payload['mode'] as String?,
         );
         return {'hunks': hunks.map((h) => h.toJson()).toList()};
 
       case HostMethods.gitLog:
         final commits = await gitEngine.getRecentCommits(
-          payload['executionDir'] as String,
-          limit: (payload['limit'] as int?) ?? 25,
+          await _dir(payload, 'executionDir'),
+          limit: ((payload['limit'] as int?) ?? 25).clamp(1, 500),
         );
         return {'commits': commits};
 
       case HostMethods.gitCreateWorktree:
+        final repoDir = await _dir(payload, 'repoDir');
         final wt = await gitEngine.createWorktree(
-          repoDir: payload['repoDir'] as String,
-          branchName: payload['branchName'] as String,
-          targetPath: payload['targetPath'] as String,
+          repoDir: repoDir,
+          branchName: _rev(payload, 'branchName'),
+          targetPath: await _newWorktreePath(repoDir, payload),
         );
         return {'worktree': wt.toJson()};
 
       case HostMethods.gitRemoveWorktree:
         await gitEngine.removeWorktree(
-          repoDir: payload['repoDir'] as String,
-          worktreePath: payload['worktreePath'] as String,
+          repoDir: await _dir(payload, 'repoDir'),
+          worktreePath: await _dir(payload, 'worktreePath'),
         );
         return {'removed': true};
 
       case HostMethods.gitStage:
-        final paths = ((payload['paths'] as List?) ?? const [])
-            .whereType<String>()
-            .toList();
-        await gitEngine.stageFiles(payload['executionDir'] as String, paths);
+        final dir = await _dir(payload, 'executionDir');
+        await gitEngine.stageFiles(dir, _paths(dir, payload));
         return {'staged': true};
 
       case HostMethods.gitUnstage:
-        final paths = ((payload['paths'] as List?) ?? const [])
-            .whereType<String>()
-            .toList();
-        await gitEngine.unstageFiles(payload['executionDir'] as String, paths);
+        final dir = await _dir(payload, 'executionDir');
+        await gitEngine.unstageFiles(dir, _paths(dir, payload));
         return {'unstaged': true};
 
       case HostMethods.gitStageHunk:
+        final dir = await _dir(payload, 'executionDir');
         await gitEngine.stageHunk(
-          payload['executionDir'] as String,
-          payload['filePath'] as String,
+          dir,
+          p.relative(_file(dir, payload), from: dir),
           DiffHunk.fromJson((payload['hunk'] as Map).cast<String, Object?>()),
         );
         return {'staged': true};
 
       case HostMethods.gitStagedFiles:
         final paths = await gitEngine.listStagedPaths(
-          payload['executionDir'] as String,
+          await _dir(payload, 'executionDir'),
         );
         return {'paths': paths};
 
       case HostMethods.gitCommit:
         final sha = await gitEngine.commit(
-          payload['executionDir'] as String,
+          await _dir(payload, 'executionDir'),
           payload['message'] as String,
         );
         return {'sha': sha};
 
+      case HostMethods.fsList:
+        final dir = Directory(await _dir(payload, 'dirPath'));
+        if (!dir.existsSync()) return {'entries': const <Object?>[]};
+        final entries = <Map<String, Object?>>[];
+        for (final entity in dir.listSync(followLinks: false)) {
+          final name = entity.path.split('/').last;
+          if (name.startsWith('.') ||
+              name == 'build' ||
+              name == 'node_modules') {
+            continue;
+          }
+          entries.add({
+            'path': entity.path,
+            'name': name,
+            'isDir': entity is Directory,
+          });
+        }
+        entries.sort((a, b) {
+          final aDir = (a['isDir'] as bool) ? 0 : 1;
+          final bDir = (b['isDir'] as bool) ? 0 : 1;
+          if (aDir != bDir) return aDir.compareTo(bDir);
+          return (a['path'] as String).compareTo(b['path'] as String);
+        });
+        return {'entries': entries};
+
+      case HostMethods.fsRead:
+        final file = File(
+          await pathPolicy.requireAllowed(payload['filePath'] as String),
+        );
+        if (!file.existsSync()) return {'lines': const <String>[]};
+        try {
+          return {'lines': await file.readAsLines()};
+        } catch (e) {
+          return {
+            'lines': ['Cannot read file: $e'],
+          };
+        }
+
       default:
         throw UnsupportedError('Unknown git method: $method');
     }
+  }
+
+  /// A new worktree may go inside a registered root or beside the repository
+  /// (the `<project>_wt` sibling convention), nowhere else.
+  Future<String> _newWorktreePath(
+    String repoDir,
+    Map<String, Object?> payload,
+  ) async {
+    final raw = payload['targetPath'] as String;
+    final parent = HostPathPolicy.canonicalize(
+      p.dirname(HostPathPolicy.canonicalize(repoDir)),
+    );
+    try {
+      final sibling = HostPathPolicy.requireInside(parent, raw);
+      if (HostPathPolicy.canonicalize(p.dirname(sibling)) == parent) {
+        return sibling;
+      }
+    } on StateError catch (_) {
+      // Fall through to the registered-root check.
+    }
+    return pathPolicy.requireAllowed(raw, relativeTo: repoDir);
   }
 }

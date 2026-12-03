@@ -226,6 +226,7 @@ class AcpProviderAdapter implements AiProviderAdapter {
           sessionId = null;
         }
       }
+      final resumed = sessionId != null;
       sessionId ??=
           (await callRpc('session/new', {
                 'cwd': request.workingDirectory,
@@ -248,7 +249,12 @@ class AcpProviderAdapter implements AiProviderAdapter {
         await callRpc('session/prompt', {
           'sessionId': sessionId,
           'prompt': [
-            {'type': 'text', 'text': request.prompt},
+            // ACP has no system-prompt field; attach context once per
+            // session so resumed turns don't repeat it in history.
+            {
+              'type': 'text',
+              'text': resumed ? request.prompt : request.promptWithContext,
+            },
           ],
         });
       }

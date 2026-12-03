@@ -73,4 +73,30 @@ void main() {
     expect(compiled, contains('Use Signals and Drift.'));
     expect(compiled, contains('[projectDecision] State Management'));
   });
+
+  test('LifeOS prompt is whole for Claude and cut at a paragraph for wrapped providers', () async {
+    final tempDir = await Directory.systemTemp.createTemp('lifeos_full_');
+    try {
+      final para = '${'x' * 1500}\n\n';
+      final content = '$para$para${para}TAIL-MARKER';
+      await File('${tempDir.path}/LIFEOS_SYSTEM_PROMPT.md')
+          .writeAsString(content);
+      final adapter = LifeOsAdapter(lifeosRoot: tempDir.path);
+
+      final claude = await adapter.buildSystemPromptAppend(
+        provider: ProviderKind.claudeCode,
+        projectRoot: '/tmp',
+      );
+      expect(claude, content);
+
+      final codex = await adapter.buildSystemPromptAppend(
+        provider: ProviderKind.codex,
+        projectRoot: '/tmp',
+      );
+      expect(codex!.length, lessThanOrEqualTo(LifeOsAdapter.wrappedMaxChars));
+      expect(codex, '${'x' * 1500}\n\n${'x' * 1500}');
+    } finally {
+      await tempDir.delete(recursive: true);
+    }
+  });
 }

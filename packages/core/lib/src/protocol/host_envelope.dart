@@ -8,7 +8,12 @@ enum HostEnvelopeType { request, response, event, error }
 abstract final class HostMethods {
   static const protocolVersion = '1.0';
   static const hostPing = 'host.ping';
+
+  /// Must be the first request on a connection when the Host enforces an
+  /// access token. Payload: `{'token': String}`.
+  static const hostAuthenticate = 'host.authenticate';
   static const eventsResume = 'events.resume';
+  static const hostLogTail = 'host.logTail';
 
   static const projectList = 'project.list';
   static const projectAdd = 'project.add';
@@ -46,6 +51,9 @@ abstract final class HostMethods {
   static const gitStagedFiles = 'git.stagedFiles';
   static const gitCommit = 'git.commit';
 
+  static const fsList = 'fs.list';
+  static const fsRead = 'fs.read';
+
   static const externalToolOpen = 'externalTool.open';
 
   static const runnerList = 'runner.list';
@@ -71,8 +79,11 @@ abstract final class HostMethods {
   static const pairingRevokeDevice = 'pairing.revokeDevice';
 
   static const eventProjectUpdated = 'project.updated';
+  static const eventProjectRemoved = 'project.removed';
   static const eventConversationUpdated = 'conversation.updated';
+  static const eventConversationDeleted = 'conversation.deleted';
   static const eventAgentDelta = 'agent.delta';
+  static const eventAgentError = 'agent.error';
   static const eventPermissionRequested = 'permission.requested';
   static const eventRunnerLog = 'runner.log';
   static const eventRunnerStatus = 'runner.status';

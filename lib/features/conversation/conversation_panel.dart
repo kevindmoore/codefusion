@@ -1,7 +1,11 @@
+import 'package:codefusion/app/app_theme.dart';
+import 'package:codefusion/features/conversation/conversation_alerts_panel.dart';
+import 'package:codefusion/features/conversation/conversation_composer.dart';
+import 'package:codefusion/features/conversation/conversation_model_picker.dart';
 import 'package:codefusion/features/conversation/message_bubble.dart';
-import 'package:codefusion/features/conversation/permission_card.dart';
-import 'package:codefusion/features/conversation/provider_display.dart';
 import 'package:codefusion/features/conversation/turn_changed_files_card.dart';
+import 'package:codefusion/features/conversation/turn_review_summary_bar.dart';
+import 'package:codefusion/features/home/state/workspace_agent_events.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
 import 'package:file_selector/file_selector.dart';
@@ -17,6 +21,9 @@ class ConversationPanel extends StatefulWidget {
 
   final WorkspaceStore store;
   final VoidCallback onReviewChanges;
+
+  /// Below this screen width (phones) the header and composer compact.
+  static const compactWidth = 760.0;
 
   @override
   State<ConversationPanel> createState() => _ConversationPanelState();
@@ -58,8 +65,9 @@ class _ConversationPanelState extends State<ConversationPanel> {
       builder: (context) {
         final conv = widget.store.selectedConversation.value;
         if (conv == null) {
-          return const Center(
-            child: Text('Select or create a conversation to begin.'),
+          return _EmptyConversation(
+            hasProject: widget.store.selectedProjectId.value != null,
+            onNewConversation: _newConversation,
           );
         }
 
@@ -69,9 +77,13 @@ class _ConversationPanelState extends State<ConversationPanel> {
         final permissions = widget.store.pendingPermissions.value
             .where((p) => p.conversationId == conv.id)
             .toList();
+        final errors =
+            widget.store.errorsByConversation.value[conv.id] ??
+            const <ConversationError>[];
         final turnFiles =
             widget.store.turnChangedFilesByConversation.value[conv.id] ??
             const <GitChangedFile>[];
+        final workspaceFiles = widget.store.changedFiles.value;
         final isAutoApprove = widget.store.autoApproveConversations.value
             .contains(conv.id);
         final lastLen = entries.isNotEmpty ? entries.last.text.length : 0;
@@ -79,30 +91,21 @@ class _ConversationPanelState extends State<ConversationPanel> {
           '${conv.id}:${entries.length}:$lastLen:${conv.status.name}:${permissions.length}:${turnFiles.length}',
         );
 
-        final models =
-            widget.store.modelsByProvider.value[conv.provider] ??
-            conv.provider.fallbackModels;
-        final activeModelOption = models.firstWhere(
-          (m) => m.id == conv.model,
-          orElse: () => models.first,
-        );
-        final activeModel = activeModelOption.id;
-        final levels = activeModelOption.levels;
-        final activeLevel = levels.isEmpty
-            ? null
-            : (conv.effort != null && levels.contains(conv.effort))
-            ? conv.effort!
-            : (levels.contains('medium') ? 'medium' : levels.first);
-
+        final scheme = Theme.of(context).colorScheme;
+        final screen = MediaQuery.sizeOf(context);
+        final compact = screen.width < ConversationPanel.compactWidth;
+        // Height left once the on-screen keyboard is up; extras between the
+        // transcript and the composer may use at most a quarter of it.
+        final usableHeight =
+            screen.height - MediaQuery.viewInsetsOf(context).bottom;
         return Column(
           children: [
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
               decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainerLow,
                 border: Border(
-                  bottom: BorderSide(color: Theme.of(context).dividerColor),
+                  bottom: BorderSide(color: scheme.outlineVariant),
                 ),
               ),
               child: Wrap(
@@ -111,107 +114,16 @@ class _ConversationPanelState extends State<ConversationPanel> {
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 200),
-                        child: Text(
-                          conv.title,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 13,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 320),
+                    child: Text(
+                      conv.title,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
                       ),
-                      DropdownButton<ProviderKind>(
-                        value: conv.provider,
-                        isDense: true,
-                        underline: const SizedBox.shrink(),
-                        onChanged: (next) {
-                          if (next != null) {
-                            widget.store.switchProvider(conv, next);
-                          }
-                        },
-                        items: ProviderKind.values
-                            .map(
-                              (p) => DropdownMenuItem(
-                                value: p,
-                                child: Text(
-                                  p.displayName,
-                                  style: const TextStyle(fontSize: 13),
-                                ),
-                              ),
-                            )
-                            .toList(),
-                      ),
-                      DropdownButton<String>(
-                        value: activeModel,
-                        isDense: true,
-                        underline: const SizedBox.shrink(),
-                        onChanged: (nextModel) {
-                          if (nextModel != null) {
-                            final nextLevels = models
-                                .firstWhere(
-                                  (m) => m.id == nextModel,
-                                  orElse: () => models.first,
-                                )
-                                .levels;
-                            final nextEffort =
-                                (conv.effort != null &&
-                                    nextLevels.contains(conv.effort))
-                                ? conv.effort
-                                : (nextLevels.contains('medium')
-                                      ? 'medium'
-                                      : (nextLevels.isNotEmpty
-                                            ? nextLevels.first
-                                            : null));
-                            widget.store.updateConversation(
-                              conv.copyWith(
-                                model: nextModel,
-                                effort: nextEffort,
-                              ),
-                            );
-                          }
-                        },
-                        items: [
-                          for (final m in models)
-                            DropdownMenuItem<String>(
-                              value: m.id,
-                              child: Text(
-                                m.label,
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                        ],
-                      ),
-                      if (activeLevel != null)
-                        DropdownButton<String>(
-                          value: activeLevel,
-                          isDense: true,
-                          underline: const SizedBox.shrink(),
-                          onChanged: (nextLevel) {
-                            if (nextLevel != null) {
-                              widget.store.updateConversation(
-                                conv.copyWith(effort: nextLevel),
-                              );
-                            }
-                          },
-                          items: [
-                            for (final level in levels)
-                              DropdownMenuItem<String>(
-                                value: level,
-                                child: Text(
-                                  formatEffortLabel(level),
-                                  style: const TextStyle(fontSize: 13),
-                                ),
-                              ),
-                          ],
-                        ),
-                    ],
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                   Wrap(
                     spacing: 8,
@@ -240,10 +152,22 @@ class _ConversationPanelState extends State<ConversationPanel> {
                           ),
                           label: const Text('Cancel'),
                         ),
-                      FilledButton.tonalIcon(
-                        onPressed: widget.onReviewChanges,
-                        icon: const Icon(Icons.difference, size: 16),
-                        label: const Text('Review Changes'),
+                      if (compact)
+                        IconButton(
+                          tooltip: 'Review Changes',
+                          icon: const Icon(Icons.difference, size: 18),
+                          onPressed: widget.onReviewChanges,
+                        )
+                      else
+                        FilledButton.tonalIcon(
+                          onPressed: widget.onReviewChanges,
+                          icon: const Icon(Icons.difference, size: 16),
+                          label: const Text('Review Changes'),
+                        ),
+                      IconButton(
+                        tooltip: 'New Conversation',
+                        icon: const Icon(Icons.add_comment_outlined, size: 18),
+                        onPressed: _newConversation,
                       ),
                     ],
                   ),
@@ -253,7 +177,7 @@ class _ConversationPanelState extends State<ConversationPanel> {
             Expanded(
               child: ListView.builder(
                 controller: _scrollController,
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
                 itemCount:
                     entries.length +
                     (conv.status == ConversationStatus.working
@@ -284,68 +208,71 @@ class _ConversationPanelState extends State<ConversationPanel> {
                 },
               ),
             ),
-            for (final perm in permissions)
-              PermissionCard(
-                permission: perm,
-                onDeny: () =>
-                    widget.store.respondToPermission(perm.requestId, false),
-                onAllowOnce: () =>
-                    widget.store.respondToPermission(perm.requestId, true),
-                onAllowAlways: () => widget.store.setAutoApprove(conv.id, true),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: usableHeight * (compact ? 0.25 : 0.35),
               ),
-            if (_attachedPaths.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    for (final path in _attachedPaths)
-                      InputChip(
-                        label: Text(
-                          path.split('/').last,
-                          style: const TextStyle(fontSize: 11),
-                        ),
-                        onDeleted: () =>
-                            setState(() => _attachedPaths.remove(path)),
+                    ConversationAlertsPanel(
+                      permissions: permissions,
+                      errors: errors,
+                      maxHeight: usableHeight * (compact ? 0.22 : 0.30),
+                      onDenyPermission: (perm) => widget.store
+                          .respondToPermission(perm.requestId, false),
+                      onAllowOncePermission: (perm) => widget.store
+                          .respondToPermission(perm.requestId, true),
+                      onAllowAlwaysPermission: (_) =>
+                          widget.store.setAutoApprove(conv.id, true),
+                      onDismissError: (err) => widget.store
+                          .dismissConversationError(conv.id, err.id),
+                      onClearErrors: () =>
+                          widget.store.clearConversationErrors(conv.id),
+                    ),
+                    if (turnFiles.isEmpty &&
+                        workspaceFiles.isNotEmpty &&
+                        conv.status != ConversationStatus.working)
+                      TurnReviewSummaryBar(
+                        files: workspaceFiles,
+                        onReview: widget.onReviewChanges,
                       ),
                   ],
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Attach File',
-                    icon: const Icon(Icons.attach_file, size: 18),
-                    onPressed: _attachFile,
-                  ),
-                  Expanded(
-                    child: TextField(
-                      controller: _inputController,
-                      minLines: 1,
-                      maxLines: 4,
-                      decoration: const InputDecoration(
-                        hintText: 'Assign development work...',
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                      ),
-                      onSubmitted: (_) => _submit(conv.id),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton.icon(
-                    onPressed: () => _submit(conv.id),
-                    icon: const Icon(Icons.send, size: 16),
-                    label: const Text('Send'),
-                  ),
-                ],
+            ),
+            ConversationComposer(
+              compact: compact,
+              controller: _inputController,
+              attachedPaths: _attachedPaths,
+              pickers: ConversationModelPicker(
+                store: widget.store,
+                conversation: conv,
               ),
+              onAttach: _attachFile,
+              onRemoveAttachment: (path) =>
+                  setState(() => _attachedPaths.remove(path)),
+              onSubmit: () => _submit(conv.id),
             ),
           ],
         );
       },
+    );
+  }
+
+  /// Starts a conversation in the selected project, keeping the current
+  /// conversation's provider. The store selects it, which on phones also
+  /// switches to the Chat tab.
+  Future<void> _newConversation() async {
+    final store = widget.store;
+    final current = store.selectedConversation.value;
+    final projectId = store.selectedProjectId.value ?? current?.projectId;
+    if (projectId == null) return;
+    await store.createConversation(
+      projectId: projectId,
+      title: 'New Conversation',
+      provider: current?.provider ?? ProviderKind.claudeCode,
     );
   }
 
@@ -361,6 +288,48 @@ class _ConversationPanelState extends State<ConversationPanel> {
   }
 }
 
+class _EmptyConversation extends StatelessWidget {
+  const _EmptyConversation({
+    required this.hasProject,
+    required this.onNewConversation,
+  });
+
+  final bool hasProject;
+  final VoidCallback onNewConversation;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.forum_outlined, size: 32, color: scheme.outline),
+            const SizedBox(height: 12),
+            Text(
+              hasProject
+                  ? 'No conversation selected.'
+                  : 'Pick a project first, then start a conversation.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+            if (hasProject) ...[
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: onNewConversation,
+                icon: const Icon(Icons.add_comment_outlined, size: 16),
+                label: const Text('New Conversation'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _TurnStatusChip extends StatelessWidget {
   const _TurnStatusChip({required this.status});
 
@@ -369,11 +338,12 @@ class _TurnStatusChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final cf = context.cfColors;
     final (label, color, icon) = switch (status) {
       ConversationStatus.working => ('Thinking...', scheme.primary, null),
       ConversationStatus.completed => (
         'Done',
-        Colors.green,
+        cf.added,
         Icons.check_circle_outline,
       ),
       ConversationStatus.failed => (
@@ -393,7 +363,7 @@ class _TurnStatusChip extends StatelessWidget {
       ),
       ConversationStatus.reviewReady => (
         'Review Ready',
-        Colors.green,
+        cf.added,
         Icons.rate_review_outlined,
       ),
       ConversationStatus.idle => ('', scheme.outline, null),
@@ -439,7 +409,12 @@ class _ThinkingIndicator extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+      padding: const EdgeInsets.fromLTRB(
+        MessageBubble.assistantIndent,
+        8,
+        4,
+        8,
+      ),
       child: Row(
         children: [
           SizedBox(

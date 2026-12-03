@@ -33,6 +33,24 @@ void main() {
       'git status && git log --oneline -n 5',
     );
     expect(inspectTool.title, 'Inspect Git status & history');
+
+    final editSummary = PermissionSummary.summarizeTool(
+      'Used tool: Edit',
+      '{"file_path":"/tmp/lib/main.dart","old_string":"a","new_string":"b"}',
+    );
+    expect(editSummary.title, 'Edited main.dart');
+
+    final bashSummary = PermissionSummary.summarizeTool(
+      'Used tool: Bash',
+      '{"command":"flutter test test/widget_test.dart"}',
+    );
+    expect(bashSummary.title, 'Run tests');
+
+    final bashCustom = PermissionSummary.summarizeTool(
+      'Used tool: Bash',
+      '{"command":"ls -la packages/","description":"List packages directory"}',
+    );
+    expect(bashCustom.title, 'List packages directory');
   });
 
   testWidgets(
@@ -76,7 +94,7 @@ void main() {
         ),
       );
 
-      expect(find.text('Claude Sonnet (Latest)'), findsOneWidget);
+      expect(find.text('Claude Sonnet 5.5'), findsOneWidget);
       expect(find.text('Medium'), findsOneWidget);
 
       store.handleAgentDelta({
@@ -93,10 +111,21 @@ void main() {
         'status': 'completed',
         'text': 'Finished.',
         'done': true,
+        'turnChangedFiles': [
+          {
+            'path': 'lib/app.dart',
+            'status': 'M',
+            'additions': 5,
+            'deletions': 1,
+          },
+        ],
       });
       await tester.pump();
       expect(find.text('Done'), findsOneWidget);
       expect(find.text('Agent is thinking and working...'), findsNothing);
+      expect(find.text('Changed Files on This Turn (1)'), findsOneWidget);
+      expect(find.text('lib/app.dart'), findsOneWidget);
+      expect(find.text('Review'), findsOneWidget);
 
       // Permission card shows summary title, Allow Once, Allow Always
       store.pendingPermissions.value = [
@@ -329,6 +358,9 @@ void main() {
   testWidgets(
     'ChangedFilesPanel stages files with comment and shows Commit bar',
     (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
       final store = WorkspaceStore(
         HostClient(Uri.parse('ws://127.0.0.1:1/ws')),
       );

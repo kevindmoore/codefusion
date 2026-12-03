@@ -17,6 +17,7 @@ class MemoryPanel extends StatelessWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setState) => AlertDialog(
+          scrollable: true,
           title: const Text('Add Persistent Knowledge'),
           content: SizedBox(
             width: 400,

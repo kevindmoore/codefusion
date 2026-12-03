@@ -1,3 +1,5 @@
+import 'package:codefusion/app/app_theme.dart';
+import 'package:codefusion/features/git/diff_file_strip.dart';
 import 'package:codefusion/features/git/syntax_highlighter.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
@@ -26,6 +28,7 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
     final text = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text('Review Comment ($filePath:$line)'),
         content: TextField(
           controller: controller,
@@ -58,6 +61,27 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
     }
   }
 
+  Future<void> _stageHunk(
+    BuildContext context,
+    String filePath,
+    DiffHunk hunk,
+  ) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      await widget.store.stageHunk(filePath, hunk);
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text('Staged section in ${filePath.split('/').last}'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } catch (e) {
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Failed to stage section: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return SignalBuilder(
@@ -83,12 +107,25 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
             widget.store.reviewCommentsByFile.value[filePath] ??
             const <ReviewComment>[];
 
+        final changedFiles = widget.store.changedFiles.value;
         return Column(
           children: [
+            if (changedFiles.length > 1)
+              DiffFileStrip(
+                files: changedFiles,
+                selectedPath: filePath,
+                onSelectFile: widget.store.selectChangedFile,
+              ),
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: Theme.of(context).colorScheme.outlineVariant,
+                  ),
+                ),
+              ),
               child: Wrap(
                 spacing: 8,
                 runSpacing: 4,
@@ -199,11 +236,12 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
                             }
                           }),
                           child: Container(
+                            margin: const EdgeInsets.symmetric(vertical: 4),
                             color: Theme.of(context)
                                 .colorScheme
-                                .surfaceContainerHighest,
+                                .surfaceContainerLowest,
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
+                              horizontal: 12,
                               vertical: 4,
                             ),
                             child: Row(
@@ -218,9 +256,12 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
                                 Expanded(
                                   child: Text(
                                     hunk.header,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontFamily: 'monospace',
                                       fontSize: 11,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
                                     ),
                                   ),
                                 ),
@@ -232,7 +273,7 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
                                     ),
                                   ),
                                   onPressed: () =>
-                                      widget.store.stageHunk(filePath, hunk),
+                                      _stageHunk(context, filePath, hunk),
                                   icon: const Icon(Icons.add_task, size: 14),
                                   label: const Text(
                                     'Stage Section',
@@ -280,8 +321,8 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
     List<ReviewComment> comments,
   ) {
     final bg = switch (line.kind) {
-      DiffLineKind.add => Colors.green.withValues(alpha: 0.18),
-      DiffLineKind.delete => Colors.red.withValues(alpha: 0.18),
+      DiffLineKind.add => context.cfColors.addedTint,
+      DiffLineKind.delete => context.cfColors.removedTint,
       DiffLineKind.context => Colors.transparent,
     };
     final prefix = switch (line.kind) {
@@ -289,6 +330,11 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
       DiffLineKind.delete => '-',
       DiffLineKind.context => ' ',
     };
+    final gutterStyle = TextStyle(
+      fontFamily: 'monospace',
+      fontSize: 11,
+      color: Theme.of(context).colorScheme.outline,
+    );
     final targetLine = line.newLineNumber ?? line.oldLineNumber;
     final lineComments = targetLine == null
         ? const <ReviewComment>[]
@@ -310,22 +356,14 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
                   width: 36,
                   child: Text(
                     line.oldLineNumber?.toString() ?? '',
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 11,
-                      color: Colors.grey,
-                    ),
+                    style: gutterStyle,
                   ),
                 ),
                 SizedBox(
                   width: 36,
                   child: Text(
                     line.newLineNumber?.toString() ?? '',
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 11,
-                      color: Colors.grey,
-                    ),
+                    style: gutterStyle,
                   ),
                 ),
                 Text(
@@ -392,7 +430,7 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
             Expanded(
               child: Container(
                 color: isDel
-                    ? Colors.red.withValues(alpha: 0.18)
+                    ? context.cfColors.removedTint
                     : Colors.transparent,
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                 child: Text(
@@ -405,9 +443,7 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
             const VerticalDivider(width: 1),
             Expanded(
               child: Container(
-                color: isAdd
-                    ? Colors.green.withValues(alpha: 0.18)
-                    : Colors.transparent,
+                color: isAdd ? context.cfColors.addedTint : Colors.transparent,
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                 child: Text(
                   isDel ? '' : '${line.newLineNumber ?? ''}  ${line.content}',

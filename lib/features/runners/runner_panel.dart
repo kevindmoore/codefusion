@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_theme.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/runners/declarative_module_form.dart';
 import 'package:core/core.dart';
@@ -31,6 +32,7 @@ class RunnerPanel extends StatelessWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setState) => AlertDialog(
+          scrollable: true,
           title: Text(
             existing == null
                 ? 'Add Run Configuration'
@@ -224,7 +226,11 @@ class RunnerPanel extends StatelessWidget {
                     ),
                   IconButton(
                     tooltip: 'Refresh Flutter Devices',
-                    icon: const Icon(Icons.devices, size: 18),
+                    icon: Icon(
+                      Icons.devices,
+                      size: 18,
+                      color: context.cfColors.info,
+                    ),
                     onPressed: store.refreshFlutterDevices,
                   ),
                   FilledButton.tonalIcon(
@@ -273,9 +279,9 @@ class RunnerPanel extends StatelessWidget {
                                     ? Icons.flutter_dash
                                     : Icons.play_circle_outline,
                                 color: isRunning
-                                    ? Colors.green
+                                    ? context.cfColors.added
                                     : (status == ProcessStatus.failed
-                                          ? Colors.red
+                                          ? context.cfColors.removed
                                           : null),
                               ),
                               title: Text(runner.name),
@@ -291,9 +297,10 @@ class RunnerPanel extends StatelessWidget {
                                   if (!isRunning) ...[
                                     IconButton(
                                       tooltip: 'Edit',
-                                      icon: const Icon(
+                                      icon: Icon(
                                         Icons.edit_outlined,
                                         size: 18,
+                                        color: context.cfColors.info,
                                       ),
                                       onPressed: () => _showRunnerDialog(
                                         context,
@@ -303,9 +310,10 @@ class RunnerPanel extends StatelessWidget {
                                     ),
                                     IconButton(
                                       tooltip: 'Run',
-                                      icon: const Icon(
+                                      icon: Icon(
                                         Icons.play_arrow,
                                         size: 18,
+                                        color: context.cfColors.added,
                                       ),
                                       onPressed: () =>
                                           store.startRunner(runner),
@@ -314,10 +322,10 @@ class RunnerPanel extends StatelessWidget {
                                     if (isFlutter) ...[
                                       IconButton(
                                         tooltip: 'Hot Reload',
-                                        icon: const Icon(
+                                        icon: Icon(
                                           Icons.bolt,
                                           size: 18,
-                                          color: Colors.amber,
+                                          color: context.cfColors.modified,
                                         ),
                                         onPressed: () =>
                                             store.executeRunnerAction(
@@ -327,9 +335,10 @@ class RunnerPanel extends StatelessWidget {
                                       ),
                                       IconButton(
                                         tooltip: 'Hot Restart',
-                                        icon: const Icon(
+                                        icon: Icon(
                                           Icons.refresh,
                                           size: 18,
+                                          color: context.cfColors.removed,
                                         ),
                                         onPressed: () =>
                                             store.executeRunnerAction(
@@ -340,10 +349,10 @@ class RunnerPanel extends StatelessWidget {
                                     ],
                                     IconButton(
                                       tooltip: 'Stop',
-                                      icon: const Icon(
+                                      icon: Icon(
                                         Icons.stop,
                                         size: 18,
-                                        color: Colors.red,
+                                        color: context.cfColors.warning,
                                       ),
                                       onPressed: () =>
                                           store.stopRunner(runner.id),

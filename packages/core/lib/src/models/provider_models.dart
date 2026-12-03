@@ -38,6 +38,7 @@ enum AgentEventKind {
   sessionBound,
   textDelta,
   toolCall,
+  toolError,
   permissionRequest,
   completed,
   failed,

@@ -1,3 +1,6 @@
+import 'package:codefusion/app/app_theme.dart';
+import 'package:codefusion/app/hover_reveal.dart';
+import 'package:codefusion/features/git/git_status_badge.dart';
 import 'package:core/core.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -40,7 +43,7 @@ class GitFileTreeList extends StatelessWidget {
     if (!treeMode) {
       return ListView.builder(
         itemCount: files.length,
-        itemBuilder: (_, i) => _buildFileTile(files[i], 0),
+        itemBuilder: (context, i) => _buildFileTile(context, files[i], 0),
       );
     }
 
@@ -72,7 +75,7 @@ class GitFileTreeList extends StatelessWidget {
       final sortedFiles = [...node.files]
         ..sort((a, b) => a.path.compareTo(b.path));
       for (final file in sortedFiles) {
-        rows.add(_buildFileTile(file, depth));
+        rows.add(_buildFileTile(context, file, depth));
       }
     }
 
@@ -86,123 +89,185 @@ class GitFileTreeList extends StatelessWidget {
   Widget _buildDirHeader(_TreeNode node, int depth) {
     final dirPaths = node.allFilePaths();
     final isCollapsed = collapsedDirs.contains(node.fullPath);
-    return InkWell(
-      onTap: () => onToggleDir(node.fullPath),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(8.0 + depth * 12.0, 4, 8, 4),
-        child: Row(
-          children: [
-            Icon(
-              isCollapsed ? Icons.chevron_right : Icons.expand_more,
-              size: 16,
-            ),
-            const SizedBox(width: 4),
-            const Icon(Icons.folder_outlined, size: 15),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                node.name,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-                overflow: TextOverflow.ellipsis,
+    return HoverReveal(
+      builder: (context, revealed) {
+        final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
+            onTap: () => onToggleDir(node.fullPath),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(6.0 + depth * 12.0, 2, 4, 2),
+              child: Row(
+                children: [
+                  Icon(
+                    isCollapsed ? Icons.chevron_right : Icons.expand_more,
+                    size: 16,
+                    color: muted,
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(Icons.folder_outlined, size: 15, color: muted),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      node.name,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: muted,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  HoverReveal.actions(
+                    revealed: revealed,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: _stageActions(
+                        paths: dirPaths,
+                        stageTooltip: isStagedSection
+                            ? 'Unstage folder'
+                            : 'Stage folder',
+                        commentTooltip: 'Stage folder with Comment',
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-            IconButton(
-              tooltip: isStagedSection ? 'Unstage folder' : 'Stage folder',
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.all(4),
-              constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-              icon: Icon(
-                isStagedSection
-                    ? Icons.remove_circle_outline
-                    : Icons.add_circle_outline,
-                size: 16,
-              ),
-              onPressed: () => onToggleStage(dirPaths),
-            ),
-            if (!isStagedSection && onStageWithComment != null) ...[
-              const SizedBox(width: 6),
-              IconButton(
-                tooltip: 'Stage folder with Comment',
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.all(4),
-                constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                icon: const Icon(Icons.add_comment_outlined, size: 16),
-                onPressed: () => onStageWithComment!(dirPaths),
-              ),
-            ],
-          ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildFileTile(BuildContext context, GitChangedFile file, int depth) {
+    final name = file.path.split('/').last;
+    final isSelected = selectedPath == file.path;
+    final isReviewed = reviewedPaths.contains(file.path);
+    final badgeColor = isStagedSection
+        ? context.cfColors.added
+        : GitStatusBadge.colorFor(context, file.status);
+    return HoverReveal(
+      alwaysShow: isSelected,
+      builder: (context, revealed) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        child: ListTile(
+          dense: true,
+          visualDensity: const VisualDensity(vertical: -3),
+          contentPadding: EdgeInsets.only(left: 6.0 + depth * 12.0, right: 4),
+          selected: isSelected,
+          leading: GitStatusBadge(
+            label: isStagedSection ? 'S' : file.status,
+            color: badgeColor,
+          ),
+          minLeadingWidth: 18,
+          title: Text(
+            name,
+            style: const TextStyle(fontSize: 12),
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: _fileTrailing(context, file, isReviewed, revealed),
+          onTap: () => onSelectFile(file.path),
         ),
       ),
     );
   }
 
-  Widget _buildFileTile(GitChangedFile file, int depth) {
-    final name = file.path.split('/').last;
-    final isSelected = selectedPath == file.path;
-    final isReviewed = reviewedPaths.contains(file.path);
-    final statusColor = switch (file.status) {
-      'A' || '?' => Colors.green,
-      'D' => Colors.red,
-      _ => Colors.amber,
-    };
-    return ListTile(
-      dense: true,
-      contentPadding: EdgeInsets.only(left: 12.0 + depth * 12.0, right: 8),
-      selected: isSelected,
-      leading: Text(
-        isStagedSection ? 'S' : file.status,
-        style: TextStyle(
-          fontWeight: FontWeight.bold,
-          color: isStagedSection ? Colors.green : statusColor,
+  Widget _fileTrailing(
+    BuildContext context,
+    GitChangedFile file,
+    bool isReviewed,
+    bool revealed,
+  ) {
+    final cf = context.cfColors;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(
+                text: '+${file.additions}',
+                style: TextStyle(color: cf.added),
+              ),
+              const TextSpan(text: ' '),
+              TextSpan(
+                text: '−${file.deletions}',
+                style: TextStyle(color: cf.removed),
+              ),
+            ],
+          ),
+          style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
         ),
-      ),
-      title: Text(
-        name,
-        style: const TextStyle(fontSize: 12),
-        overflow: TextOverflow.ellipsis,
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            '+${file.additions} -${file.deletions}',
-            style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
-          ),
-          const SizedBox(width: 10),
-          IconButton(
-            tooltip: isStagedSection ? 'Unstage staged file' : 'Stage',
-            visualDensity: VisualDensity.compact,
-            padding: const EdgeInsets.all(4),
-            constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-            icon: Icon(
-              isStagedSection
-                  ? Icons.remove_circle_outline
-                  : Icons.add_circle_outline,
-              size: 16,
-            ),
-            onPressed: () => onToggleStage([file.path]),
-          ),
-          if (!isStagedSection && onStageWithComment != null) ...[
-            const SizedBox(width: 6),
-            IconButton(
-              tooltip: 'Stage with Comment',
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.all(4),
-              constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-              icon: const Icon(Icons.add_comment_outlined, size: 16),
-              onPressed: () => onStageWithComment!([file.path]),
-            ),
-          ],
-          if (isReviewed) ...[
-            const SizedBox(width: 6),
-            const Icon(Icons.check_circle, size: 14, color: Colors.green),
-          ],
+        if (isReviewed) ...[
+          const SizedBox(width: 6),
+          Icon(Icons.check_circle, size: 14, color: cf.added),
         ],
+        const SizedBox(width: 6),
+        HoverReveal.actions(
+          revealed: revealed,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: _fileActions(file),
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _fileActions(GitChangedFile file) {
+    return _stageActions(
+      paths: [file.path],
+      stageTooltip: isStagedSection ? 'Unstage staged file' : 'Stage',
+      commentTooltip: 'Stage with Comment',
+    );
+  }
+
+  List<Widget> _stageActions({
+    required List<String> paths,
+    required String stageTooltip,
+    required String commentTooltip,
+  }) {
+    return [
+      _RowAction(
+        tooltip: stageTooltip,
+        icon: isStagedSection
+            ? Icons.remove_circle_outline
+            : Icons.add_circle_outline,
+        onPressed: () => onToggleStage(paths),
       ),
-      onTap: () => onSelectFile(file.path),
+      if (!isStagedSection && onStageWithComment != null)
+        _RowAction(
+          tooltip: commentTooltip,
+          icon: Icons.add_comment_outlined,
+          onPressed: () => onStageWithComment!(paths),
+        ),
+    ];
+  }
+}
+
+class _RowAction extends StatelessWidget {
+  const _RowAction({
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: tooltip,
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.all(4),
+      constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+      icon: Icon(icon, size: 15),
+      onPressed: onPressed,
     );
   }
 }

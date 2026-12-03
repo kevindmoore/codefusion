@@ -88,14 +88,16 @@ class DiagnosticsPanel extends StatelessWidget {
                   : ListView.builder(
                       padding: const EdgeInsets.all(8),
                       itemCount: logs.length,
-                      itemBuilder: (_, i) {
+                      itemBuilder: (context, i) {
                         final entry = logs[i];
                         return Text(
                           entry.line,
                           style: TextStyle(
                             fontFamily: 'monospace',
                             fontSize: 11,
-                            color: entry.isError ? Colors.redAccent : null,
+                            color: entry.isError
+                                ? Theme.of(context).colorScheme.error
+                                : null,
                           ),
                         );
                       },

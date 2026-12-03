@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_theme.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
@@ -146,7 +147,7 @@ class _GitCommitBarState extends State<GitCommitBar> {
                     fontSize: 11,
                     color: _isError
                         ? Theme.of(context).colorScheme.error
-                        : Colors.green,
+                        : context.cfColors.added,
                   ),
                 ),
               ],

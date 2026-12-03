@@ -30,6 +30,63 @@ void main() {
     );
     expect(textEvent?.kind, AgentEventKind.textDelta);
     expect(textEvent?.text, 'Hello from Claude');
+
+    final args = ClaudeCodeAdapter.buildArgs(
+      const ProviderTurnRequest(
+        conversationId: 'c1',
+        workingDirectory: '/tmp',
+        prompt: 'Fix bug',
+        nativeSessionId: 'sess-1',
+        model: 'sonnet',
+        effort: 'high',
+        systemPromptAppend: 'Keep it concise',
+      ),
+    );
+    expect(
+      args,
+      containsAllInOrder([
+        '--permission-mode',
+        'acceptEdits',
+        '--allowedTools',
+        ClaudeCodeAdapter.allowedTools.join(','),
+        '--disallowedTools',
+        ClaudeCodeAdapter.disallowedTools.join(','),
+        '--resume',
+        'sess-1',
+        '--model',
+        'sonnet',
+        '--effort',
+        'high',
+        '--append-system-prompt',
+        'Keep it concise',
+        '--',
+        'Fix bug',
+      ]),
+    );
+    // No pre-approved command may be a bare program prefix like `git *`.
+    for (final rule in ClaudeCodeAdapter.allowedTools) {
+      expect(rule, isNot(matches(RegExp(r'^Bash\(\w+ \*\)$'))));
+    }
+  });
+
+  test('effort is validated before it reaches CLI arguments', () {
+    const bad = ProviderTurnRequest(
+      conversationId: 'c1',
+      workingDirectory: '/tmp',
+      prompt: 'x',
+      effort: 'high\nsandbox_mode="danger-full-access"',
+    );
+    expect(() => CodexAdapter.buildArgs(bad), throwsArgumentError);
+    expect(() => ClaudeCodeAdapter.buildArgs(bad), throwsArgumentError);
+
+    const dashPrompt = ProviderTurnRequest(
+      conversationId: 'c1',
+      workingDirectory: '/tmp',
+      prompt: '--dangerously-skip-permissions',
+    );
+    final args = ClaudeCodeAdapter.buildArgs(dashPrompt);
+    expect(args[args.length - 2], '--');
+    expect(args.last, '--dangerously-skip-permissions');
   });
 
   test('AcpProviderAdapter parses ACP session/update notifications', () {
@@ -55,6 +112,29 @@ void main() {
     expect(bound?.kind, AgentEventKind.sessionBound);
     expect(bound?.nativeSessionId, 'th-99');
 
+    final codexArgs = CodexAdapter.buildArgs(
+      const ProviderTurnRequest(
+        conversationId: 'c3',
+        workingDirectory: '/tmp',
+        prompt: 'Add test',
+        model: 'gpt-6.2-sol',
+        effort: 'xhigh',
+      ),
+    );
+    expect(
+      codexArgs,
+      containsAllInOrder([
+        'exec',
+        '--json',
+        '--skip-git-repo-check',
+        '--model',
+        'gpt-6.2-sol',
+        '-c',
+        'model_reasoning_effort=xhigh',
+        'Add test',
+      ]),
+    );
+
     final msg = CodexAdapter.parseCodexJsonLine(
       'c3',
       jsonEncode({
@@ -79,4 +159,118 @@ void main() {
     expect(prompt, contains('lib/auth.dart'));
     expect(prompt, contains('Use Signals'));
   });
+
+  test('Codex receives turn context in the prompt; bare prompt without it', () {
+    const withContext = ProviderTurnRequest(
+      conversationId: 'c1',
+      workingDirectory: '/tmp',
+      prompt: 'fix the bug',
+      systemPromptAppend: '# Relevant Persistent Context\n- use signals',
+    );
+    final args = CodexAdapter.buildArgs(withContext);
+    expect(args.last, startsWith('<codefusion-context>\n# Relevant'));
+    expect(args.last, endsWith('</codefusion-context>\n\nfix the bug'));
+
+    const bare = ProviderTurnRequest(
+      conversationId: 'c1',
+      workingDirectory: '/tmp',
+      prompt: 'fix the bug',
+      systemPromptAppend: '   ',
+    );
+    expect(CodexAdapter.buildArgs(bare).last, 'fix the bug');
+  });
+
+  test(
+    'ClaudeCodeAdapter builds interactive permission args and responses',
+    () {
+      final args = ClaudeCodeAdapter.buildArgs(
+        ProviderTurnRequest(
+          conversationId: 'c1',
+          workingDirectory: '/tmp',
+          prompt: 'Run custom script',
+          onPermissionRequest: (_, _, _) async => true,
+        ),
+      );
+      expect(
+        args,
+        containsAllInOrder([
+          '-p',
+          '--output-format',
+          'stream-json',
+          '--input-format',
+          'stream-json',
+          '--permission-prompt-tool',
+          'stdio',
+        ]),
+      );
+      expect(args, isNot(contains('Run custom script')));
+
+      final allow = ClaudeCodeAdapter.buildControlResponse(
+        requestId: 'req-1',
+        approved: true,
+        updatedInput: const {'command': 'npm test'},
+      );
+      final allowResp =
+          (allow['response'] as Map)['response'] as Map<String, Object?>;
+      expect(allowResp['behavior'], 'allow');
+      expect((allowResp['updatedInput'] as Map)['command'], 'npm test');
+
+      final deny = ClaudeCodeAdapter.buildControlResponse(
+        requestId: 'req-2',
+        approved: false,
+      );
+      final denyResp =
+          (deny['response'] as Map)['response'] as Map<String, Object?>;
+      expect(denyResp['behavior'], 'deny');
+    },
+  );
+
+  test(
+    'ClaudeCodeAdapter parses tool_result errors and permission_denials',
+    () {
+      final toolErrEvents = ClaudeCodeAdapter.parseStreamJsonEvents(
+        'c1',
+        jsonEncode({
+          'type': 'user',
+          'message': {
+            'content': [
+              {
+                'type': 'tool_result',
+                'tool_use_id': 'toolu_123',
+                'is_error': true,
+                'content': 'Command failed with exit code 1',
+              },
+            ],
+          },
+        }),
+      );
+      expect(toolErrEvents, hasLength(1));
+      expect(toolErrEvents.first.kind, AgentEventKind.toolError);
+      expect(
+        toolErrEvents.first.errorMessage,
+        'Command failed with exit code 1',
+      );
+
+      final resultEvents = ClaudeCodeAdapter.parseStreamJsonEvents(
+        'c1',
+        jsonEncode({
+          'type': 'result',
+          'is_error': true,
+          'result': 'Blocked by policy',
+          'permission_denials': [
+            {
+              'tool_name': 'Bash',
+              'tool_input': {'command': 'rm -rf build'},
+            },
+          ],
+        }),
+      );
+      expect(resultEvents, hasLength(2));
+      expect(resultEvents[0].kind, AgentEventKind.toolError);
+      expect(resultEvents[0].toolName, 'Bash');
+      expect(resultEvents[0].errorMessage, contains('Permission denied'));
+      expect(resultEvents[1].kind, AgentEventKind.toolError);
+      expect(resultEvents[1].errorMessage, 'Blocked by policy');
+    },
+  );
 }

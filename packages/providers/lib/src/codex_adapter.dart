@@ -35,22 +35,28 @@ class CodexAdapter implements AiProviderAdapter {
     return controller.stream;
   }
 
+  static List<String> buildArgs(ProviderTurnRequest request) => <String>[
+    'exec',
+    '--json',
+    '--skip-git-repo-check',
+    if (request.model != null) ...['--model', request.model!],
+    if (request.validatedEffort != null) ...[
+      '-c',
+      'model_reasoning_effort=${request.validatedEffort!}',
+    ],
+    // `codex exec` starts a fresh session every turn and has no
+    // system-prompt flag, so context rides in the prompt each time. `--`
+    // keeps a prompt that starts with `-` from being parsed as a flag.
+    '--',
+    request.promptWithContext,
+  ];
+
   Future<void> _execute(
     ProviderTurnRequest request,
     StreamController<AgentEvent> controller,
   ) async {
     try {
-      final args = <String>[
-        'exec',
-        '--json',
-        '--skip-git-repo-check',
-        if (request.model != null) ...['--model', request.model!],
-        if (request.effort != null) ...[
-          '-c',
-          'model_reasoning_effort=${request.effort!}',
-        ],
-        request.prompt,
-      ];
+      final args = buildArgs(request);
 
       final process = await Process.start(
         executablePath,

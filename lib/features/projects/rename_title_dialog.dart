@@ -34,6 +34,7 @@ class _RenameTitleDialogState extends State<RenameTitleDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: Text(widget.dialogTitle),
       content: TextField(
         controller: _controller,

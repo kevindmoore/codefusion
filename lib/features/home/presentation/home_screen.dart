@@ -1,6 +1,9 @@
 import 'dart:convert';
 
 import 'package:codefusion/app/di.dart';
+import 'package:codefusion/features/home/presentation/home_app_bar.dart';
+import 'package:codefusion/features/home/presentation/keyboard_shortcuts_dialog.dart';
+import 'package:codefusion/features/home/presentation/mobile_workspace.dart';
 import 'package:codefusion/features/home/presentation/workspace_panel_registry.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/projects/projects_panel.dart';
@@ -18,38 +21,34 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  static const _compactBreakpoint = 760.0;
   final _maximizedPanelId = signal<String?>(null);
+  final _mobilePanelId = signal<String>('conversation');
   late final Signal<DockNode> _layoutSignal;
+
+  DockNode _defaultLayout() => const DockSplit(
+    axis: Axis.horizontal,
+    weights: [0.24, 0.50, 0.26],
+    children: [
+      DockTabs(panelIds: ['projects']),
+      DockSplit(
+        axis: Axis.vertical,
+        weights: [0.70, 0.30],
+        children: [
+          DockTabs(panelIds: ['conversation', 'diff', 'files']),
+          DockTabs(
+            panelIds: ['runners', 'logs', 'memory', 'diagnostics', 'settings'],
+          ),
+        ],
+      ),
+      DockTabs(panelIds: ['changes', 'history']),
+    ],
+  );
 
   @override
   void initState() {
     super.initState();
-    _layoutSignal = signal<DockNode>(
-      const DockSplit(
-        axis: Axis.horizontal,
-        weights: [0.24, 0.50, 0.26],
-        children: [
-          DockTabs(panelIds: ['projects']),
-          DockSplit(
-            axis: Axis.vertical,
-            weights: [0.70, 0.30],
-            children: [
-              DockTabs(panelIds: ['conversation', 'diff', 'files']),
-              DockTabs(
-                panelIds: [
-                  'runners',
-                  'logs',
-                  'memory',
-                  'diagnostics',
-                  'settings',
-                ],
-              ),
-            ],
-          ),
-          DockTabs(panelIds: ['changes', 'history']),
-        ],
-      ),
-    );
+    _layoutSignal = signal<DockNode>(_defaultLayout());
     Future.microtask(() async {
       await getIt<WorkspaceStore>().connect();
       await _restoreLayout();
@@ -86,7 +85,54 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     _maximizedPanelId.value = null;
-    _layoutSignal.value = activate(_layoutSignal.value);
+    _mobilePanelId.value = panelId;
+    var current = _layoutSignal.value;
+    if (!_containsPanel(current, panelId)) {
+      current = _appendPanelToRightmostTabs(current, panelId);
+    }
+    _layoutSignal.value = activate(current);
+  }
+
+  void _resetLayout() {
+    _maximizedPanelId.value = null;
+    final next = _defaultLayout();
+    _layoutSignal.value = next;
+    _persistLayout(next);
+  }
+
+  bool _containsPanel(DockNode node, String panelId) {
+    switch (node) {
+      case DockTabs(:final panelIds):
+        return panelIds.contains(panelId);
+      case DockSplit(:final children):
+        return children.any((c) => _containsPanel(c, panelId));
+    }
+  }
+
+  DockNode _appendPanelToRightmostTabs(DockNode node, String panelId) {
+    switch (node) {
+      case DockTabs(:final panelIds):
+        return DockTabs(
+          panelIds: [...panelIds, panelId],
+          activeIndex: panelIds.length,
+        );
+      case DockSplit(:final axis, :final weights, :final children):
+        if (children.isEmpty) return node;
+        final updated = [...children];
+        updated[updated.length - 1] = _appendPanelToRightmostTabs(
+          updated.last,
+          panelId,
+        );
+        return DockSplit(axis: axis, weights: weights, children: updated);
+    }
+  }
+
+  void _reviewChanges() {
+    final store = getIt<WorkspaceStore>();
+    store.turnFileFilter.value = null;
+    store.refreshChangedFiles();
+    _focusPanel('changes');
+    _focusPanel('diff');
   }
 
   Future<void> _persistLayout(DockNode node) async {
@@ -108,6 +154,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ('Focus Changed Files', () => _focusPanel('changes')),
       ('Focus Graphical Diff Viewer', () => _focusPanel('diff')),
       ('Focus Runner Logs', () => _focusPanel('logs')),
+      ('Keyboard Shortcuts', () => showKeyboardShortcutsDialog(context)),
       (
         'Toggle Light / Dark Theme',
         () => store.isDarkTheme.value = !store.isDarkTheme.value,
@@ -125,39 +172,43 @@ class _HomeScreenState extends State<HomeScreen> {
                 .toList();
             return AlertDialog(
               title: const Text('Command Palette'),
+              // Up to 300 tall, but shrinks (the list scrolls) when the
+              // keyboard leaves the dialog less room.
               content: SizedBox(
                 width: 420,
-                height: 300,
-                child: Column(
-                  children: [
-                    TextField(
-                      autofocus: true,
-                      decoration: const InputDecoration(
-                        hintText: 'Type a command...',
-                        prefixIcon: Icon(Icons.search),
-                        border: OutlineInputBorder(),
-                        isDense: true,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 300),
+                  child: Column(
+                    children: [
+                      TextField(
+                        autofocus: true,
+                        decoration: const InputDecoration(
+                          hintText: 'Type a command...',
+                          prefixIcon: Icon(Icons.search),
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        onChanged: (v) => setState(() => query = v),
                       ),
-                      onChanged: (v) => setState(() => query = v),
-                    ),
-                    const SizedBox(height: 8),
-                    Expanded(
-                      child: ListView.builder(
-                        itemCount: filtered.length,
-                        itemBuilder: (_, i) {
-                          final cmd = filtered[i];
-                          return ListTile(
-                            dense: true,
-                            title: Text(cmd.$1),
-                            onTap: () {
-                              Navigator.of(ctx).pop();
-                              cmd.$2();
-                            },
-                          );
-                        },
+                      const SizedBox(height: 8),
+                      Expanded(
+                        child: ListView.builder(
+                          itemCount: filtered.length,
+                          itemBuilder: (_, i) {
+                            final cmd = filtered[i];
+                            return ListTile(
+                              dense: true,
+                              title: Text(cmd.$1),
+                              onTap: () {
+                                Navigator.of(ctx).pop();
+                                cmd.$2();
+                              },
+                            );
+                          },
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             );
@@ -173,6 +224,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final registry = buildWorkspacePanelRegistry(
       store: store,
       focusPanel: _focusPanel,
+      onReviewChanges: _reviewChanges,
     );
 
     return PlatformMenuBar(
@@ -195,6 +247,14 @@ class _HomeScreenState extends State<HomeScreen> {
                     meta: true,
                   ),
                   onSelected: () => _openCommandPalette(context),
+                ),
+                PlatformMenuItem(
+                  label: 'Keyboard Shortcuts...',
+                  shortcut: const SingleActivator(
+                    LogicalKeyboardKey.slash,
+                    meta: true,
+                  ),
+                  onSelected: () => showKeyboardShortcutsDialog(context),
                 ),
               ],
             ),
@@ -239,10 +299,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 LogicalKeyboardKey.keyR,
                 meta: true,
               ),
-              onSelected: () {
-                store.refreshChangedFiles();
-                _focusPanel('diff');
-              },
+              onSelected: _reviewChanges,
             ),
           ],
         ),
@@ -258,14 +315,34 @@ class _HomeScreenState extends State<HomeScreen> {
               members: [
                 PlatformMenuItem(
                   label: 'Projects',
+                  shortcut: const SingleActivator(
+                    LogicalKeyboardKey.digit1,
+                    meta: true,
+                  ),
                   onSelected: () => _focusPanel('projects'),
                 ),
                 PlatformMenuItem(
                   label: 'AI Conversation',
+                  shortcut: const SingleActivator(
+                    LogicalKeyboardKey.digit2,
+                    meta: true,
+                  ),
                   onSelected: () => _focusPanel('conversation'),
                 ),
                 PlatformMenuItem(
+                  label: 'Changed Files',
+                  shortcut: const SingleActivator(
+                    LogicalKeyboardKey.digit3,
+                    meta: true,
+                  ),
+                  onSelected: () => _focusPanel('changes'),
+                ),
+                PlatformMenuItem(
                   label: 'Diff Viewer',
+                  shortcut: const SingleActivator(
+                    LogicalKeyboardKey.digit4,
+                    meta: true,
+                  ),
                   onSelected: () => _focusPanel('diff'),
                 ),
                 PlatformMenuItem(
@@ -283,6 +360,26 @@ class _HomeScreenState extends State<HomeScreen> {
                 PlatformMenuItem(
                   label: 'Memory',
                   onSelected: () => _focusPanel('memory'),
+                ),
+                PlatformMenuItem(
+                  label: 'Git & Worktrees',
+                  onSelected: () => _focusPanel('history'),
+                ),
+                PlatformMenuItem(
+                  label: 'Diagnostics',
+                  onSelected: () => _focusPanel('diagnostics'),
+                ),
+                PlatformMenuItem(
+                  label: 'Settings',
+                  onSelected: () => _focusPanel('settings'),
+                ),
+              ],
+            ),
+            PlatformMenuItemGroup(
+              members: [
+                PlatformMenuItem(
+                  label: 'Reset Workspace Layout',
+                  onSelected: _resetLayout,
                 ),
               ],
             ),
@@ -306,63 +403,31 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
       ],
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-          appBar: AppBar(
-            title: const Text('CodeFusion'),
-            actions: [
-              IconButton(
-                tooltip: 'Command Palette (Cmd+K)',
-                icon: const Icon(Icons.terminal),
-                onPressed: () => _openCommandPalette(context),
-              ),
-              SignalBuilder(
-                builder: (context) {
-                  final dark = store.isDarkTheme.value;
-                  return IconButton(
-                    tooltip: dark
-                        ? 'Switch to Light Theme'
-                        : 'Switch to Dark Theme',
-                    icon: Icon(dark ? Icons.light_mode : Icons.dark_mode),
-                    onPressed: () => store.isDarkTheme.value = !dark,
-                  );
-                },
-              ),
-              SignalBuilder(
-                builder: (context) {
-                  final connected = store.isConnected.value;
-                  final error = store.connectionError.value;
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Tooltip(
-                      message: connected
-                          ? 'Connected to CodeFusion Host'
-                          : (error ?? 'Click to connect to CodeFusion Host'),
-                      child: ActionChip(
-                        avatar: Icon(
-                          connected ? Icons.cloud_done : Icons.cloud_off,
-                          size: 16,
-                          color: connected ? Colors.green : Colors.orange,
-                        ),
-                        label: Text(
-                          connected ? 'Host Connected' : 'Host Offline',
-                        ),
-                        onPressed: connected ? null : store.connect,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
-          body: DockingWorkspace(
-            layoutSignal: _layoutSignal,
-            maximizedPanelId: _maximizedPanelId,
-            registry: registry,
-            onLayoutChanged: _persistLayout,
-          ),
-        ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isCompact = constraints.maxWidth < _compactBreakpoint;
+          return Scaffold(
+            appBar: buildHomeAppBar(
+              context: context,
+              store: store,
+              isCompact: isCompact,
+              onOpenCommandPalette: () => _openCommandPalette(context),
+              onOpenShortcuts: () => showKeyboardShortcutsDialog(context),
+            ),
+            body: isCompact
+                ? MobileWorkspace(
+                    activePanelId: _mobilePanelId,
+                    registry: registry,
+                    conversationOpenRequests: store.conversationOpenRequests,
+                  )
+                : DockingWorkspace(
+                    layoutSignal: _layoutSignal,
+                    maximizedPanelId: _maximizedPanelId,
+                    registry: registry,
+                    onLayoutChanged: _persistLayout,
+                  ),
+          );
+        },
       ),
     );
   }

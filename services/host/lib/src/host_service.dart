@@ -5,8 +5,13 @@ import 'dart:io';
 import 'package:codefusion_host/src/external_tool_service.dart';
 import 'package:codefusion_host/src/git_engine.dart';
 import 'package:codefusion_host/src/host_agent_handler.dart';
+import 'package:codefusion_host/src/host_connection_gate.dart';
 import 'package:codefusion_host/src/host_git_handler.dart';
+import 'package:codefusion_host/src/host_intelligence_handler.dart';
+import 'package:codefusion_host/src/host_log_handler.dart';
 import 'package:codefusion_host/src/host_pairing_handler.dart';
+import 'package:codefusion_host/src/host_path_policy.dart';
+import 'package:codefusion_host/src/host_project_handler.dart';
 import 'package:codefusion_host/src/log_redactor.dart';
 import 'package:codefusion_host/src/model_discovery_service.dart';
 import 'package:codefusion_host/src/module_registry.dart';
@@ -14,7 +19,6 @@ import 'package:codefusion_host/src/permission_broker.dart';
 import 'package:codefusion_host/src/process_engine.dart';
 import 'package:core/core.dart';
 import 'package:intelligence/intelligence.dart';
-import 'package:path/path.dart' as p;
 import 'package:persistence/persistence.dart';
 import 'package:providers/providers.dart';
 import 'package:shelf/shelf.dart';
@@ -32,13 +36,21 @@ class CodeFusionHostService {
     ModuleRegistry? moduleRegistry,
     LifeOsAdapter? lifeOsAdapter,
     ModelDiscoveryService? modelDiscovery,
-  }) : processEngine = processEngine ?? ProcessEngine(),
+    this.hostLogPath,
+    String? accessToken,
+  }) : gate = HostConnectionGate(accessToken: accessToken),
+       processEngine = processEngine ?? ProcessEngine(),
        gitEngine = gitEngine ?? GitEngine(),
        providerRegistry = providerRegistry ?? createDefaultProviderRegistry(),
        externalToolService = externalToolService ?? ExternalToolService(),
        moduleRegistry = moduleRegistry ?? ModuleRegistry(),
        lifeOsAdapter = lifeOsAdapter ?? LifeOsAdapter(),
-       modelDiscovery = modelDiscovery ?? ModelDiscoveryService();
+       modelDiscovery = modelDiscovery ?? ModelDiscoveryService() {
+    intelligence = HostIntelligenceHandler(
+      db: db,
+      lifeOsAdapter: this.lifeOsAdapter,
+    );
+  }
 
   final CodeFusionDatabase db;
   final ProcessEngine processEngine;
@@ -48,12 +60,21 @@ class CodeFusionHostService {
   final ModuleRegistry moduleRegistry;
   final LifeOsAdapter lifeOsAdapter;
   final ModelDiscoveryService modelDiscovery;
+  final String? hostLogPath;
   final PermissionBroker permissionBroker = PermissionBroker();
-  bool _lifeosEnabled = false;
-  IntelligenceMode _intelligenceMode = IntelligenceMode.standard;
+  final HostConnectionGate gate;
+  late final HostIntelligenceHandler intelligence;
+  late final HostPathPolicy pathPolicy = HostPathPolicy.forHost(
+    db: db,
+    gitEngine: gitEngine,
+  );
 
   HttpServer? _server;
   final Set<WebSocketChannel> _clients = {};
+
+  /// Recent events kept for `events.resume`; bounded so a long-running Host
+  /// (runner logs, agent deltas) does not grow without limit.
+  static const maxEventLog = 2000;
   final List<HostEnvelope> _eventLog = [];
   int _nextSeq = 1;
   int _idCounter = 0;
@@ -78,10 +99,16 @@ class CodeFusionHostService {
 
     final wsHandler = webSocketHandler((WebSocketChannel channel, String? _) {
       _clients.add(channel);
+      gate.opened(channel);
+      void drop([Object? _]) {
+        _clients.remove(channel);
+        gate.closed(channel);
+      }
+
       channel.stream.listen(
         (raw) => _handleMessage(channel, raw),
-        onDone: () => _clients.remove(channel),
-        onError: (_) => _clients.remove(channel),
+        onDone: drop,
+        onError: drop,
       );
     });
 
@@ -118,16 +145,27 @@ class CodeFusionHostService {
       payload: payload,
     );
     _eventLog.add(env);
+    if (_eventLog.length > maxEventLog) {
+      _eventLog.removeRange(0, _eventLog.length - maxEventLog);
+    }
     final encoded = jsonEncode(env.toJson());
-    for (final client in _clients.toList()) {
+    for (final client in _clients.where(gate.isAdmitted).toList()) {
       client.sink.add(encoded);
     }
   }
 
   Future<void> _handleMessage(WebSocketChannel channel, dynamic raw) async {
-    final jsonMap = (jsonDecode(raw as String) as Map).cast<String, Object?>();
-    final req = HostEnvelope.fromJson(jsonMap);
+    final HostEnvelope req;
+    try {
+      req = HostEnvelope.fromJson(
+        (jsonDecode(raw as String) as Map).cast<String, Object?>(),
+      );
+    } catch (_) {
+      gate.rejectMalformed(channel);
+      return;
+    }
     if (req.type != HostEnvelopeType.request) return;
+    if (!gate.screen(channel, req)) return;
 
     if (req.method == HostMethods.eventsResume) {
       final afterSeq = (req.payload['afterSeq'] as int?) ?? 0;
@@ -182,49 +220,21 @@ class CodeFusionHostService {
       case HostMethods.hostPing:
         return {'ok': true, 'protocol': HostMethods.protocolVersion};
 
+      case HostMethods.hostLogTail:
+        return HostLogHandler(logPath: hostLogPath).tail(payload);
+
       case HostMethods.projectList:
         final list = await db.listProjects();
         return {'projects': list.map((e) => e.toJson()).toList()};
 
       case HostMethods.projectAdd:
-        final rootPath = payload['rootPath'] as String;
-        final now = DateTime.now().toUtc();
-        final project = Project(
-          id: _nextId('proj'),
-          name: (payload['name'] as String?) ?? p.basename(rootPath),
-          rootPath: rootPath,
-          createdAt: now,
-          updatedAt: now,
-        );
-        await db.upsertProject(project);
-        await db.upsertConversation(
-          Conversation(
-            id: _nextId('conv'),
-            projectId: project.id,
-            title: 'New Conversation',
-            provider: ProviderKind.claudeCode,
-            createdAt: now,
-            updatedAt: now,
-          ),
-        );
-        _emitEvent(HostMethods.eventProjectUpdated, {
-          'project': project.toJson(),
-        });
-        return {'project': project.toJson()};
-
       case HostMethods.projectRemove:
-        final deleted = await db.deleteProject(payload['id'] as String);
-        return {'deleted': deleted};
-
       case HostMethods.projectUpdate:
-        final project = Project.fromJson(
-          (payload['project'] as Map).cast<String, Object?>(),
-        ).copyWith(updatedAt: DateTime.now().toUtc());
-        await db.upsertProject(project);
-        _emitEvent(HostMethods.eventProjectUpdated, {
-          'project': project.toJson(),
-        });
-        return {'project': project.toJson()};
+        return HostProjectHandler(
+          db: db,
+          emitEvent: _emitEvent,
+          nextId: _nextId,
+        ).handle(method, payload);
 
       case HostMethods.projectWorktrees:
       case HostMethods.gitCaptureBaseline:
@@ -238,7 +248,12 @@ class CodeFusionHostService {
       case HostMethods.gitStageHunk:
       case HostMethods.gitStagedFiles:
       case HostMethods.gitCommit:
-        return HostGitHandler(gitEngine: gitEngine).handle(method, payload);
+      case HostMethods.fsList:
+      case HostMethods.fsRead:
+        return HostGitHandler(
+          gitEngine: gitEngine,
+          pathPolicy: pathPolicy,
+        ).handle(method, payload);
 
       case HostMethods.conversationList:
         final convs = await db.listConversations(
@@ -276,7 +291,9 @@ class CodeFusionHostService {
         return {'conversation': conv.toJson()};
 
       case HostMethods.conversationDelete:
-        final deleted = await db.deleteConversation(payload['id'] as String);
+        final deletedId = payload['id'] as String;
+        final deleted = await db.deleteConversation(deletedId);
+        _emitEvent(HostMethods.eventConversationDeleted, {'id': deletedId});
         return {'deleted': deleted};
 
       case HostMethods.conversationMessages:
@@ -346,6 +363,8 @@ class CodeFusionHostService {
           providerRegistry: providerRegistry,
           permissionBroker: permissionBroker,
           emitEvent: _emitEvent,
+          gitEngine: gitEngine,
+          buildTurnContext: intelligence.buildTurnContext,
         ).sendConversationMessage(payload);
 
       case HostMethods.permissionRespond:
@@ -355,8 +374,7 @@ class CodeFusionHostService {
         return {'requestId': reqId, 'approved': approved};
 
       case HostMethods.layoutGet:
-        final layoutJson = await db.getLayoutJson(payload['id'] as String);
-        return {'layoutJson': layoutJson};
+        return {'layoutJson': await db.getLayoutJson(payload['id'] as String)};
 
       case HostMethods.layoutSave:
         await db.saveLayoutJson(
@@ -400,66 +418,28 @@ class CodeFusionHostService {
         return {'stopped': true};
 
       case HostMethods.runnerExecuteAction:
-        final executed = await processEngine.executeAction(
-          payload['runnerId'] as String,
-          payload['action'] as String,
-        );
-        return {'executed': executed};
+        final id = payload['runnerId'] as String;
+        final action = payload['action'] as String;
+        return {'executed': await processEngine.executeAction(id, action)};
 
       case HostMethods.moduleList:
         return {
-          'modules': moduleRegistry
-              .listModules()
-              .map((m) => m.toJson())
-              .toList(),
+          'modules': [for (final m in moduleRegistry.listModules()) m.toJson()],
         };
 
       case HostMethods.flutterDevices:
         final devices = await moduleRegistry.listFlutterDevices();
-        return {'devices': devices.map((d) => d.toJson()).toList()};
+        return {
+          'devices': [for (final d in devices) d.toJson()],
+        };
 
       case HostMethods.memoryList:
-        final entries = await db.listMemory(
-          projectId: payload['projectId'] as String?,
-        );
-        return {'entries': entries.map((e) => e.toJson()).toList()};
-
       case HostMethods.memorySave:
-        final entry = MemoryEntry.fromJson(
-          (payload['entry'] as Map).cast<String, Object?>(),
-        );
-        await db.upsertMemory(entry);
-        return {'entry': entry.toJson()};
-
       case HostMethods.memoryDelete:
-        final deleted = await db.deleteMemory(payload['id'] as String);
-        return {'deleted': deleted};
-
       case HostMethods.memoryRetrieve:
-        final entries = await db.retrieveRelevantMemory(
-          query: payload['query'] as String? ?? '',
-          projectId: payload['projectId'] as String?,
-        );
-        return {'entries': entries.map((e) => e.toJson()).toList()};
-
       case HostMethods.intelligenceStatus:
-        final status = await lifeOsAdapter.detectStatus(
-          enabled: _lifeosEnabled,
-          mode: _intelligenceMode,
-        );
-        return {'status': status.toJson()};
-
       case HostMethods.intelligenceConfigure:
-        _lifeosEnabled = payload['enabled'] == true;
-        final modeName = payload['mode'] as String?;
-        if (modeName != null) {
-          _intelligenceMode = IntelligenceMode.values.byName(modeName);
-        }
-        final status = await lifeOsAdapter.detectStatus(
-          enabled: _lifeosEnabled,
-          mode: _intelligenceMode,
-        );
-        return {'status': status.toJson()};
+        return intelligence.handle(method, payload);
 
       case HostMethods.pairingCreateOffer:
         return HostPairingHandler(db: db).createOffer(port);
@@ -476,8 +456,10 @@ class CodeFusionHostService {
       case HostMethods.externalToolOpen:
         final opened = await externalToolService.open(
           toolId: (payload['toolId'] as String?) ?? 'idea',
-          targetPath: payload['targetPath'] as String,
-          projectRoot: payload['projectRoot'] as String?,
+          targetPath: await pathPolicy.requireAllowed(
+            payload['targetPath'] as String,
+            relativeTo: payload['projectRoot'] as String?,
+          ),
           line: payload['line'] as int?,
           column: payload['column'] as int?,
         );

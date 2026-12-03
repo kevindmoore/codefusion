@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 Map<String, WorkspacePanelDescriptor> buildWorkspacePanelRegistry({
   required WorkspaceStore store,
   required void Function(String panelId) focusPanel,
+  VoidCallback? onReviewChanges,
 }) {
   return {
     'projects': WorkspacePanelDescriptor(
@@ -30,10 +31,13 @@ Map<String, WorkspacePanelDescriptor> buildWorkspacePanelRegistry({
       icon: Icons.chat_outlined,
       builder: (_) => ConversationPanel(
         store: store,
-        onReviewChanges: () {
-          store.refreshChangedFiles();
-          focusPanel('diff');
-        },
+        onReviewChanges:
+            onReviewChanges ??
+            () {
+              store.refreshChangedFiles();
+              focusPanel('changes');
+              focusPanel('diff');
+            },
       ),
     ),
     'changes': WorkspacePanelDescriptor(

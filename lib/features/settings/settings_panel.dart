@@ -1,6 +1,9 @@
+import 'package:codefusion/app/app_theme.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
+import 'package:codefusion/features/settings/host_connection_dialog.dart';
 import 'package:core/core.dart';
 import 'package:flutter/services.dart';
+import 'package:host_client/host_client.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
 
@@ -51,6 +54,37 @@ class _SettingsPanelState extends State<SettingsPanel> {
           padding: const EdgeInsets.all(12),
           children: [
             const Text(
+              'Host Connection',
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+            ),
+            const SizedBox(height: 6),
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                widget.store.isConnected.value
+                    ? Icons.cloud_done
+                    : Icons.cloud_off,
+                size: 18,
+                color: widget.store.isConnected.value
+                    ? context.cfColors.added
+                    : context.cfColors.warning,
+              ),
+              title: Text(
+                widget.store.client.uri.toString(),
+                style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: OutlinedButton(
+                onPressed: () =>
+                    showHostConnectionDialog(context, widget.store),
+                child: const Text('Change'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Divider(),
+            const SizedBox(height: 8),
+            const Text(
               'External Editor',
               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
             ),
@@ -84,13 +118,15 @@ class _SettingsPanelState extends State<SettingsPanel> {
             const SizedBox(height: 16),
             const Divider(),
             const SizedBox(height: 8),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                const Expanded(
-                  child: Text(
-                    'Mobile Remote Pairing',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                  ),
+                const Text(
+                  'Mobile Remote Pairing',
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                 ),
                 FilledButton.tonalIcon(
                   onPressed: _generateOffer,
@@ -125,7 +161,9 @@ class _SettingsPanelState extends State<SettingsPanel> {
                   d.revokedAt == null ? 'Active' : 'Revoked',
                   style: TextStyle(
                     fontSize: 11,
-                    color: d.revokedAt == null ? Colors.green : Colors.red,
+                    color: d.revokedAt == null
+                        ? context.cfColors.added
+                        : context.cfColors.removed,
                   ),
                 ),
                 trailing: d.revokedAt == null

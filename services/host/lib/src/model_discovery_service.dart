@@ -12,16 +12,12 @@ class ModelDiscoveryService {
   Future<List<DiscoveredModel>> discoverModels(ProviderKind kind) async {
     switch (kind) {
       case ProviderKind.claudeCode:
-        // Claude Code resolves these official aliases to the latest installed models.
+        // Claude Code resolves these official aliases to the current installed versions.
         return const [
-          (
-            id: 'sonnet',
-            label: 'Claude Sonnet (Latest)',
-            levels: _claudeLevels,
-          ),
-          (id: 'opus', label: 'Claude Opus (Latest)', levels: _claudeLevels),
-          (id: 'fable', label: 'Claude Fable (Latest)', levels: _claudeLevels),
-          (id: 'haiku', label: 'Claude Haiku (Latest)', levels: _claudeLevels),
+          (id: 'sonnet', label: 'Claude Sonnet 5.5', levels: _claudeLevels),
+          (id: 'opus', label: 'Claude Opus 5.5', levels: _claudeLevels),
+          (id: 'fable', label: 'Claude Fable 5.2', levels: _claudeLevels),
+          (id: 'haiku', label: 'Claude Haiku 5.5', levels: _claudeLevels),
         ];
 
       case ProviderKind.codex:

@@ -185,6 +185,13 @@ class CodeFusionDatabase extends _$CodeFusionDatabase {
     return rows.map(_toConversation).toList();
   }
 
+  Future<model.Conversation?> getConversation(String id) async {
+    final row = await (select(
+      conversations,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
+    return row == null ? null : _toConversation(row);
+  }
+
   Future<void> upsertConversation(model.Conversation c) async {
     await into(conversations).insertOnConflictUpdate(
       ConversationsCompanion(

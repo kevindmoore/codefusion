@@ -134,12 +134,24 @@ class GitEngine {
     return out;
   }
 
+  List<String> _diffScopeArgs(String baseSha, String? mode) => switch (mode) {
+    'staged' => const ['--cached'],
+    'unstaged' => const <String>[],
+    _ => [baseSha],
+  };
+
   Future<List<GitChangedFile>> getChangedFiles(
     String executionDir,
-    String baseSha,
-  ) async {
-    final numstat = await _git(executionDir, ['diff', '--numstat', baseSha]);
-    final status = await _git(executionDir, ['diff', '--name-status', baseSha]);
+    String baseSha, {
+    String? mode,
+  }) async {
+    final scope = _diffScopeArgs(baseSha, mode);
+    final numstat = await _git(executionDir, ['diff', '--numstat', ...scope]);
+    final status = await _git(executionDir, [
+      'diff',
+      '--name-status',
+      ...scope,
+    ]);
     if (numstat.exitCode != 0 || status.exitCode != 0) {
       throw StateError('git diff failed: ${numstat.stderr} ${status.stderr}');
     }
@@ -169,12 +181,14 @@ class GitEngine {
     }
 
     // Include untracked files so newly created files appear immediately in Review Changes.
-    final untrackedRes = await _git(executionDir, [
-      'ls-files',
-      '--others',
-      '--exclude-standard',
-    ]);
-    if (untrackedRes.exitCode == 0) {
+    final untrackedRes = mode == 'staged'
+        ? null
+        : await _git(executionDir, [
+            'ls-files',
+            '--others',
+            '--exclude-standard',
+          ]);
+    if (untrackedRes != null && untrackedRes.exitCode == 0) {
       for (final line in (untrackedRes.stdout as String).split('\n')) {
         final path = line.trim();
         if (path.isEmpty || statusMap.containsKey(path)) continue;
@@ -263,12 +277,13 @@ class GitEngine {
   Future<List<DiffHunk>> getFileDiff(
     String executionDir,
     String baseSha,
-    String filePath,
-  ) async {
+    String filePath, {
+    String? mode,
+  }) async {
     final res = await _git(executionDir, [
       'diff',
       '-U3',
-      baseSha,
+      ..._diffScopeArgs(baseSha, mode),
       '--',
       filePath,
     ]);

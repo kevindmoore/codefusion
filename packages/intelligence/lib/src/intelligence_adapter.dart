@@ -118,9 +118,22 @@ class LifeOsAdapter implements IntelligenceAdapter {
   }) async {
     final promptFile = File('$lifeosRoot/LIFEOS_SYSTEM_PROMPT.md');
     if (!promptFile.existsSync()) return null;
-    // Read-only bounded excerpt so we never mutate or bloat non-Claude prompts.
     final content = await promptFile.readAsString();
-    const maxChars = 4000;
-    return content.length > maxChars ? content.substring(0, maxChars) : content;
+    // Claude Code is the full-integration provider: it gets the whole prompt,
+    // the same file the LifeOS launcher attaches. Wrapped providers get a
+    // bounded excerpt so their prompts don't bloat.
+    if (provider == ProviderKind.claudeCode) return content;
+    return boundedExcerpt(content, maxChars: wrappedMaxChars);
+  }
+
+  static const wrappedMaxChars = 4000;
+
+  /// Cuts [content] at the last paragraph break within [maxChars] so the
+  /// excerpt never ends mid-sentence.
+  static String boundedExcerpt(String content, {required int maxChars}) {
+    if (content.length <= maxChars) return content;
+    final head = content.substring(0, maxChars);
+    final cut = head.lastIndexOf('\n\n');
+    return (cut > 0 ? head.substring(0, cut) : head).trimRight();
   }
 }

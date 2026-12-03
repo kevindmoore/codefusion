@@ -3,11 +3,13 @@ import 'package:core/core.dart';
 import 'package:host_client/host_client.dart';
 
 extension WorkspaceGitActions on WorkspaceStore {
-  Future<void> refreshChangedFiles() async {
+  Future<void> refreshChangedFiles({bool forceBaseline = false}) async {
     final proj = selectedProject.value;
     if (proj == null || !client.isConnected) return;
-    var baseline = activeBaseline.value;
-    if (baseline == null) {
+    var baseline = forceBaseline ? null : activeBaseline.value;
+    if (baseline == null ||
+        baseline.baseSha == '4b825dc642cb6eb9a060e54bf8d69288fbee4904' ||
+        comparisonMode.value == GitComparisonMode.uncommitted) {
       try {
         baseline = await client.captureBaseline(
           assignmentId: 'proj-${proj.id}',
@@ -21,7 +23,11 @@ extension WorkspaceGitActions on WorkspaceStore {
       }
     }
     final results = await Future.wait([
-      client.getChangedFiles(baseline.executionDir, baseline.baseSha),
+      client.getChangedFiles(
+        baseline.executionDir,
+        baseline.baseSha,
+        mode: comparisonMode.value.name,
+      ),
       client.listStagedPaths(baseline.executionDir),
     ]);
     final files = results[0] as List<GitChangedFile>;
@@ -33,6 +39,32 @@ extension WorkspaceGitActions on WorkspaceStore {
             !files.any((f) => f.path == selectedChangedFilePath.value))) {
       await selectChangedFile(files.first.path);
     }
+  }
+
+  void toggleChangedDir(String dir, {bool staged = false}) {
+    final target = staged ? collapsedStagedDirs : collapsedChangedDirs;
+    final next = Set<String>.from(target.value);
+    if (!next.remove(dir)) {
+      next.add(dir);
+    }
+    target.value = next;
+  }
+
+  void collapseAllChangedDirs() {
+    final dirs = <String>{};
+    for (final f in changedFiles.value) {
+      final parts = f.path.split('/');
+      for (var i = 1; i < parts.length; i++) {
+        dirs.add(parts.sublist(0, i).join('/'));
+      }
+    }
+    collapsedChangedDirs.value = {...collapsedChangedDirs.value, ...dirs};
+    collapsedStagedDirs.value = {...collapsedStagedDirs.value, ...dirs};
+  }
+
+  void expandAllChangedDirs() {
+    collapsedChangedDirs.value = {};
+    collapsedStagedDirs.value = {};
   }
 
   void appendCommitNote(String note) {
@@ -114,6 +146,7 @@ extension WorkspaceGitActions on WorkspaceStore {
         baseline.executionDir,
         baseline.baseSha,
         filePath,
+        mode: comparisonMode.value.name,
       );
       hunksByFile.value = {...hunksByFile.value, filePath: hunks};
     }

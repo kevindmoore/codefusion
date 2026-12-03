@@ -90,6 +90,7 @@ const _$AgentEventKindEnumMap = {
   AgentEventKind.sessionBound: 'sessionBound',
   AgentEventKind.textDelta: 'textDelta',
   AgentEventKind.toolCall: 'toolCall',
+  AgentEventKind.toolError: 'toolError',
   AgentEventKind.permissionRequest: 'permissionRequest',
   AgentEventKind.completed: 'completed',
   AgentEventKind.failed: 'failed',

@@ -1,7 +1,10 @@
 import 'dart:io';
 
 import 'package:codefusion_host/src/git_engine.dart';
+import 'package:codefusion_host/src/host_git_handler.dart';
+import 'package:codefusion_host/src/host_path_policy.dart';
 import 'package:codefusion_host/src/host_service.dart';
+import 'package:codefusion_host/src/model_discovery_service.dart';
 import 'package:core/core.dart';
 import 'package:drift/native.dart';
 import 'package:host_client/host_client.dart';
@@ -166,6 +169,9 @@ void main() {
       await host.start();
       final client = HostClient(Uri.parse('ws://127.0.0.1:${host.port}'));
       await client.connect();
+      // Git access is limited to registered projects; the worktree is
+      // allowed because it is a git worktree of this project.
+      await client.addProject(mainRepo.path, name: 'Main');
 
       final baseline = await client.captureBaseline(
         assignmentId: 'wt-1',
@@ -250,9 +256,110 @@ void main() {
         final sha = await git.commit(tempDir.path, 'Initial commit');
         expect(sha, isNotEmpty);
         expect(await git.listStagedPaths(tempDir.path), isEmpty);
+
+        // Modify two distant lines to create two separate hunks, then stage only the first hunk.
+        final lines = List<String>.generate(20, (i) => 'line $i');
+        await File('${tempDir.path}/multi.txt')
+            .writeAsString('${lines.join('\n')}\n');
+        await git.stageFiles(tempDir.path, ['multi.txt']);
+        await git.commit(tempDir.path, 'Add multi.txt');
+
+        lines[1] = 'line 1 edited';
+        lines[18] = 'line 18 edited';
+        await File('${tempDir.path}/multi.txt')
+            .writeAsString('${lines.join('\n')}\n');
+
+        final multiBaseline = await git.captureBaseline(
+          assignmentId: 'multi',
+          repositoryDir: tempDir.path,
+          executionDir: tempDir.path,
+        );
+        final multiHunks = await git.getFileDiff(
+          tempDir.path,
+          multiBaseline.baseSha,
+          'multi.txt',
+        );
+        expect(multiHunks.length, 2);
+
+        await git.stageHunk(tempDir.path, 'multi.txt', multiHunks.first);
+        expect(await git.listStagedPaths(tempDir.path), ['multi.txt']);
+        final cachedDiff = await Process.run('git', [
+          'diff',
+          '--cached',
+          '--',
+          'multi.txt',
+        ], workingDirectory: tempDir.path);
+        expect(cachedDiff.stdout as String, contains('line 1 edited'));
+        expect(cachedDiff.stdout as String, isNot(contains('line 18 edited')));
+
+        final stagedOnly = await git.getChangedFiles(
+          tempDir.path,
+          multiBaseline.baseSha,
+          mode: 'staged',
+        );
+        expect(stagedOnly.map((f) => f.path), ['multi.txt']);
+        final stagedHunks = await git.getFileDiff(
+          tempDir.path,
+          multiBaseline.baseSha,
+          'multi.txt',
+          mode: 'staged',
+        );
+        expect(stagedHunks.length, 1);
+
+        final unstagedHunks = await git.getFileDiff(
+          tempDir.path,
+          multiBaseline.baseSha,
+          'multi.txt',
+          mode: 'unstaged',
+        );
+        expect(unstagedHunks.length, 1);
       } finally {
         await tempDir.delete(recursive: true);
       }
     },
   );
+
+  test(
+    'ModelDiscoveryService returns base models with separate levels',
+    () async {
+      final discovery = ModelDiscoveryService();
+      final claudeModels = await discovery.discoverModels(
+        ProviderKind.claudeCode,
+      );
+      expect(claudeModels, isNotEmpty);
+      expect(claudeModels.first.levels, containsAll(['low', 'medium', 'high']));
+
+      final codexModels = await discovery.discoverModels(ProviderKind.codex);
+      expect(codexModels, isNotEmpty);
+      expect(codexModels.first.levels, isNotEmpty);
+    },
+  );
+
+  test('HostGitHandler lists directories and reads file lines', () async {
+    final tempDir = await Directory.systemTemp.createTemp('codefusion-fs-');
+    try {
+      await File('${tempDir.path}/a.dart').writeAsString('line1\nline2\n');
+      await Directory('${tempDir.path}/sub').create();
+      final handler = HostGitHandler(
+        gitEngine: GitEngine(),
+        pathPolicy: HostPathPolicy(rootsProvider: () async => [tempDir.path]),
+      );
+
+      final listRes = await handler.handle(HostMethods.fsList, {
+        'dirPath': tempDir.path,
+      });
+      final entries = (listRes['entries'] as List).cast<Map>();
+      expect(entries.length, 2);
+      expect(entries.first['name'], 'sub');
+      expect(entries.first['isDir'], isTrue);
+      expect(entries.last['name'], 'a.dart');
+
+      final readRes = await handler.handle(HostMethods.fsRead, {
+        'filePath': '${tempDir.path}/a.dart',
+      });
+      expect(readRes['lines'], ['line1', 'line2']);
+    } finally {
+      await tempDir.delete(recursive: true);
+    }
+  });
 }

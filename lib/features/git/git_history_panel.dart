@@ -36,6 +36,7 @@ class _CreateWorktreeDialogState extends State<_CreateWorktreeDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: const Text('Create Git Worktree'),
       content: SizedBox(
         width: 400,

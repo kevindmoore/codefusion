@@ -10,6 +10,7 @@ class ManagedProcessHandle {
     required this._process,
     required void Function(ProcessLogEvent) onLog,
     required this._onStatus,
+    this.pidFilePath,
   }) : startedAt = DateTime.now().toUtc() {
     _attach(onLog);
   }
@@ -17,6 +18,7 @@ class ManagedProcessHandle {
   final RunnerConfig config;
   final Process _process;
   final void Function(ProcessStatus) _onStatus;
+  final String? pidFilePath;
   final DateTime startedAt;
   DateTime? endedAt;
   int? exitCode;
@@ -29,7 +31,29 @@ class ManagedProcessHandle {
   void writeStdin(String input) {
     if (status == ProcessStatus.running) {
       _process.stdin.writeln(input);
+      unawaited(_process.stdin.flush().catchError((_) {}));
     }
+  }
+
+  /// Sends [signal] to the Flutter tool PID (from [pidFilePath] when available)
+  /// because non-TTY `flutter run` processes ignore piped stdin shortcuts.
+  bool sendFlutterSignal(ProcessSignal signal, String stdinFallback) {
+    if (status != ProcessStatus.running) return false;
+    var signaled = false;
+    if (pidFilePath != null) {
+      try {
+        final raw = File(pidFilePath!).readAsStringSync().trim();
+        final targetPid = int.tryParse(raw);
+        if (targetPid != null && targetPid > 0) {
+          signaled = Process.killPid(targetPid, signal);
+        }
+      } catch (_) {}
+    }
+    if (!signaled) {
+      signaled = _process.kill(signal);
+    }
+    writeStdin(stdinFallback);
+    return signaled;
   }
 
   void _attach(void Function(ProcessLogEvent) onLog) {
@@ -73,6 +97,12 @@ class ManagedProcessHandle {
 
     _process.exitCode.then((code) {
       timer?.cancel();
+      if (pidFilePath != null) {
+        try {
+          final f = File(pidFilePath!);
+          if (f.existsSync()) f.deleteSync();
+        } catch (_) {}
+      }
       endedAt = DateTime.now().toUtc();
       exitCode = code;
       if (status == ProcessStatus.running) {
@@ -111,9 +141,18 @@ class ProcessEngine {
     if (existing != null && existing.status == ProcessStatus.running) {
       await existing.stop();
     }
+    final args = [...config.arguments];
+    String? pidFilePath;
+    if (_isFlutterRun(config.executable, args) &&
+        !args.contains('--pid-file')) {
+      final safeId = config.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      pidFilePath =
+          '${Directory.systemTemp.path}/codefusion_flutter_$safeId.pid';
+      args.addAll(['--pid-file', pidFilePath]);
+    }
     final process = await Process.start(
       config.executable,
-      config.arguments,
+      args,
       workingDirectory: config.workingDirectory,
       environment: config.environment.isEmpty ? null : config.environment,
       runInShell: false,
@@ -121,12 +160,18 @@ class ProcessEngine {
     final handle = ManagedProcessHandle(
       config: config,
       process: process,
+      pidFilePath: pidFilePath,
       onLog: _logs.add,
       onStatus: (s) => _statuses.add((config.id, s)),
     );
     _active[config.id] = handle;
     _statuses.add((config.id, ProcessStatus.running));
     return handle;
+  }
+
+  static bool _isFlutterRun(String executable, List<String> args) {
+    final base = executable.split('/').last;
+    return base == 'flutter' && args.contains('run');
   }
 
   Future<void> stop(String runnerId) async {
@@ -147,11 +192,17 @@ class ProcessEngine {
   Future<bool> executeAction(String runnerId, String action) async {
     switch (action) {
       case 'hotReload':
-        writeStdin(runnerId, 'r');
-        return true;
+        return _active[runnerId]?.sendFlutterSignal(
+              ProcessSignal.sigusr1,
+              'r',
+            ) ??
+            false;
       case 'hotRestart':
-        writeStdin(runnerId, 'R');
-        return true;
+        return _active[runnerId]?.sendFlutterSignal(
+              ProcessSignal.sigusr2,
+              'R',
+            ) ??
+            false;
       case 'restart':
         return (await restart(runnerId)) != null;
       case 'stop':

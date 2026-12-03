@@ -27,53 +27,62 @@ class PermissionCard extends StatelessWidget {
       color: Theme.of(context).colorScheme.tertiaryContainer,
       child: Padding(
         padding: const EdgeInsets.all(10),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            const Padding(
-              padding: EdgeInsets.only(top: 2),
-              child: Icon(Icons.gpp_maybe, size: 18),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    summary.title,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(top: 2),
+                  child: Icon(Icons.gpp_maybe, size: 18),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        summary.title,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        summary.detail,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontFamily: 'monospace',
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    summary.detail,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontFamily: 'monospace',
-                    ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                children: [
+                  TextButton(onPressed: onDeny, child: const Text('Deny')),
+                  OutlinedButton(
+                    onPressed: onAllowOnce,
+                    child: const Text('Allow Once'),
+                  ),
+                  FilledButton(
+                    onPressed: onAllowAlways,
+                    child: const Text('Allow Always'),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(width: 8),
-            Wrap(
-              spacing: 4,
-              runSpacing: 4,
-              children: [
-                TextButton(onPressed: onDeny, child: const Text('Deny')),
-                OutlinedButton(
-                  onPressed: onAllowOnce,
-                  child: const Text('Allow Once'),
-                ),
-                FilledButton(
-                  onPressed: onAllowAlways,
-                  child: const Text('Allow Always'),
-                ),
-              ],
             ),
           ],
         ),

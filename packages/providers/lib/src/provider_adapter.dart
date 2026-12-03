@@ -21,6 +21,38 @@ class ProviderTurnRequest {
   final String? model;
   final String? effort;
   final String? systemPromptAppend;
+
+  /// The prompt with [systemPromptAppend] prepended as a fenced context
+  /// block, for providers that have no system-prompt channel.
+  String get promptWithContext {
+    final context = systemPromptAppend?.trim();
+    if (context == null || context.isEmpty) return prompt;
+    return '<codefusion-context>\n$context\n</codefusion-context>\n\n$prompt';
+  }
+
+  /// Reasoning-effort levels the provider CLIs accept.
+  static const allowedEfforts = {
+    'none',
+    'minimal',
+    'low',
+    'medium',
+    'high',
+    'xhigh',
+    'max',
+  };
+
+  /// [effort] checked against [allowedEfforts]. It is interpolated into CLI
+  /// arguments (`-c model_reasoning_effort=…` for Codex), so anything else
+  /// is rejected rather than passed through.
+  String? get validatedEffort {
+    final value = effort?.trim();
+    if (value == null || value.isEmpty) return null;
+    if (!allowedEfforts.contains(value)) {
+      throw ArgumentError.value(effort, 'effort', 'Unsupported effort level');
+    }
+    return value;
+  }
+
   final Future<bool> Function(
     String requestId,
     String toolName,

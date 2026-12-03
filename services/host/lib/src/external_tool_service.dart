@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 class ExternalToolService {
+  static const supportedTools = {'idea', 'vscode', 'finder'};
+
   static String? resolveIntelliJPath() {
     final home = Platform.environment['HOME'] ?? '';
     final toolbox =
@@ -63,13 +65,12 @@ class ExternalToolService {
         return true;
 
       default:
-        await Process.start(
+        // Never treat a client-supplied id as an executable name.
+        throw ArgumentError.value(
           toolId,
-          [resolvedTarget],
-          runInShell: false,
-          mode: ProcessStartMode.detached,
+          'toolId',
+          'Unknown external tool (expected one of: $supportedTools)',
         );
-        return true;
     }
   }
 }

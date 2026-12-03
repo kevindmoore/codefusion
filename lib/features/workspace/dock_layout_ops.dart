@@ -1,0 +1,114 @@
+import 'package:codefusion/features/workspace/docking_workspace.dart';
+
+/// Pure edits on the dock layout tree. Each returns a new tree; nodes are
+/// matched by identity, so pass the node instances from the current tree.
+
+/// Returns [root] with [target] swapped for [replacement].
+DockNode replaceDockNode(DockNode root, DockNode target, DockNode replacement) {
+  if (identical(root, target)) return replacement;
+  if (root is DockSplit) {
+    return DockSplit(
+      axis: root.axis,
+      weights: root.weights,
+      children: root.children
+          .map((c) => replaceDockNode(c, target, replacement))
+          .toList(),
+    );
+  }
+  return root;
+}
+
+/// Moves [panelId] out of wherever it is and onto the end of [target]'s
+/// tabs. Docks left empty are removed and their splits collapse.
+DockNode? movePanelToDock(DockNode root, String panelId, DockTabs target) {
+  DockNode? walk(DockNode current) {
+    if (current is DockTabs) {
+      if (identical(current, target)) {
+        final nextIds = [...current.panelIds, panelId];
+        return DockTabs(panelIds: nextIds, activeIndex: nextIds.length - 1);
+      }
+      final remaining = current.panelIds.where((id) => id != panelId).toList();
+      if (remaining.isEmpty) return null;
+      return DockTabs(
+        panelIds: remaining,
+        activeIndex: current.activeIndex.clamp(0, remaining.length - 1),
+      );
+    }
+    if (current is DockSplit) return _rebuildSplit(current, walk);
+    return current;
+  }
+
+  return walk(root);
+}
+
+/// True when [dock] sits inside a split, so it can merge into a neighbor.
+bool canMergeDock(DockNode root, DockTabs dock) =>
+    !identical(root, dock) && _parentOf(root, dock) != null;
+
+/// Undoes a split: moves every tab of [dock] into the neighboring dock (the
+/// one before it in its split, else the one after) and removes [dock], so
+/// the panels go back where they were split from. The merged dock shows
+/// the panel that was active in [dock].
+DockNode mergeDockIntoNeighbor(DockNode root, DockTabs dock) {
+  final parent = _parentOf(root, dock);
+  if (parent == null) return root;
+  final index = parent.children.indexWhere((c) => identical(c, dock));
+  final before = index > 0;
+  final sibling = parent.children[before ? index - 1 : index + 1];
+  final target = before ? _lastLeaf(sibling) : _firstLeaf(sibling);
+
+  final moved = dock.panelIds
+      .where((id) => !target.panelIds.contains(id))
+      .toList();
+  final mergedIds = [...target.panelIds, ...moved];
+  final activeId = dock.panelIds.isEmpty
+      ? null
+      : dock.panelIds[dock.activeIndex.clamp(0, dock.panelIds.length - 1)];
+  final merged = DockTabs(
+    panelIds: mergedIds,
+    activeIndex: activeId == null
+        ? target.activeIndex
+        : mergedIds.indexOf(activeId),
+  );
+
+  DockNode? walk(DockNode current) {
+    if (identical(current, dock)) return null;
+    if (identical(current, target)) return merged;
+    if (current is DockSplit) return _rebuildSplit(current, walk);
+    return current;
+  }
+
+  return walk(root) ?? merged;
+}
+
+/// Rebuilds [split] with [walk] applied to each child, dropping removed
+/// children with their weights and collapsing a one-child split.
+DockNode? _rebuildSplit(DockSplit split, DockNode? Function(DockNode) walk) {
+  final children = <DockNode>[];
+  final weights = <double>[];
+  for (var i = 0; i < split.children.length; i++) {
+    final child = walk(split.children[i]);
+    if (child == null) continue;
+    children.add(child);
+    weights.add(i < split.weights.length ? split.weights[i] : 1.0);
+  }
+  if (children.isEmpty) return null;
+  if (children.length == 1) return children.first;
+  return DockSplit(axis: split.axis, weights: weights, children: children);
+}
+
+DockSplit? _parentOf(DockNode current, DockNode child) {
+  if (current is! DockSplit) return null;
+  for (final c in current.children) {
+    if (identical(c, child)) return current;
+    final found = _parentOf(c, child);
+    if (found != null) return found;
+  }
+  return null;
+}
+
+DockTabs _firstLeaf(DockNode node) =>
+    node is DockSplit ? _firstLeaf(node.children.first) : node as DockTabs;
+
+DockTabs _lastLeaf(DockNode node) =>
+    node is DockSplit ? _lastLeaf(node.children.last) : node as DockTabs;
