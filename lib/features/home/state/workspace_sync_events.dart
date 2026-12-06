@@ -36,8 +36,9 @@ extension WorkspaceSyncEvents on WorkspaceStore {
     }
   }
 
-  /// Inserts [conv] at the top of its project's list, or replaces the
-  /// existing entry with the same id in place.
+  /// Inserts [conv] into its project's list in creation order (pinned first,
+  /// then oldest-to-newest `createdAt`), or replaces the existing entry with
+  /// the same id in place.
   ///
   /// With [fromHost], the live turn state ([Conversation.status] and
   /// [Conversation.nativeSessionId]) is kept from the local copy: it is
@@ -65,8 +66,14 @@ extension WorkspaceSyncEvents on WorkspaceStore {
       next[entry.key] = list;
     }
     if (!replaced) {
-      next[conv.projectId] = [conv, ...?next[conv.projectId]];
+      next[conv.projectId] = [...?next[conv.projectId], conv];
     }
+    next[conv.projectId]?.sort((a, b) {
+      if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
+      final byCreated = a.createdAt.compareTo(b.createdAt);
+      if (byCreated != 0) return byCreated;
+      return a.id.compareTo(b.id);
+    });
     conversationsByProject.value = next;
   }
 

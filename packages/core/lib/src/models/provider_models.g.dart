@@ -72,6 +72,7 @@ _AgentEvent _$AgentEventFromJson(Map<String, dynamic> json) => _AgentEvent(
   toolInput: json['toolInput'] as String?,
   requestId: json['requestId'] as String?,
   errorMessage: json['errorMessage'] as String?,
+  usage: json['usage'] as Map<String, dynamic>?,
 );
 
 Map<String, dynamic> _$AgentEventToJson(_AgentEvent instance) =>
@@ -84,6 +85,7 @@ Map<String, dynamic> _$AgentEventToJson(_AgentEvent instance) =>
       'toolInput': instance.toolInput,
       'requestId': instance.requestId,
       'errorMessage': instance.errorMessage,
+      'usage': instance.usage,
     };
 
 const _$AgentEventKindEnumMap = {
@@ -92,6 +94,7 @@ const _$AgentEventKindEnumMap = {
   AgentEventKind.toolCall: 'toolCall',
   AgentEventKind.toolError: 'toolError',
   AgentEventKind.permissionRequest: 'permissionRequest',
+  AgentEventKind.usage: 'usage',
   AgentEventKind.completed: 'completed',
   AgentEventKind.failed: 'failed',
   AgentEventKind.cancelled: 'cancelled',

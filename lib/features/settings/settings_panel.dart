@@ -1,9 +1,11 @@
 import 'package:codefusion/app/app_theme.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
+import 'package:codefusion/features/settings/connect_phone_dialog.dart';
 import 'package:codefusion/features/settings/host_connection_dialog.dart';
-import 'package:core/core.dart';
-import 'package:flutter/services.dart';
-import 'package:host_client/host_client.dart';
+import 'package:codefusion/features/settings/permission_rules_dialog.dart';
+import 'package:codefusion/features/settings/router_settings_dialog.dart';
+import 'package:codefusion/features/settings/setup_dialog.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
 
@@ -18,29 +20,6 @@ class SettingsPanel extends StatefulWidget {
 
 class _SettingsPanelState extends State<SettingsPanel> {
   String _selectedEditor = 'idea';
-  String? _pairingUri;
-  List<PairedDevice> _devices = const [];
-
-  Future<void> _generateOffer() async {
-    if (!widget.store.client.isConnected) return;
-    final res = await widget.store.client.createPairingOffer();
-    final devices = await widget.store.client.listPairedDevices();
-    if (mounted) {
-      setState(() {
-        _pairingUri = res.offerUri;
-        _devices = devices;
-      });
-    }
-  }
-
-  Future<void> _revokeDevice(String id) async {
-    if (!widget.store.client.isConnected) return;
-    await widget.store.client.revokePairedDevice(id);
-    final devices = await widget.store.client.listPairedDevices();
-    if (mounted) {
-      setState(() => _devices = devices);
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -49,6 +28,11 @@ class _SettingsPanelState extends State<SettingsPanel> {
         final project = widget.store.selectedProject.value;
         final currentEditor =
             project?.preferredExternalEditor ?? _selectedEditor;
+        // A phone is the thing being paired, so it scans; only the Mac
+        // shows the code.
+        final mobile =
+            defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS;
 
         return ListView(
           padding: const EdgeInsets.all(12),
@@ -78,10 +62,100 @@ class _SettingsPanelState extends State<SettingsPanel> {
               trailing: OutlinedButton(
                 onPressed: () =>
                     showHostConnectionDialog(context, widget.store),
-                child: const Text('Change'),
+                child: Text(mobile ? 'Pair with Mac' : 'Change'),
               ),
             ),
+            if (mobile)
+              Text(
+                'To connect: on your Mac open CodeFusion → Settings → '
+                'Connect phone, then tap Pair with Mac here and scan the '
+                'QR code.',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              )
+            else
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.qr_code_2, size: 18),
+                title: const Text(
+                  'Connect phone',
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                ),
+                subtitle: const Text(
+                  'Show a QR code to scan with CodeFusion on your phone',
+                  style: TextStyle(fontSize: 11),
+                ),
+                trailing: OutlinedButton(
+                  onPressed: widget.store.isConnected.value
+                      ? () => showConnectPhoneDialog(context, widget.store)
+                      : null,
+                  child: const Text('Show QR code'),
+                ),
+              ),
             const SizedBox(height: 12),
+            const Divider(),
+            const SizedBox(height: 8),
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.build_circle_outlined, size: 18),
+              title: const Text(
+                'Setup',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+              ),
+              subtitle: const Text(
+                'AI coding tools, local model server, git and Flutter',
+                style: TextStyle(fontSize: 11),
+              ),
+              trailing: OutlinedButton(
+                onPressed: widget.store.isConnected.value
+                    ? () => showSetupDialog(context, widget.store)
+                    : null,
+                child: const Text('Check'),
+              ),
+            ),
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.alt_route, size: 18),
+              title: const Text(
+                'Router model (Auto)',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+              ),
+              subtitle: const Text(
+                'Your local model that picks Claude models in Auto mode',
+                style: TextStyle(fontSize: 11),
+              ),
+              trailing: OutlinedButton(
+                onPressed: widget.store.isConnected.value
+                    ? () => showRouterSettingsDialog(context, widget.store)
+                    : null,
+                child: const Text('Configure'),
+              ),
+            ),
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.gpp_good_outlined, size: 18),
+              title: const Text(
+                'Tool permissions',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+              ),
+              subtitle: const Text(
+                'Commands you chose to always allow or always deny',
+                style: TextStyle(fontSize: 11),
+              ),
+              trailing: OutlinedButton(
+                onPressed: widget.store.isConnected.value
+                    ? () => showPermissionRulesDialog(context, widget.store)
+                    : null,
+                child: const Text('Manage'),
+              ),
+            ),
+            const SizedBox(height: 8),
             const Divider(),
             const SizedBox(height: 8),
             const Text(
@@ -115,64 +189,6 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 }
               },
             ),
-            const SizedBox(height: 16),
-            const Divider(),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                const Text(
-                  'Mobile Remote Pairing',
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                ),
-                FilledButton.tonalIcon(
-                  onPressed: _generateOffer,
-                  icon: const Icon(Icons.qr_code, size: 16),
-                  label: const Text('Create Pairing Offer'),
-                ),
-              ],
-            ),
-            if (_pairingUri != null) ...[
-              const SizedBox(height: 8),
-              SelectableText(
-                _pairingUri!,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
-              ),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: () =>
-                      Clipboard.setData(ClipboardData(text: _pairingUri!)),
-                  icon: const Icon(Icons.copy, size: 14),
-                  label: const Text('Copy Offer URI'),
-                ),
-              ),
-            ],
-            const SizedBox(height: 8),
-            for (final d in _devices)
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.phone_android, size: 18),
-                title: Text(d.deviceName),
-                subtitle: Text(
-                  d.revokedAt == null ? 'Active' : 'Revoked',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: d.revokedAt == null
-                        ? context.cfColors.added
-                        : context.cfColors.removed,
-                  ),
-                ),
-                trailing: d.revokedAt == null
-                    ? TextButton(
-                        onPressed: () => _revokeDevice(d.id),
-                        child: const Text('Revoke'),
-                      )
-                    : null,
-              ),
           ],
         );
       },

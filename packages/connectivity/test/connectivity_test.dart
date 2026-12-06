@@ -16,30 +16,4 @@ void main() {
     expect(decoded.serverId, 'srv-1');
     expect(decoded.hostEndpoint, 'ws://192.168.1.50:7420');
   });
-
-  test('EncryptedChannel establishes X25519 + ChaCha20-Poly1305 session and detects tampering', () async {
-    final hostKeys = await EncryptedChannel.generateIdentityKeyPair();
-    final mobileKeys = await EncryptedChannel.generateIdentityKeyPair();
-
-    final hostPub = await EncryptedChannel.extractPublicKeyBase64(hostKeys);
-    final mobilePub = await EncryptedChannel.extractPublicKeyBase64(mobileKeys);
-
-    final hostChannel = await EncryptedChannel.establish(
-      localKeyPair: hostKeys,
-      remotePublicKeyB64: mobilePub,
-    );
-    final mobileChannel = await EncryptedChannel.establish(
-      localKeyPair: mobileKeys,
-      remotePublicKeyB64: hostPub,
-    );
-
-    final frame = await hostChannel.encryptText(
-      '{"method":"permission.respond"}',
-    );
-    final decrypted = await mobileChannel.decryptText(frame);
-    expect(decrypted, '{"method":"permission.respond"}');
-
-    final tampered = frame.replaceFirst('0', '1');
-    await expectLater(mobileChannel.decryptText(tampered), throwsException);
-  });
 }

@@ -2,21 +2,28 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:codefusion_host/src/runners/flutter_machine_session.dart';
 import 'package:core/core.dart';
+
+/// What a runner action did, with a line for the log when there is one.
+typedef RunnerActionResult = ({bool ok, String? message});
 
 class ManagedProcessHandle {
   ManagedProcessHandle({
     required this.config,
     required this._process,
-    required void Function(ProcessLogEvent) onLog,
+    required this._onLog,
     required this._onStatus,
     this.pidFilePath,
+    bool flutterMachine = false,
   }) : startedAt = DateTime.now().toUtc() {
-    _attach(onLog);
+    if (flutterMachine) flutter = FlutterMachineSession(_writeRaw);
+    _attach();
   }
 
   final RunnerConfig config;
   final Process _process;
+  final void Function(ProcessLogEvent) _onLog;
   final void Function(ProcessStatus) _onStatus;
   final String? pidFilePath;
   final DateTime startedAt;
@@ -25,14 +32,48 @@ class ManagedProcessHandle {
   ProcessStatus status = ProcessStatus.running;
   final _done = Completer<int>();
 
+  /// Set for `flutter run --machine`; drives reloads through the tool.
+  FlutterMachineSession? flutter;
+
   Future<int> get done => _done.future;
   int get pid => _process.pid;
 
   void writeStdin(String input) {
+    // A machine-mode Flutter tool reads only JSON-RPC from stdin.
+    if (flutter == null) _writeRaw(input);
+  }
+
+  void _writeRaw(String input) {
     if (status == ProcessStatus.running) {
       _process.stdin.writeln(input);
       unawaited(_process.stdin.flush().catchError((_) {}));
     }
+  }
+
+  /// Adds a line of CodeFusion's own to this runner's log.
+  void log(String text, {bool isError = false}) => _onLog(
+    ProcessLogEvent(
+      processId: config.id,
+      isError: isError,
+      line: text,
+      timestamp: DateTime.now().toUtc(),
+    ),
+  );
+
+  /// Hot reload or hot restart. Uses the Flutter tool's JSON-RPC when the
+  /// app runs in machine mode, so the result is known; otherwise signals.
+  Future<RunnerActionResult> reload({required bool full}) async {
+    final session = flutter;
+    if (session != null && session.isStarted) {
+      final result = await session.restart(full: full);
+      log(result.message, isError: !result.ok);
+      return (ok: result.ok, message: result.message);
+    }
+    final ok = sendFlutterSignal(
+      full ? ProcessSignal.sigusr2 : ProcessSignal.sigusr1,
+      full ? 'R' : 'r',
+    );
+    return (ok: ok, message: null);
   }
 
   /// Sends [signal] to the Flutter tool PID (from [pidFilePath] when available)
@@ -56,33 +97,24 @@ class ManagedProcessHandle {
     return signaled;
   }
 
-  void _attach(void Function(ProcessLogEvent) onLog) {
+  void _attach() {
     _process.stdout
         .transform(utf8.decoder)
         .transform(const LineSplitter())
         .listen((line) {
-          onLog(
-            ProcessLogEvent(
-              processId: config.id,
-              isError: false,
-              line: line,
-              timestamp: DateTime.now().toUtc(),
-            ),
-          );
+          final session = flutter;
+          if (session == null) {
+            log(line);
+            return;
+          }
+          for (final l in session.handleLine(line)) {
+            log(l.text, isError: l.isError);
+          }
         });
     _process.stderr
         .transform(utf8.decoder)
         .transform(const LineSplitter())
-        .listen((line) {
-          onLog(
-            ProcessLogEvent(
-              processId: config.id,
-              isError: true,
-              line: line,
-              timestamp: DateTime.now().toUtc(),
-            ),
-          );
-        });
+        .listen((line) => log(line, isError: true));
 
     Timer? timer;
     if (config.timeoutSeconds != null) {
@@ -97,6 +129,7 @@ class ManagedProcessHandle {
 
     _process.exitCode.then((code) {
       timer?.cancel();
+      flutter?.close();
       if (pidFilePath != null) {
         try {
           final f = File(pidFilePath!);
@@ -106,14 +139,29 @@ class ManagedProcessHandle {
       endedAt = DateTime.now().toUtc();
       exitCode = code;
       if (status == ProcessStatus.running) {
-        status = code == 0 ? ProcessStatus.completed : ProcessStatus.failed;
+        status = _stopping
+            ? ProcessStatus.cancelled
+            : (code == 0 ? ProcessStatus.completed : ProcessStatus.failed);
         _onStatus(status);
       }
       if (!_done.isCompleted) _done.complete(code);
     });
   }
 
+  bool _stopping = false;
+
   Future<void> stop() async {
+    if (status != ProcessStatus.running || _stopping) return;
+    _stopping = true;
+    // Ask Flutter to stop the app first: killing the tool can leave the app
+    // running on a phone or emulator.
+    final session = flutter;
+    if (session != null && session.isStarted && await session.stopApp()) {
+      await _done.future.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => -1,
+      );
+    }
     if (status != ProcessStatus.running) return;
     status = ProcessStatus.cancelled;
     _onStatus(status);
@@ -150,17 +198,34 @@ class ProcessEngine {
           '${Directory.systemTemp.path}/codefusion_flutter_$safeId.pid';
       args.addAll(['--pid-file', pidFilePath]);
     }
-    final process = await Process.start(
-      config.executable,
-      args,
-      workingDirectory: config.workingDirectory,
-      environment: config.environment.isEmpty ? null : config.environment,
-      runInShell: false,
-    );
+    final Process process;
+    try {
+      process = await Process.start(
+        config.executable,
+        args,
+        workingDirectory: config.workingDirectory,
+        environment: config.environment.isEmpty ? null : config.environment,
+        runInShell: false,
+      );
+    } on ProcessException catch (e) {
+      // Say why in the runner's own log, not only in the Host log.
+      _logs.add(
+        ProcessLogEvent(
+          processId: config.id,
+          isError: true,
+          line: 'Could not start ${config.executable}: ${e.message}',
+          timestamp: DateTime.now().toUtc(),
+        ),
+      );
+      _statuses.add((config.id, ProcessStatus.failed));
+      rethrow;
+    }
     final handle = ManagedProcessHandle(
       config: config,
       process: process,
       pidFilePath: pidFilePath,
+      flutterMachine:
+          _isFlutterRun(config.executable, args) && args.contains('--machine'),
       onLog: _logs.add,
       onStatus: (s) => _statuses.add((config.id, s)),
     );
@@ -172,6 +237,57 @@ class ProcessEngine {
   static bool _isFlutterRun(String executable, List<String> args) {
     final base = executable.split('/').last;
     return base == 'flutter' && args.contains('run');
+  }
+
+  /// Actions that run as their own process instead of acting on the app.
+  static const tasks = {'analyze', 'test'};
+
+  /// Runs `flutter analyze` or `flutter test` for a Flutter runner.
+  Future<RunnerActionResult> runTask(RunnerConfig runner, String task) async {
+    if (!tasks.contains(task) || runner.moduleId != 'flutter') {
+      return (ok: false, message: '$task is not available for this runner.');
+    }
+    final handle = await start(
+      runner.copyWith(
+        // Its own id keeps its output and status apart from the app's.
+        id: ProcessTask.id(runner.id, task),
+        name: '${runner.name} · $task',
+        arguments: [task],
+        timeoutSeconds: 30 * 60,
+      ),
+    );
+    handle.log('Running flutter $task in ${runner.workingDirectory ?? '.'}');
+    unawaited(
+      handle.done.then((code) {
+        if (handle.status == ProcessStatus.cancelled) return;
+        handle.log(
+          code == 0
+              ? 'flutter $task finished with no problems.'
+              : 'flutter $task finished with exit code $code.',
+          isError: code != 0,
+        );
+      }),
+    );
+    return (ok: true, message: null);
+  }
+
+  /// The config a running (or finished) runner was started with.
+  RunnerConfig? configOf(String runnerId) => _active[runnerId]?.config;
+
+  /// Status of every runner and task the Host has started since it began.
+  Map<String, ProcessStatus> get statuses => {
+    for (final e in _active.entries) e.key: e.value.status,
+  };
+
+  /// Stops [runnerId] and its tasks and forgets them.
+  Future<void> remove(String runnerId) async {
+    final ids = [
+      for (final id in _active.keys)
+        if (id == runnerId || id.startsWith('$runnerId:')) id,
+    ];
+    for (final id in ids) {
+      await _active.remove(id)?.stop();
+    }
   }
 
   Future<void> stop(String runnerId) async {
@@ -189,27 +305,29 @@ class ProcessEngine {
     return start(existing.config);
   }
 
-  Future<bool> executeAction(String runnerId, String action) async {
+  /// Acts on a running runner. `analyze` and `test` go through [runTask].
+  Future<RunnerActionResult> executeAction(
+    String runnerId,
+    String action,
+  ) async {
+    const notRunning = (ok: false, message: 'The runner is not running.');
+    final handle = _active[runnerId];
     switch (action) {
       case 'hotReload':
-        return _active[runnerId]?.sendFlutterSignal(
-              ProcessSignal.sigusr1,
-              'r',
-            ) ??
-            false;
       case 'hotRestart':
-        return _active[runnerId]?.sendFlutterSignal(
-              ProcessSignal.sigusr2,
-              'R',
-            ) ??
-            false;
+        if (handle == null || handle.status != ProcessStatus.running) {
+          return notRunning;
+        }
+        return handle.reload(full: action == 'hotRestart');
       case 'restart':
-        return (await restart(runnerId)) != null;
+        return (await restart(runnerId)) == null
+            ? notRunning
+            : (ok: true, message: null);
       case 'stop':
         await stop(runnerId);
-        return true;
+        return (ok: true, message: null);
       default:
-        throw UnsupportedError('Unknown runner action: $action');
+        throw ArgumentError.value(action, 'action', 'Unknown runner action');
     }
   }
 

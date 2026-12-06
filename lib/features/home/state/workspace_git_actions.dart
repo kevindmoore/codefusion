@@ -2,10 +2,20 @@ import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
 import 'package:host_client/host_client.dart';
 
+/// Latest refresh request per store. Refreshes overlap (watcher bursts, turn
+/// completion, user actions); only the newest may publish its result, so a
+/// slow, older snapshot never overwrites a newer, fuller one.
+final _refreshSeq = Expando<int>('changedFilesRefreshSeq');
+
 extension WorkspaceGitActions on WorkspaceStore {
   Future<void> refreshChangedFiles({bool forceBaseline = false}) async {
     final proj = selectedProject.value;
     if (proj == null || !client.isConnected) return;
+    final seq = (_refreshSeq[this] ?? 0) + 1;
+    _refreshSeq[this] = seq;
+    // A refresh for a project the user has since left is stale too.
+    bool isStale() =>
+        _refreshSeq[this] != seq || selectedProjectId.value != proj.id;
     var baseline = forceBaseline ? null : activeBaseline.value;
     if (baseline == null ||
         baseline.baseSha == '4b825dc642cb6eb9a060e54bf8d69288fbee4904' ||
@@ -16,9 +26,10 @@ extension WorkspaceGitActions on WorkspaceStore {
           repositoryDir: proj.rootPath,
           executionDir: proj.rootPath,
         );
+        if (isStale()) return;
         activeBaseline.value = baseline;
       } catch (_) {
-        changedFiles.value = const [];
+        if (!isStale()) changedFiles.value = const [];
         return;
       }
     }
@@ -29,10 +40,22 @@ extension WorkspaceGitActions on WorkspaceStore {
         mode: comparisonMode.value.name,
       ),
       client.listStagedPaths(baseline.executionDir),
+      // Working tree vs index (plus untracked): which files still have
+      // unstaged edits, so a partly staged file stays in the change list.
+      client.getChangedFiles(
+        baseline.executionDir,
+        baseline.baseSha,
+        mode: GitComparisonMode.unstaged.name,
+      ),
     ]);
+    if (isStale()) return;
     final files = results[0] as List<GitChangedFile>;
     final staged = (results[1] as List<String>).toSet();
+    final unstaged = {
+      for (final f in results[2] as List<GitChangedFile>) f.path,
+    };
     stagedFilePaths.value = staged;
+    partiallyStagedPaths.value = staged.intersection(unstaged);
     changedFiles.value = files;
     if (files.isNotEmpty &&
         (selectedChangedFilePath.value == null ||
@@ -78,43 +101,28 @@ extension WorkspaceGitActions on WorkspaceStore {
     if (comment != null) appendCommitNote(comment);
     final dir =
         activeBaseline.value?.executionDir ?? selectedProject.value?.rootPath;
-    if (dir == null) return;
-    if (client.isConnected) {
-      await client.stageFiles(dir, paths);
-      await refreshChangedFiles();
-    } else {
-      final targets = paths.isEmpty
-          ? changedFiles.value.map((f) => f.path)
-          : paths;
-      stagedFilePaths.value = {...stagedFilePaths.value, ...targets};
-    }
+    // The staged list always mirrors git. Without the Host nothing is staged,
+    // so nothing moves; faking it here showed files as staged that git never
+    // staged.
+    if (dir == null || !client.isConnected) return;
+    await client.stageFiles(dir, paths);
+    await refreshChangedFiles();
   }
 
   Future<void> unstageFiles(List<String> paths) async {
     final dir =
         activeBaseline.value?.executionDir ?? selectedProject.value?.rootPath;
-    if (dir == null) return;
-    if (client.isConnected) {
-      await client.unstageFiles(dir, paths);
-      await refreshChangedFiles();
-    } else if (paths.isEmpty) {
-      stagedFilePaths.value = {};
-    } else {
-      final next = Set<String>.from(stagedFilePaths.value)..removeAll(paths);
-      stagedFilePaths.value = next;
-    }
+    if (dir == null || !client.isConnected) return;
+    await client.unstageFiles(dir, paths);
+    await refreshChangedFiles();
   }
 
   Future<void> stageHunk(String filePath, DiffHunk hunk) async {
     final dir =
         activeBaseline.value?.executionDir ?? selectedProject.value?.rootPath;
-    if (dir == null) return;
-    if (client.isConnected) {
-      await client.stageHunk(dir, filePath, hunk);
-      await refreshChangedFiles();
-    } else {
-      stagedFilePaths.value = {...stagedFilePaths.value, filePath};
-    }
+    if (dir == null || !client.isConnected) return;
+    await client.stageHunk(dir, filePath, hunk);
+    await refreshChangedFiles();
   }
 
   Future<String?> commitStaged(String message) async {
@@ -135,6 +143,9 @@ extension WorkspaceGitActions on WorkspaceStore {
     await refreshChangedFiles();
     if (files.isNotEmpty) {
       await selectChangedFile(files.first.path);
+    } else {
+      // Nothing to review: don't leave an out-of-scope diff on screen.
+      selectedChangedFilePath.value = null;
     }
   }
 

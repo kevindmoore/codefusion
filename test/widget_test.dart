@@ -89,7 +89,14 @@ void main() {
       );
       await tester.tap(find.text('Send'));
       await tester.pumpAndSettle();
-      expect(find.text('Refactor dock'), findsOneWidget);
+      // No Host in this test: the message waits for the connection
+      // instead of looking sent.
+      expect(find.text('Queued: Refactor dock'), findsOneWidget);
+      expect(find.textContaining('Not connected to the Host'), findsOneWidget);
+      tester
+          .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger).first)
+          .removeCurrentSnackBar();
+      await tester.pumpAndSettle();
 
       // Review Changes switches active tab to Diff Viewer
       store.changedFiles.value = const [
@@ -216,6 +223,18 @@ void main() {
         version: '8.761.0',
         mode: IntelligenceMode.wrapped,
       );
+      // The dock's tab strip scrolls when its tabs don't fit. Its tabs are
+      // draggable (to move panels), so scroll it directly, not by dragging.
+      final tabStrip = tester.state<ScrollableState>(
+        find
+            .ancestor(
+              of: find.text('Runner Logs').first,
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      tabStrip.position.jumpTo(tabStrip.position.maxScrollExtent);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Memory'));
       await tester.pumpAndSettle();
       expect(find.text('LifeOS v8.761.0 detected'), findsOneWidget);

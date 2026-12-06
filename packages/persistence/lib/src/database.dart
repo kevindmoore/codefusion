@@ -179,7 +179,8 @@ class CodeFusionDatabase extends _$CodeFusionDatabase {
               ..where((t) => t.projectId.equals(projectId))
               ..orderBy([
                 (t) => OrderingTerm.desc(t.isPinned),
-                (t) => OrderingTerm.desc(t.updatedAt),
+                (t) => OrderingTerm.asc(t.createdAt),
+                (t) => OrderingTerm.asc(t.id),
               ]))
             .get();
     return rows.map(_toConversation).toList();
@@ -216,6 +217,21 @@ class CodeFusionDatabase extends _$CodeFusionDatabase {
 
   Future<int> deleteConversation(String id) =>
       (delete(conversations)..where((t) => t.id.equals(id))).go();
+
+  /// Conversations whose last turn was still running (or waiting for a
+  /// permission answer) — after a Host restart, those turns are gone.
+  Future<List<String>> staleWorkingConversationIds() async {
+    final rows =
+        await (select(conversations)..where(
+              (t) =>
+                  t.status.equals(model.ConversationStatus.working.name) |
+                  t.status.equals(
+                    model.ConversationStatus.waitingForPermission.name,
+                  ),
+            ))
+            .get();
+    return [for (final r in rows) r.id];
+  }
 
   Future<int> resetStaleWorkingConversations() {
     return (update(conversations)..where(
@@ -417,6 +433,10 @@ class CodeFusionDatabase extends _$CodeFusionDatabase {
         timeoutSeconds: Value(r.timeoutSeconds),
       ),
     );
+  }
+
+  Future<void> deleteRunner(String id) async {
+    await (delete(runnerConfigs)..where((t) => t.id.equals(id))).go();
   }
 
   model.Project _toProject(Project row) => model.Project(

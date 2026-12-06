@@ -18,6 +18,9 @@ class HostEndpointService {
   static const defaultUrl = 'ws://127.0.0.1:7420';
   static const _prefsKey = 'host_endpoint_url_v1';
   static const _tokenKey = 'host_access_token_v1';
+  static const _phoneKey = 'host_phone_address_v1';
+  static const _hostKeyKey = 'host_public_key_v1';
+  static const _altKey = 'host_alternate_urls_v1';
 
   /// macOS uses the login Keychain rather than the data-protection Keychain,
   /// which would require a `keychain-access-groups` entitlement and a
@@ -32,15 +35,21 @@ class HostEndpointService {
   /// Normalizes user input (`https://`, `http://`, or bare domain) into a
   /// WebSocket [Uri], or returns `null` if invalid or if it would send the
   /// session unencrypted to another machine (see
-  /// [HostClient.isSecureTransport]).
-  static Uri? parseWebSocketUri(String raw) {
-    final trimmed = raw.trim();
+  /// [HostClient.isSecureTransport]). With [encrypted] (the connection is
+  /// end-to-end encrypted to a pinned Host key) a `ws://` address on the
+  /// local network is allowed too.
+  static Uri? parseWebSocketUri(String raw, {bool encrypted = false}) {
+    // Phone keyboards insert spaces after dots and capitalize the first
+    // letter ("Https://"), so drop all whitespace and match schemes
+    // case-insensitively. Whitespace is never valid in a Host URL.
+    final trimmed = raw.replaceAll(RegExp(r'\s'), '');
     if (trimmed.isEmpty) return null;
 
     var normalized = trimmed;
-    if (normalized.startsWith('https://')) {
+    final lower = normalized.toLowerCase();
+    if (lower.startsWith('https://')) {
       normalized = 'wss://${normalized.substring(8)}';
-    } else if (normalized.startsWith('http://')) {
+    } else if (lower.startsWith('http://')) {
       normalized = 'ws://${normalized.substring(7)}';
     } else if (!normalized.contains('://')) {
       normalized = 'wss://$normalized';
@@ -50,7 +59,7 @@ class HostEndpointService {
     if (uri == null ||
         (uri.scheme != 'ws' && uri.scheme != 'wss') ||
         uri.host.isEmpty ||
-        !HostClient.isSecureTransport(uri)) {
+        (!encrypted && !HostClient.isSecureTransport(uri))) {
       return null;
     }
     return uri;
@@ -60,13 +69,71 @@ class HostEndpointService {
   Future<Uri> loadUri() async {
     final prefs = await _prefsProvider();
     final saved = prefs.getString(_prefsKey);
-    return parseWebSocketUri(saved ?? '') ?? Uri.parse(defaultUrl);
+    final encrypted = prefs.getString(_hostKeyKey) != null;
+    return parseWebSocketUri(saved ?? '', encrypted: encrypted) ??
+        Uri.parse(defaultUrl);
+  }
+
+  /// The Host public key scanned from its QR code; `null` when the
+  /// connection is not end-to-end encrypted (this Mac, or a VPS tunnel).
+  /// A public key is not secret, so it lives in preferences.
+  Future<String?> loadHostKey() async =>
+      (await _prefsProvider()).getString(_hostKeyKey);
+
+  /// Addresses tried after the main one, such as a relay.
+  Future<List<Uri>> loadAlternateUris() async {
+    final prefs = await _prefsProvider();
+    final encrypted = prefs.getString(_hostKeyKey) != null;
+    return [
+      for (final raw in prefs.getStringList(_altKey) ?? const <String>[])
+        ?parseWebSocketUri(raw, encrypted: encrypted),
+    ];
+  }
+
+  /// Saves how to reach the Host from a scanned code. A `null` [hostKey]
+  /// (a typed address) also clears the alternate addresses.
+  Future<void> saveEndpoint({
+    required Uri uri,
+    String? hostKey,
+    List<Uri> alternates = const [],
+  }) async {
+    final prefs = await _prefsProvider();
+    await prefs.setString(_prefsKey, uri.toString());
+    if (hostKey == null) {
+      await prefs.remove(_hostKeyKey);
+      await prefs.remove(_altKey);
+    } else {
+      await prefs.setString(_hostKeyKey, hostKey);
+      await prefs.setStringList(_altKey, [
+        for (final a in alternates) a.toString(),
+      ]);
+    }
+  }
+
+  /// Replaces the saved fallback addresses, keeping the main one and the
+  /// Host key (used when a moved tunnel is found again).
+  Future<void> saveAlternateUris(List<Uri> alternates) async {
+    final prefs = await _prefsProvider();
+    await prefs.setStringList(_altKey, [for (final a in alternates) '$a']);
   }
 
   /// Persists [uri] as the preferred Host endpoint.
   Future<void> saveUri(Uri uri) async {
     final prefs = await _prefsProvider();
     await prefs.setString(_prefsKey, uri.toString());
+  }
+
+  /// The public `wss://` address phones use to reach this Host (for example
+  /// a reverse tunnel). It differs from [loadUri], which is how this app
+  /// reaches the Host. Empty until the user enters one.
+  Future<String> loadPhoneAddress() async {
+    final prefs = await _prefsProvider();
+    return prefs.getString(_phoneKey) ?? '';
+  }
+
+  Future<void> savePhoneAddress(String address) async {
+    final prefs = await _prefsProvider();
+    await prefs.setString(_phoneKey, address.trim());
   }
 
   /// Loads the saved Host access token, or `null` if none was entered.

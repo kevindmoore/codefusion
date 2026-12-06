@@ -1,139 +1,26 @@
-import 'dart:async';
-
 import 'package:codefusion/app/app_theme.dart';
-import 'package:codefusion/app/di.dart';
 import 'package:codefusion/app/hover_reveal.dart';
 import 'package:codefusion/features/conversation/provider_display.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
+import 'package:codefusion/features/projects/add_project_dialog.dart';
 import 'package:codefusion/features/projects/rename_title_dialog.dart';
-import 'package:codefusion/services/macos_bookmark_service.dart';
 import 'package:core/core.dart';
-import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
 
-Future<void> showAddProjectDialog(
-  BuildContext context,
-  WorkspaceStore store, {
-  Future<String?> Function()? pickDirectory,
-}) {
-  return showDialog<void>(
-    context: context,
-    builder: (_) =>
-        _AddProjectDialog(store: store, pickDirectory: pickDirectory),
-  );
-}
-
-class _AddProjectDialog extends StatefulWidget {
-  const _AddProjectDialog({required this.store, this.pickDirectory});
-
-  final WorkspaceStore store;
-  final Future<String?> Function()? pickDirectory;
-
-  @override
-  State<_AddProjectDialog> createState() => _AddProjectDialogState();
-}
-
-class _AddProjectDialogState extends State<_AddProjectDialog> {
-  final _pathCtrl = TextEditingController();
-  final _nameCtrl = TextEditingController();
-
-  @override
-  void dispose() {
-    _pathCtrl.dispose();
-    _nameCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      scrollable: true,
-      title: const Text('Add Project'),
-      content: SizedBox(
-        width: 440,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _pathCtrl,
-                    autofocus: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Project Directory Path',
-                      hintText: '/Users/kevin/Projects/...',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final selected =
-                        await (widget.pickDirectory?.call() ??
-                            getDirectoryPath(
-                              confirmButtonText: 'Select Project',
-                            ));
-                    if (selected != null && selected.isNotEmpty) {
-                      _pathCtrl.text = selected;
-                      if (_nameCtrl.text.trim().isEmpty) {
-                        _nameCtrl.text = selected.split('/').last;
-                      }
-                      if (widget.pickDirectory == null &&
-                          getIt.isRegistered<MacosBookmarkService>()) {
-                        unawaited(
-                          getIt<MacosBookmarkService>().saveBookmarkForPath(
-                            selected,
-                          ),
-                        );
-                      }
-                    }
-                  },
-                  icon: const Icon(Icons.folder_open, size: 16),
-                  label: const Text('Browse...'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _nameCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Display Name (optional)',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () {
-            final path = _pathCtrl.text.trim();
-            if (path.isEmpty) return;
-            final name = _nameCtrl.text.trim();
-            widget.store.addProject(path, name: name.isEmpty ? null : name);
-            Navigator.of(context).pop();
-          },
-          child: const Text('Add'),
-        ),
-      ],
-    );
-  }
-}
+export 'add_project_dialog.dart';
 
 class ProjectsPanel extends StatelessWidget {
-  const ProjectsPanel({super.key, required this.store, this.pickDirectory});
+  const ProjectsPanel({
+    super.key,
+    required this.store,
+    this.pickDirectory,
+    this.onOpenConversation,
+  });
 
   final WorkspaceStore store;
   final Future<String?> Function()? pickDirectory;
+  final VoidCallback? onOpenConversation;
 
   @override
   Widget build(BuildContext context) {
@@ -265,10 +152,13 @@ class ProjectsPanel extends StatelessWidget {
                                   Icons.add_comment_outlined,
                                   size: 16,
                                 ),
-                                onPressed: () => store.createConversation(
-                                  projectId: project.id,
-                                  title: 'New Conversation',
-                                ),
+                                onPressed: () {
+                                  store.createConversation(
+                                    projectId: project.id,
+                                    title: 'New Conversation',
+                                  );
+                                  onOpenConversation?.call();
+                                },
                               ),
                               PopupMenuButton<String>(
                                 tooltip: 'Project Actions',
@@ -341,7 +231,10 @@ class ProjectsPanel extends StatelessWidget {
                           ),
                         ),
                         selected: store.selectedProjectId.value == project.id,
-                        onTap: () => store.selectProject(project.id),
+                        onTap: () {
+                          store.selectProject(project.id);
+                          onOpenConversation?.call();
+                        },
                       ),
                     ),
                     if (!project.isCollapsed)
@@ -453,7 +346,14 @@ class ProjectsPanel extends StatelessWidget {
                               ),
                               selected:
                                   store.selectedConversationId.value == conv.id,
-                              onTap: () => store.openConversation(conv.id),
+                              onTap: () {
+                                if (store.selectedProjectId.value !=
+                                    project.id) {
+                                  store.selectedProjectId.value = project.id;
+                                }
+                                store.openConversation(conv.id);
+                                onOpenConversation?.call();
+                              },
                             ),
                           ),
                         ),

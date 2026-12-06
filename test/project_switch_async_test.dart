@@ -1,0 +1,110 @@
+import 'dart:async';
+
+import 'package:codefusion/features/home/state/workspace_store.dart';
+import 'package:core/core.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:host_client/host_client.dart';
+
+/// A connected Host whose git baseline waits until the test releases it,
+/// like a large repository.
+class _SlowGitHost extends HostClient {
+  _SlowGitHost() : super(Uri.parse('ws://127.0.0.1:1/ws'));
+
+  final baselines = <String, Completer<GitBaseline>>{};
+
+  @override
+  bool get isConnected => true;
+
+  @override
+  Future<List<Conversation>> listConversations(String projectId) async => [
+    Conversation(
+      id: 'conv-$projectId',
+      projectId: projectId,
+      title: 'Task',
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+    ),
+  ];
+
+  @override
+  Future<
+    ({List<ConversationMessage> messages, List<GitChangedFile>? turnFiles})
+  >
+  conversationHistory(String conversationId) async => (
+    messages: [
+      ConversationMessage(
+        id: 'm1',
+        conversationId: conversationId,
+        role: 'user',
+        text: 'hello from $conversationId',
+        createdAt: DateTime.utc(2026),
+      ),
+    ],
+    turnFiles: null,
+  );
+
+  @override
+  Future<List<RunnerConfig>> listRunners(String projectId) async => const [];
+
+  @override
+  Future<Map<String, Object?>> request(
+    String method, [
+    Map<String, Object?> payload = const {},
+  ]) async => const {'entries': <Object?>[]};
+
+  @override
+  Future<GitBaseline> captureBaseline({
+    required String assignmentId,
+    required String repositoryDir,
+    required String executionDir,
+    String? worktreePath,
+  }) => (baselines[repositoryDir] = Completer<GitBaseline>()).future;
+}
+
+GitBaseline _baseline(String dir) => GitBaseline(
+  assignmentId: 'a',
+  repositoryDir: dir,
+  executionDir: dir,
+  branch: 'main',
+  baseSha: 'abc',
+  capturedAt: DateTime.utc(2026),
+);
+
+Project _project(String id) => Project(
+  id: id,
+  name: id,
+  rootPath: '/nonexistent/$id',
+  createdAt: DateTime.utc(2026),
+  updatedAt: DateTime.utc(2026),
+);
+
+void main() {
+  test(
+    'switching projects shows the conversation without waiting on git',
+    () async {
+      final host = _SlowGitHost();
+      final store = WorkspaceStore(host)
+        ..projects.value = [_project('a'), _project('b')];
+
+      await store.selectProject('a').timeout(const Duration(seconds: 1));
+      expect(store.selectedConversationId.value, 'conv-a');
+      expect(
+        store.messagesByConversation.value['conv-a']!.single.text,
+        'hello from conv-a',
+      );
+      expect(host.baselines['/nonexistent/a']!.isCompleted, isFalse);
+
+      await store.selectProject('b').timeout(const Duration(seconds: 1));
+      expect(store.selectedConversationId.value, 'conv-b');
+
+      // Project a's slow git scan finishing late must not touch project b.
+      host.baselines['/nonexistent/a']!.complete(_baseline('/nonexistent/a'));
+      await pumpEventQueue();
+      expect(store.activeBaseline.value, isNull);
+
+      host.baselines['/nonexistent/b']!.complete(_baseline('/nonexistent/b'));
+      await pumpEventQueue();
+      expect(store.activeBaseline.value?.repositoryDir, '/nonexistent/b');
+    },
+  );
+}

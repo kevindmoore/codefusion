@@ -8,7 +8,12 @@ CodeFusion is implemented in Dart and Flutter and adapts architectural patterns 
 
 - **Paseo** (`https://github.com/getpaseo/paseo`, commit `dc66f296dac36805d6ab5f860a14185928cf2efa`)  
   License: Apache License 2.0 — Copyright (c) 2025-present Mohamed Boudra  
-  Adapted concepts: Persistent daemon separation, `ConnectionOffer` `#offer=` pairing URI scheme, counter-nonced ChaCha20-Poly1305 E2EE channel, sequence-based reconnect sync.
+  Adapted concepts: Persistent daemon separation, `ConnectionOffer` `#offer=` pairing URI scheme, counter-nonced ChaCha20-Poly1305 E2EE channel, sequence-based reconnect sync.  
+  Ported code: the `Noise_NK_25519_ChaChaPoly_SHA256` state machine in `packages/connectivity/lib/src/noise/` is a Dart port of `packages/relay/src/noise/` (cipher state, symmetric state, NK handshake), and its record framing follows Paseo's `docs/relay-endpoint-security.md`.
+
+- **Noise test vectors** (`packages/connectivity/test/fixtures/nk-25519-chachapoly-sha256.json`, as vendored by Paseo)  
+  Sources: `cacophony.txt` and `noise-c-basic.txt` from `https://github.com/rweather/noise-c/tree/master/tests/vector` (noise-c is MIT License — Copyright (C) 2016 Southern Storm Software, Pty Ltd.; the cacophony vectors originate from the Cacophony Haskell implementation).  
+  Used only as test data to check the Noise implementation byte for byte.
 
 - **LifeOS** (`https://github.com/danielmiessler/LifeOS`, commit `94bd8f25a2d4375f7e98be17b3a87acee3691be5`)  
   License: MIT License — Copyright (c) 2025-2026 Daniel Miessler  

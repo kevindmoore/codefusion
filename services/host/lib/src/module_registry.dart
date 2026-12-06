@@ -66,6 +66,7 @@ class ModuleRegistry {
       ModuleFieldSchema(
         key: 'entryPoint',
         label: 'Entry Point',
+        required: true,
         type: ModuleFieldType.filePath,
         defaultValue: 'lib/main.dart',
       ),
@@ -83,10 +84,17 @@ class ModuleRegistry {
       ),
       ModuleFieldSchema(
         key: 'dartDefines',
-        label: 'Dart Defines',
+        label: 'Dart Defines (NAME=value …)',
         type: ModuleFieldType.argumentList,
       ),
+      _environmentField,
     ],
+  );
+
+  static const _environmentField = ModuleFieldSchema(
+    key: 'environment',
+    label: 'Environment (NAME=value …)',
+    type: ModuleFieldType.argumentList,
   );
 
   static const _customModule = DevelopmentModuleDefinition(
@@ -112,13 +120,16 @@ class ModuleRegistry {
         label: 'Working Directory',
         type: ModuleFieldType.directoryPath,
       ),
+      _environmentField,
     ],
   );
 
   static const _webRunnerModule = DevelopmentModuleDefinition(
     id: 'web',
     name: 'Web Dev Server',
-    description: 'Generic web development server runner (e.g. Vite, Next, static server).',
+    description:
+        'Any web dev server (Vite, Next, a static server). The port is put '
+        'in place of {port} in the arguments and set as PORT.',
     supportedActions: ['run', 'stop', 'restart'],
     fields: [
       ModuleFieldSchema(
@@ -130,16 +141,23 @@ class ModuleRegistry {
       ),
       ModuleFieldSchema(
         key: 'arguments',
-        label: 'Arguments',
+        label: 'Arguments ({port} is replaced by the port)',
         type: ModuleFieldType.argumentList,
-        defaultValue: 'pub global run dhttpd',
+        defaultValue: 'pub global run dhttpd --port {port}',
       ),
       ModuleFieldSchema(
         key: 'port',
         label: 'Port',
         type: ModuleFieldType.number,
         defaultValue: '8080',
+        required: true,
       ),
+      ModuleFieldSchema(
+        key: 'workingDirectory',
+        label: 'Working Directory',
+        type: ModuleFieldType.directoryPath,
+      ),
+      _environmentField,
     ],
   );
 }

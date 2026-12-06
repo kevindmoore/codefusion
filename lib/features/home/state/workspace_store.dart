@@ -1,15 +1,21 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:codefusion/features/home/state/chat_entry.dart';
 import 'package:codefusion/features/home/state/conversation_error.dart';
 import 'package:codefusion/features/home/state/git_comparison_mode.dart';
+import 'package:codefusion/features/home/state/host_reconnector.dart';
 import 'package:codefusion/features/home/state/pending_permission.dart';
+import 'package:codefusion/features/home/state/project_dir_watcher.dart';
 import 'package:codefusion/features/home/state/review_comment.dart';
+import 'package:codefusion/features/home/state/runner_start_tracker.dart';
+import 'package:codefusion/features/home/state/usage_tracker.dart';
 import 'package:codefusion/features/home/state/workspace_agent_events.dart';
+import 'package:codefusion/features/home/state/workspace_conversation_actions.dart';
+import 'package:codefusion/features/home/state/workspace_message_queue.dart';
 import 'package:codefusion/features/home/state/workspace_sync_events.dart';
 import 'package:codefusion/features/home/state/workspace_git_actions.dart';
 import 'package:codefusion/features/home/state/workspace_runner_actions.dart';
+import 'package:codefusion/features/terminals/terminal_store.dart';
 import 'package:core/core.dart';
 import 'package:host_client/host_client.dart';
 import 'package:signals/signals_flutter.dart';
@@ -19,6 +25,8 @@ export 'conversation_error.dart';
 export 'git_comparison_mode.dart';
 export 'pending_permission.dart';
 export 'review_comment.dart';
+export 'workspace_agent_events.dart';
+export 'workspace_conversation_actions.dart';
 export 'workspace_git_actions.dart';
 export 'workspace_runner_actions.dart';
 
@@ -27,8 +35,16 @@ class WorkspaceStore {
 
   final HostClient client;
   StreamSubscription<HostEnvelope>? _eventSub;
-  StreamSubscription<FileSystemEvent>? _fsWatchSub;
-  Timer? _fsDebounce;
+  late final _dirWatcher = ProjectDirWatcher(
+    onChange: ({required gitChanged}) =>
+        unawaited(refreshChangedFiles(forceBaseline: gitChanged)),
+  );
+
+  late final _reconnector = HostReconnector(
+    client: client,
+    onLost: () => isConnected.value = false,
+    onRestored: _afterReconnect,
+  );
 
   final isConnected = signal<bool>(false);
   final connectionError = signal<String?>(null);
@@ -48,6 +64,16 @@ class WorkspaceStore {
   final providerFilter = signal<ProviderKind?>(null);
 
   final messagesByConversation = signal<Map<String, List<ChatEntry>>>({});
+
+  /// Messages waiting for the conversation's current turn to finish; each is
+  /// sent in order once it does. See `WorkspaceMessageQueue`.
+  final queuedMessagesByConversation = signal<Map<String, List<String>>>({});
+
+  /// Conversations whose next queued message is on its way to the Host.
+  final sendingQueued = <String>{};
+
+  /// Projects have loaded at least once on some connection.
+  bool _loadedOnce = false;
   final errorsByConversation = signal<Map<String, List<ConversationError>>>({});
   final pendingPermissions = signal<List<PendingPermission>>([]);
   final autoApproveConversations = signal<Set<String>>({});
@@ -65,6 +91,9 @@ class WorkspaceStore {
   final hunksByFile = signal<Map<String, List<DiffHunk>>>({});
   final reviewedFilePaths = signal<Set<String>>({});
   final stagedFilePaths = signal<Set<String>>({});
+
+  /// Staged files that also have unstaged edits; they belong in both lists.
+  final partiallyStagedPaths = signal<Set<String>>({});
   final changedFilesTreeMode = signal<bool>(true);
   final collapsedChangedDirs = signal<Set<String>>({});
   final collapsedStagedDirs = signal<Set<String>>({});
@@ -75,7 +104,12 @@ class WorkspaceStore {
   final flutterDevices = signal<List<TargetDeviceInfo>>([]);
   final runnersByProject = signal<Map<String, List<RunnerConfig>>>({});
   final runnerStatuses = signal<Map<String, ProcessStatus>>({});
+  final runnerStart = RunnerStartTracker();
   final runnerLogs = signal<List<ProcessLogEvent>>([]);
+  static const maxRunnerLogLines = 5000;
+
+  late final terminals = TerminalStore(client);
+  final usage = UsageTracker();
 
   final memoryEntries = signal<List<MemoryEntry>>([]);
   final intelligenceStatus = signal<IntelligenceStatus?>(null);
@@ -137,19 +171,68 @@ class WorkspaceStore {
       connectionError.value = null;
       await client.connect();
       isConnected.value = true;
-      await _eventSub?.cancel();
-      _eventSub = client.events.listen(_onHostEvent);
+      _listenToHost();
     } catch (e) {
       isConnected.value = false;
       connectionError.value = e.toString();
       return;
     }
+    await _initialLoad();
+  }
 
+  /// Takes Host events and watches for drops. Subscribes once, whichever
+  /// connection succeeds first: [connect], or a reconnect after the first
+  /// attempt failed (which used to leave the app without live updates).
+  void _listenToHost() {
+    _eventSub ??= client.events.listen(_onHostEvent);
+    _reconnector.watch();
+  }
+
+  Future<void> _initialLoad() async {
+    // An older Host without terminals simply has none to show.
+    unawaited(terminals.reattach().catchError((Object _) {}));
     try {
-      await Future.wait([refreshProjects(), _loadInitialHostMetadata()]);
+      await Future.wait([
+        refreshProjects().then((_) => _loadedOnce = true),
+        _loadInitialHostMetadata(),
+      ]);
     } catch (e) {
       connectionError.value = e.toString();
     }
+  }
+
+  /// Tries to reconnect right away if the connection dropped, e.g. when the
+  /// app returns to the foreground.
+  Future<void> reconnectIfNeeded() => _reconnector.reconnectNow();
+
+  /// Back after a drop: reload the lists, since the events sent while the
+  /// connection was down are gone (and a restarted Host has none of them).
+  Future<void> _afterReconnect() async {
+    isConnected.value = true;
+    connectionError.value = null;
+    _listenToHost();
+    if (!_loadedOnce) {
+      // The first connect failed, so nothing was ever loaded.
+      await _initialLoad();
+      drainIdleQueues();
+      return;
+    }
+    try {
+      projects.value = await client.listProjects();
+      for (final projectId in conversationsByProject.value.keys.toList()) {
+        final convs = await client.listConversations(projectId);
+        conversationsByProject.value = {
+          ...conversationsByProject.value,
+          projectId: convs,
+        };
+      }
+      final selected = selectedConversationId.value;
+      if (selected != null) await selectConversation(selected);
+      unawaited(terminals.reattach().catchError((Object _) {}));
+    } catch (e) {
+      connectionError.value = e.toString();
+    }
+    drainIdleQueues();
   }
 
   Future<void> _loadInitialHostMetadata() async {
@@ -179,8 +262,15 @@ class WorkspaceStore {
     if (applySyncEvent(env)) return;
     if (env.method == HostMethods.eventAgentDelta) {
       handleAgentDelta(env.payload);
+    } else if (env.method == HostMethods.eventAgentUsage) {
+      usage.apply(env.payload);
     } else if (env.method == HostMethods.eventAgentError) {
       handleAgentError(env.payload);
+    } else if (env.method == HostMethods.eventPermissionResolved) {
+      final reqId = env.payload['requestId'] as String;
+      pendingPermissions.value = pendingPermissions.value
+          .where((p) => p.requestId != reqId)
+          .toList();
     } else if (env.method == HostMethods.eventPermissionRequested) {
       final reqId = env.payload['requestId'] as String;
       final cid = env.payload['conversationId'] as String;
@@ -192,25 +282,10 @@ class WorkspaceStore {
       }
       pendingPermissions.value = [
         ...pendingPermissions.value,
-        PendingPermission(
-          requestId: reqId,
-          conversationId: cid,
-          toolName: env.payload['toolName'] as String? ?? 'Tool',
-          description: env.payload['description'] as String? ?? '',
-        ),
+        PendingPermission.fromPayload(env.payload),
       ];
-    } else if (env.method == HostMethods.eventRunnerLog) {
-      final log = ProcessLogEvent.fromJson(env.payload);
-      runnerLogs.value = [...runnerLogs.value, log];
-    } else if (env.method == HostMethods.eventRunnerStatus) {
-      final runnerId = env.payload['runnerId'] as String?;
-      final statusName = env.payload['status'] as String?;
-      if (runnerId != null && statusName != null) {
-        runnerStatuses.value = {
-          ...runnerStatuses.value,
-          runnerId: ProcessStatus.values.byName(statusName),
-        };
-      }
+    } else if (!terminals.applyEvent(env)) {
+      applyRunnerEvent(env);
     }
   }
 
@@ -254,38 +329,80 @@ class WorkspaceStore {
     }
   }
 
+  /// Shows [projectId]'s first conversation as soon as the conversation list
+  /// arrives. Runners, memory and the git scan load in the background, so a
+  /// slow repository never holds up the AI conversation.
   Future<void> selectProject(String projectId) async {
     selectedProjectId.value = projectId;
+    activeBaseline.value = null;
+    changedFiles.value = const [];
     if (client.isConnected) {
       final convs = await client.listConversations(projectId);
+      if (selectedProjectId.value != projectId) return;
       conversationsByProject.value = {
         ...conversationsByProject.value,
         projectId: convs,
       };
-      final runners = await client.listRunners(projectId);
-      runnersByProject.value = {...runnersByProject.value, projectId: runners};
-      memoryEntries.value = await client.listMemory(projectId: projectId);
-      final proj = selectedProject.value;
-      _watchProjectDir(proj?.rootPath);
-      if (proj != null) {
-        try {
-          activeBaseline.value = await client.captureBaseline(
-            assignmentId: 'proj-${proj.id}',
-            repositoryDir: proj.rootPath,
-            executionDir: proj.rootPath,
-          );
-          await refreshChangedFiles();
-        } catch (_) {
-          activeBaseline.value = null;
-          changedFiles.value = const [];
-        }
-      }
+      unawaited(_loadProjectPanels(projectId));
     }
     final list = visibleConversationsFor(projectId);
     if (list.isNotEmpty) {
       await selectConversation(list.first.id);
     } else {
       selectedConversationId.value = null;
+    }
+  }
+
+  /// Makes the project of [conversationId] the selected one when it is not.
+  ///
+  /// Opening a chat in another project from the project list (or creating
+  /// one there) used to leave the old project selected. Everything keyed on
+  /// the selected project then pointed at the wrong one: "New conversation"
+  /// in the chat header created a chat in the previous project, and the
+  /// changed files and runners were the previous project's.
+  void _followProjectOf(String conversationId) {
+    String? projectId;
+    for (final entry in conversationsByProject.value.entries) {
+      if (entry.value.any((c) => c.id == conversationId)) {
+        projectId = entry.key;
+        break;
+      }
+    }
+    if (projectId == null || projectId == selectedProjectId.value) return;
+    selectedProjectId.value = projectId;
+    activeBaseline.value = null;
+    changedFiles.value = const [];
+    if (client.isConnected) unawaited(_loadProjectPanels(projectId));
+  }
+
+  /// Loads the panels beside the conversation. Results for a project the user
+  /// has already left are dropped.
+  Future<void> _loadProjectPanels(String projectId) async {
+    bool stale() => selectedProjectId.value != projectId;
+    try {
+      final (runners, memory) = await (
+        client.listRunners(projectId),
+        client.listMemory(projectId: projectId),
+      ).wait;
+      if (stale()) return;
+      runnersByProject.value = {...runnersByProject.value, projectId: runners};
+      memoryEntries.value = memory;
+      unawaited(refreshRunnerStatuses().catchError((_) {}));
+      final proj = selectedProject.value;
+      _dirWatcher.watch(proj?.rootPath);
+      if (proj == null) return;
+      final baseline = await client.captureBaseline(
+        assignmentId: 'proj-${proj.id}',
+        repositoryDir: proj.rootPath,
+        executionDir: proj.rootPath,
+      );
+      if (stale()) return;
+      activeBaseline.value = baseline;
+      await refreshChangedFiles();
+    } catch (_) {
+      if (stale()) return;
+      activeBaseline.value = null;
+      changedFiles.value = const [];
     }
   }
 
@@ -297,20 +414,37 @@ class WorkspaceStore {
 
   Future<void> selectConversation(String conversationId) async {
     selectedConversationId.value = conversationId;
+    _followProjectOf(conversationId);
     if (!client.isConnected) return;
-    final persisted = await client.listConversationMessages(conversationId);
+    final history = await client.conversationHistory(conversationId);
+    final persisted = history.messages;
+    // The Host remembers the last turn's files across restarts. Anything the
+    // app already learned live is newer, so it wins.
+    final keptFiles = history.turnFiles;
+    if (keptFiles != null &&
+        !turnChangedFilesByConversation.value.containsKey(conversationId)) {
+      turnChangedFilesByConversation.value = {
+        ...turnChangedFilesByConversation.value,
+        conversationId: keptFiles,
+      };
+    }
     if (persisted.isNotEmpty) {
+      final saved = [
+        for (final m in persisted)
+          ChatEntry(
+            id: m.id,
+            role: m.role,
+            text: m.text,
+            toolDetails: m.toolDetails,
+          ),
+      ];
+      // A running turn's reply is not saved until it ends; keep it.
+      final local = messagesByConversation.value[conversationId] ?? const [];
       messagesByConversation.value = {
         ...messagesByConversation.value,
-        conversationId: [
-          for (final m in persisted)
-            ChatEntry(
-              id: m.id,
-              role: m.role,
-              text: m.text,
-              toolDetails: m.toolDetails,
-            ),
-        ],
+        conversationId: isConversationBusy(conversationId)
+            ? mergeLiveTranscript(local, saved)
+            : saved,
       };
     }
   }
@@ -351,150 +485,15 @@ class WorkspaceStore {
           );
     upsertConversation(conv);
     selectedConversationId.value = conv.id;
+    _followProjectOf(conv.id);
     conversationOpenRequests.value++;
     return conv;
   }
 
-  Future<void> updateConversation(Conversation updated) async {
-    final saved = client.isConnected
-        ? await client.updateConversation(updated)
-        : updated;
-    upsertConversation(saved);
-  }
-
-  Future<void> deleteConversation(
-    String projectId,
-    String conversationId,
-  ) async {
-    if (client.isConnected) {
-      await client.deleteConversation(conversationId);
-    }
-    removeConversation(conversationId);
-  }
-
-  Future<void> sendMessage(String conversationId, String text) async {
-    final current =
-        messagesByConversation.value[conversationId] ?? const <ChatEntry>[];
-    messagesByConversation.value = {
-      ...messagesByConversation.value,
-      conversationId: [
-        ...current,
-        ChatEntry(
-          id: 'user-${DateTime.now().microsecondsSinceEpoch}',
-          role: 'user',
-          text: text,
-        ),
-      ],
-    };
-    if (client.isConnected) {
-      var conv = selectedConversation.value;
-      if (conv != null && conv.title == 'New Conversation') {
-        final autoTitle = text.length > 42
-            ? '${text.substring(0, 42)}...'
-            : text;
-        conv = conv.copyWith(title: autoTitle);
-        await updateConversation(conv);
-      }
-      patchConversation(conversationId, status: ConversationStatus.working);
-      final proj = selectedProject.value;
-      await client.sendMessage(
-        conversationId,
-        text,
-        executeProvider: true,
-        provider: conv?.provider,
-        workingDirectory: conv?.worktreePath ?? proj?.rootPath,
-        nativeSessionId: conv?.nativeSessionId,
-        model: conv?.model,
-        effort: conv?.effort,
-      );
-    }
-  }
-
-  Future<void> respondToPermission(String requestId, bool approved) async {
-    pendingPermissions.value = pendingPermissions.value
-        .where((p) => p.requestId != requestId)
-        .toList();
-    if (client.isConnected) {
-      await client.respondToPermission(requestId, approved);
-    }
-  }
-
-  Future<void> setAutoApprove(String conversationId, bool enabled) async {
-    final next = Set<String>.from(autoApproveConversations.value);
-    if (enabled) {
-      next.add(conversationId);
-    } else {
-      next.remove(conversationId);
-    }
-    autoApproveConversations.value = next;
-    if (enabled) {
-      final matching = pendingPermissions.value
-          .where((p) => p.conversationId == conversationId)
-          .toList();
-      for (final perm in matching) {
-        await respondToPermission(perm.requestId, true);
-      }
-    }
-  }
-
-  Future<void> switchProvider(
-    Conversation conv,
-    ProviderKind toProvider,
-  ) async {
-    if (conv.provider == toProvider) return;
-    final entries =
-        messagesByConversation.value[conv.id] ?? const <ChatEntry>[];
-    final recent = entries.map((e) => '${e.role}: ${e.text}').toList();
-
-    Conversation updated;
-    if (client.isConnected) {
-      final res = await client.switchProvider(
-        conversation: conv,
-        toProvider: toProvider,
-        recentMessages: recent,
-      );
-      updated = res.conversation;
-    } else {
-      updated = conv.copyWith(
-        provider: toProvider,
-        nativeSessionId: null,
-        updatedAt: DateTime.now().toUtc(),
-      );
-    }
-    await updateConversation(updated);
-    await refreshModelsFor(toProvider);
-  }
-
-  Future<void> cancelActiveTurn(Conversation conv) async {
-    if (client.isConnected) {
-      await client.cancelAgent(conv.id, conv.provider);
-    }
-    await updateConversation(conv.copyWith(status: ConversationStatus.idle));
-  }
-
-  void _watchProjectDir(String? rootPath) {
-    _fsDebounce?.cancel();
-    unawaited(_fsWatchSub?.cancel());
-    _fsWatchSub = null;
-    if (rootPath == null || !Directory(rootPath).existsSync()) return;
-    _fsWatchSub = Directory(rootPath).watch(recursive: true).listen((event) {
-      final path = event.path;
-      if (path.contains('/.dart_tool/') ||
-          path.contains('/build/') ||
-          path.contains('/.git/objects/') ||
-          path.contains('/.git/logs/')) {
-        return;
-      }
-      _fsDebounce?.cancel();
-      _fsDebounce = Timer(const Duration(milliseconds: 450), () {
-        unawaited(refreshChangedFiles(forceBaseline: path.contains('/.git/')));
-      });
-    }, onError: (_) {});
-  }
-
   void dispose() {
-    _fsDebounce?.cancel();
-    _fsWatchSub?.cancel();
+    runnerStart.dispose();
+    _dirWatcher.stop();
     _eventSub?.cancel();
+    _reconnector.dispose();
   }
 }

@@ -3,13 +3,19 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:core/core.dart';
+import 'package:providers/src/codex_context_window.dart';
 import 'package:providers/src/provider_adapter.dart';
+import 'package:providers/src/provider_environment.dart';
+import 'package:providers/src/turn_process_registry.dart';
 
 class CodexAdapter implements AiProviderAdapter {
-  CodexAdapter({this.executablePath = 'codex'});
+  /// [environment] replaces the Host's environment as the base the child's
+  /// is built from (tests); paid API keys are removed either way.
+  CodexAdapter({this.executablePath = 'codex', this.environment});
 
   final String executablePath;
-  final Map<String, Process> _running = {};
+  final Map<String, String>? environment;
+  final _processes = TurnProcessRegistry();
 
   @override
   ProviderCapabilities get capabilities => const ProviderCapabilities(
@@ -31,6 +37,7 @@ class CodexAdapter implements AiProviderAdapter {
   @override
   Stream<AgentEvent> runTurn(ProviderTurnRequest request) {
     final controller = StreamController<AgentEvent>();
+    _processes.begin(request.conversationId);
     _execute(request, controller);
     return controller.stream;
   }
@@ -62,33 +69,54 @@ class CodexAdapter implements AiProviderAdapter {
         executablePath,
         args,
         workingDirectory: request.workingDirectory,
+        // Subscription login only: never a paid API key from the Host.
+        environment: ProviderEnvironment.forChild(environment),
+        includeParentEnvironment: false,
         runInShell: false,
       );
-      _running[request.conversationId] = process;
+      _processes.attach(request.conversationId, process);
       await process.stdin.close();
 
       final stderrBuf = StringBuffer();
-      process.stderr.transform(utf8.decoder).listen(stderrBuf.write);
+      final stderrDone = process.stderr
+          .transform(utf8.decoder)
+          .listen(stderrBuf.write)
+          .asFuture<void>();
 
-      process.stdout
+      final stdoutDone = process.stdout
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .listen((line) {
-            final event = parseCodexJsonLine(request.conversationId, line);
+            final event = parseCodexJsonLine(
+              request.conversationId,
+              line,
+              model: request.model,
+            );
             if (event != null && !controller.isClosed) {
               controller.add(event);
             }
-          });
+          })
+          .asFuture<void>();
 
       final code = await process.exitCode;
-      _running.remove(request.conversationId);
+      // The final lines (the reply, usage) may still be in the pipe; a
+      // background child holding it open must not stall the turn.
+      await Future.wait([stdoutDone, stderrDone])
+          .timeout(const Duration(seconds: 5))
+          .catchError((_) => const <void>[]);
+      _processes.detach(request.conversationId, process);
       if (!controller.isClosed) {
         final errText = stderrBuf.toString().trim();
+        final cancelled = _processes.wasCancelled(request.conversationId);
         controller.add(
           AgentEvent(
             conversationId: request.conversationId,
-            kind: code == 0 ? AgentEventKind.completed : AgentEventKind.failed,
-            errorMessage: code == 0
+            kind: cancelled
+                ? AgentEventKind.cancelled
+                : code == 0
+                ? AgentEventKind.completed
+                : AgentEventKind.failed,
+            errorMessage: code == 0 || cancelled
                 ? null
                 : (errText.isNotEmpty
                       ? errText
@@ -99,11 +127,12 @@ class CodexAdapter implements AiProviderAdapter {
       }
     } catch (e) {
       if (!controller.isClosed) {
+        final cancelled = _processes.wasCancelled(request.conversationId);
         controller.add(
           AgentEvent(
             conversationId: request.conversationId,
-            kind: AgentEventKind.failed,
-            errorMessage: e.toString(),
+            kind: cancelled ? AgentEventKind.cancelled : AgentEventKind.failed,
+            errorMessage: cancelled ? null : e.toString(),
           ),
         );
         await controller.close();
@@ -111,12 +140,36 @@ class CodexAdapter implements AiProviderAdapter {
     }
   }
 
-  static AgentEvent? parseCodexJsonLine(String conversationId, String line) {
+  /// [model] is the model the turn asked for, used to find its context window
+  /// when the turn ends. [contextWindow] overrides that lookup (for tests).
+  static AgentEvent? parseCodexJsonLine(
+    String conversationId,
+    String line, {
+    String? model,
+    int? Function(String? model) contextWindow = CodexContextWindow.lookup,
+  }) {
     final trimmed = line.trim();
     if (!trimmed.startsWith('{')) return null;
     try {
       final json = (jsonDecode(trimmed) as Map).cast<String, Object?>();
       final type = json['type'] as String?;
+      if (type == 'turn.completed') {
+        // `codex exec` starts a fresh session each turn, so this turn's
+        // prompt size is how full the context is.
+        final usage = (json['usage'] as Map?)?.cast<String, Object?>();
+        final input = usage?['input_tokens'];
+        if (input is! int) return null;
+        final output = usage?['output_tokens'];
+        return AgentEvent(
+          conversationId: conversationId,
+          kind: AgentEventKind.usage,
+          usage: UsageSnapshot(
+            contextTokens: input + (output is int ? output : 0),
+            contextWindow: contextWindow(model),
+            model: model,
+          ).toJson(),
+        );
+      }
       if (type == 'thread.started') {
         return AgentEvent(
           conversationId: conversationId,
@@ -149,7 +202,6 @@ class CodexAdapter implements AiProviderAdapter {
   }
 
   @override
-  Future<void> cancel(String conversationId) async {
-    _running.remove(conversationId)?.kill(ProcessSignal.sigterm);
-  }
+  Future<void> cancel(String conversationId) async =>
+      _processes.cancel(conversationId);
 }

@@ -12,6 +12,7 @@ class ProviderTurnRequest {
     this.effort,
     this.systemPromptAppend,
     this.onPermissionRequest,
+    this.protectedRules,
   });
 
   final String conversationId;
@@ -21,6 +22,12 @@ class ProviderTurnRequest {
   final String? model;
   final String? effort;
   final String? systemPromptAppend;
+
+  /// Tool rules that must stay refused without a prompt (Claude permission
+  /// syntax). When set, adapters that load the provider's own settings turn
+  /// the other deny rules there into prompts the user can answer in
+  /// CodeFusion. `null` leaves the provider's settings as they are.
+  final List<String>? protectedRules;
 
   /// The prompt with [systemPromptAppend] prepended as a fenced context
   /// block, for providers that have no system-prompt channel.

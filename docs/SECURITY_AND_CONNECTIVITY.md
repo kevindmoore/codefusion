@@ -7,10 +7,13 @@
 - **Untrusted Repo Protection**: Validate declarative module definitions and repository-local instructions before execution; apply provenance tainting when reading untrusted external content.
 
 ## 2. Remote Connectivity & Mobile Architecture
-Modeled on Paseo's Apache-2.0 architecture:
-- **Zero-Exposure Local & Relay Transport**:
-  - Host binds loopback by default; remote mobile access uses authenticated WebSockets over LAN or an optional self-hostable E2E encrypted relay (never requiring Tailscale or mandatory paid relays).
-  - **Pairing**: `ConnectionOfferV2` QR code / URL fragment (`#offer=...`) containing `serverId` and `daemonPublicKeyB64` (X25519).
-  - **E2EE**: `Noise_NK_25519_ChaChaPoly_SHA256` handshake + counter-nonced ChaCha20-Poly1305 frames via Dart `cryptography`.
-  - **Revocation**: Host stores per-device public keys/grants in Drift; revoking a device immediately terminates its session and rejects reconnects.
-- **Mobile Client (`apps/mobile`)**: Connects to the same Host WebSocket protocol for project switching, conversation monitoring, permission approvals, inline diff review, runner start/stop/hot-reload, logs, and deep-linked notifications.
+Full design: [REMOTE_ACCESS.md](REMOTE_ACCESS.md).
+
+- **Loopback by default**: the Host listens on `127.0.0.1:7420` for the Mac's own app. Nothing else is reachable until the user turns a phone path on in Connect phone.
+- **Same Wi-Fi**: an opt-in listener on all interfaces (port `7421`) that accepts only end-to-end encrypted sessions.
+- **Relay**: an opt-in outbound connection to a relay (`services/relay`) for phones away from home. The relay forwards ciphertext only; anyone can run their own. No VPS, Tailscale or paid service is required.
+- **Own tunnel**: a VPS reverse tunnel to the loopback port still works (`scripts/start_tunnel.sh`); it relies on the tunnel's TLS instead of end-to-end encryption.
+- **E2EE**: `Noise_NK_25519_ChaChaPoly_SHA256` (`packages/connectivity`). The Host's static X25519 key lives in `~/.codefusion/host_identity.json` (`0600`); its public half is in the Connect phone QR code, so the phone pins it. Every session has fresh keys and per-direction counters; any bad record closes the session.
+- **Authorization**: the access token is still required on every connection, sent inside the encrypted channel.
+- **Revocation (planned)**: per-device keys and revoking a device. Today, rotating the access token (`~/.codefusion/host_token`) cuts off every phone; deleting `host_identity.json` forces every phone to scan again.
+- **Mobile Client**: the main app on iOS/Android connects through the same `HostClient`, trying the Wi-Fi address first and the relay second.

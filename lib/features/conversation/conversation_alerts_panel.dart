@@ -1,6 +1,8 @@
 import 'package:codefusion/features/conversation/permission_card.dart';
+import 'package:codefusion/features/conversation/permission_summary.dart';
 import 'package:codefusion/features/home/state/conversation_error.dart';
 import 'package:codefusion/features/home/state/pending_permission.dart';
+import 'package:core/core.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Bottom-attached panel in the conversation view that surfaces pending
@@ -15,8 +17,10 @@ class ConversationAlertsPanel extends StatefulWidget {
     required this.onDenyPermission,
     required this.onAllowOncePermission,
     required this.onAllowAlwaysPermission,
+    this.onRememberPermission,
     required this.onDismissError,
     required this.onClearErrors,
+    this.onRetryError,
   });
 
   final List<PendingPermission> permissions;
@@ -25,8 +29,20 @@ class ConversationAlertsPanel extends StatefulWidget {
   final void Function(PendingPermission permission) onDenyPermission;
   final void Function(PendingPermission permission) onAllowOncePermission;
   final void Function(PendingPermission permission) onAllowAlwaysPermission;
+
+  /// Answers a prompt and saves the answer as "Always" rules.
+  final void Function(
+    PendingPermission permission,
+    bool allow,
+    PermissionRemember remember,
+    List<String> rules,
+  )?
+  onRememberPermission;
   final void Function(ConversationError error) onDismissError;
   final VoidCallback onClearErrors;
+
+  /// Runs a failed turn again; `null` while a turn is running.
+  final void Function(ConversationError error)? onRetryError;
 
   @override
   State<ConversationAlertsPanel> createState() =>
@@ -144,11 +160,25 @@ class _ConversationAlertsPanelState extends State<ConversationAlertsPanel> {
                         onAllowOnce: () => widget.onAllowOncePermission(perm),
                         onAllowAlways: () =>
                             widget.onAllowAlwaysPermission(perm),
+                        onRemember: widget.onRememberPermission == null
+                            ? null
+                            : (allow, remember, rules) =>
+                                  widget.onRememberPermission!(
+                                    perm,
+                                    allow,
+                                    remember,
+                                    rules,
+                                  ),
                       ),
                     for (final err in widget.errors)
                       _ErrorAlertCard(
                         error: err,
                         onDismiss: () => widget.onDismissError(err),
+                        onRetry:
+                            err.kind == ConversationErrorKind.turn &&
+                                widget.onRetryError != null
+                            ? () => widget.onRetryError!(err)
+                            : null,
                       ),
                   ],
                 ),
@@ -161,14 +191,31 @@ class _ConversationAlertsPanelState extends State<ConversationAlertsPanel> {
 }
 
 class _ErrorAlertCard extends StatelessWidget {
-  const _ErrorAlertCard({required this.error, required this.onDismiss});
+  const _ErrorAlertCard({
+    required this.error,
+    required this.onDismiss,
+    this.onRetry,
+  });
 
   final ConversationError error;
   final VoidCallback onDismiss;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final rawInput = error.toolInput?.trim();
+    final extractedParam = rawInput != null && rawInput.isNotEmpty
+        ? PermissionSummary.fromPermission(
+            error.toolName ?? 'Tool',
+            rawInput,
+          ).detail
+        : null;
+    final showParam =
+        extractedParam != null &&
+        extractedParam.isNotEmpty &&
+        !error.message.contains(extractedParam);
+
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       color: scheme.errorContainer,
@@ -199,6 +246,29 @@ class _ErrorAlertCard extends StatelessWidget {
                       color: scheme.onErrorContainer,
                     ),
                   ),
+                  if (showParam) ...[
+                    const SizedBox(height: 3),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.surface.withValues(alpha: 0.35),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: SelectableText(
+                        extractedParam,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w500,
+                          color: scheme.onErrorContainer,
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 2),
                   SelectableText(
                     error.message,
@@ -211,6 +281,28 @@ class _ErrorAlertCard extends StatelessWidget {
                 ],
               ),
             ),
+            if (onRetry != null)
+              TextButton.icon(
+                onPressed: onRetry,
+                icon: Icon(
+                  Icons.refresh,
+                  size: 14,
+                  color: scheme.onErrorContainer,
+                ),
+                label: Text(
+                  error.isLostSession ? 'Retry in new session' : 'Retry',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: scheme.onErrorContainer,
+                  ),
+                ),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
             IconButton(
               tooltip: 'Dismiss error',
               icon: Icon(Icons.close, size: 15, color: scheme.onErrorContainer),

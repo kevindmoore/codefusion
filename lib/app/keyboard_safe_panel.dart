@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:codefusion/app/keyboard_height.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Keeps a panel usable when the on-screen keyboard takes most of the
@@ -13,11 +15,12 @@ import 'package:material_ui/material_ui.dart';
 /// The widget tree is the same whether or not it scrolls, so opening the
 /// keyboard never rebuilds the panel from scratch. Rebuilding it would drop
 /// the focused field's focus and close the keyboard again.
-class KeyboardSafePanel extends StatelessWidget {
+class KeyboardSafePanel extends StatefulWidget {
   const KeyboardSafePanel({
     required this.child,
     this.minHeight = 480,
     this.onlyWithKeyboard = false,
+    this.pinBottom = false,
     super.key,
   });
 
@@ -30,23 +33,56 @@ class KeyboardSafePanel extends StatelessWidget {
   /// desktop panels in short splits keep shrinking as before.
   final bool onlyWithKeyboard;
 
+  /// Keeps the panel's bottom edge in view while the keyboard is open. For
+  /// panels that end in an input bar (the chat): only the text field scrolls
+  /// itself into view, which would leave the buttons under it cut off.
+  final bool pinBottom;
+
+  @override
+  State<KeyboardSafePanel> createState() => _KeyboardSafePanelState();
+}
+
+class _KeyboardSafePanelState extends State<KeyboardSafePanel> {
+  final _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  /// Runs after layout so the new keyboard height is in the scroll extent.
+  void _scrollToBottom() {
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_controller.hasClients) return;
+      final max = _controller.position.maxScrollExtent;
+      if (_controller.offset != max) _controller.jumpTo(max);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
-    return LayoutBuilder(
-      builder: (context, box) {
-        final available = box.maxHeight;
-        final enforce = !onlyWithKeyboard || keyboardOpen;
-        final height = available.isFinite
-            ? (enforce ? math.max(available, minHeight) : available)
-            : minHeight;
-        final scrolls = height > available;
-        return SingleChildScrollView(
-          primary: false,
-          physics: scrolls
-              ? const ClampingScrollPhysics()
-              : const NeverScrollableScrollPhysics(),
-          child: SizedBox(height: height, child: child),
+    return KeyboardHeight(
+      builder: (context, keyboard) {
+        final keyboardOpen = keyboard > 0;
+        if (widget.pinBottom && keyboardOpen) _scrollToBottom();
+        return LayoutBuilder(
+          builder: (context, box) {
+            final available = box.maxHeight;
+            final enforce = !widget.onlyWithKeyboard || keyboardOpen;
+            final height = available.isFinite
+                ? (enforce ? math.max(available, widget.minHeight) : available)
+                : widget.minHeight;
+            final scrolls = height > available;
+            return SingleChildScrollView(
+              controller: _controller,
+              primary: false,
+              physics: scrolls
+                  ? const ClampingScrollPhysics()
+                  : const NeverScrollableScrollPhysics(),
+              child: SizedBox(height: height, child: widget.child),
+            );
+          },
         );
       },
     );

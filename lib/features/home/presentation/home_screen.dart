@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:codefusion/app/di.dart';
 import 'package:codefusion/features/home/presentation/home_app_bar.dart';
@@ -7,7 +8,10 @@ import 'package:codefusion/features/home/presentation/mobile_workspace.dart';
 import 'package:codefusion/features/home/presentation/workspace_panel_registry.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/projects/projects_panel.dart';
+import 'package:codefusion/features/settings/setup_dialog.dart';
 import 'package:codefusion/features/workspace/docking_workspace.dart';
+import 'package:codefusion/features/workspace/panel_rail.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:host_client/host_client.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,15 +20,62 @@ import 'package:signals/signals_flutter.dart';
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
+  /// Phones and tablets always get the bottom-navigation layout, whatever
+  /// their width: the docked desktop layout is built for a mouse and a big
+  /// window, and on an unfolded foldable it is cramped. Replaceable in tests,
+  /// which run on the desktop.
+  @visibleForTesting
+  static bool Function() isMobileDevice = _isMobileDevice;
+
+  static bool _isMobileDevice() =>
+      !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
   static const _compactBreakpoint = 760.0;
+
+  /// Below this width (an unfolded phone, a small tablet) three columns plus
+  /// a bottom dock leave each panel too narrow, so a two-column layout is
+  /// used instead.
+  static const _tabletBreakpoint = 1100.0;
   final _maximizedPanelId = signal<String?>(null);
   final _mobilePanelId = signal<String>('conversation');
   late final Signal<DockNode> _layoutSignal;
+
+  /// The two-column layout. It is never saved, so the user's desktop layout
+  /// is untouched when the window is narrow for a while.
+  final _tabletSignal = signal<DockNode>(_tabletLayout());
+  bool _tablet = false;
+  Signal<DockNode> get _layout => _tablet ? _tabletSignal : _layoutSignal;
+
+  static DockNode _tabletLayout() => const DockSplit(
+    axis: Axis.horizontal,
+    weights: [0.62, 0.38],
+    children: [
+      DockTabs(panelIds: ['conversation', 'diff', 'files']),
+      DockTabs(
+        panelIds: [
+          'projects',
+          'changes',
+          'history',
+          'runners',
+          'terminal',
+          'logs',
+          'memory',
+          'diagnostics',
+          'settings',
+        ],
+      ),
+    ],
+  );
+
+  /// Git state can change outside CodeFusion (another git client, a
+  /// terminal), and the folder watcher may not see it, so the change list is
+  /// re-read whenever the window comes back to the front.
+  late final AppLifecycleListener _lifecycle;
 
   DockNode _defaultLayout() => const DockSplit(
     axis: Axis.horizontal,
@@ -37,7 +88,14 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           DockTabs(panelIds: ['conversation', 'diff', 'files']),
           DockTabs(
-            panelIds: ['runners', 'logs', 'memory', 'diagnostics', 'settings'],
+            panelIds: [
+              'runners',
+              'terminal',
+              'logs',
+              'memory',
+              'diagnostics',
+              'settings',
+            ],
           ),
         ],
       ),
@@ -49,10 +107,44 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _layoutSignal = signal<DockNode>(_defaultLayout());
+    _lifecycle = AppLifecycleListener(
+      // A phone's OS often closes the socket while the app is in the
+      // background; reconnect at once rather than wait for the next retry.
+      onResume: () async {
+        final store = getIt<WorkspaceStore>();
+        await store.reconnectIfNeeded();
+        await store.refreshChangedFiles();
+      },
+    );
     Future.microtask(() async {
       await getIt<WorkspaceStore>().connect();
       await _restoreLayout();
+      await _offerFirstRunSetup();
     });
+  }
+
+  /// Opens the setup screen the first time this Host is used.
+  Future<void> _offerFirstRunSetup() async {
+    final store = getIt<WorkspaceStore>();
+    if (!store.client.isConnected) return;
+    try {
+      final status = await store.client.setupStatus();
+      if (status.completedAt != null || !mounted) return;
+      await showSetupDialog(
+        context,
+        store,
+        firstRun: true,
+        initialItems: status.items,
+      );
+    } catch (_) {
+      // An older Host without setup: nothing to show.
+    }
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
   }
 
   Future<void> _restoreLayout() async {
@@ -86,15 +178,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
     _maximizedPanelId.value = null;
     _mobilePanelId.value = panelId;
-    var current = _layoutSignal.value;
+    var current = _layout.value;
     if (!_containsPanel(current, panelId)) {
       current = _appendPanelToRightmostTabs(current, panelId);
     }
-    _layoutSignal.value = activate(current);
+    _layout.value = activate(current);
   }
 
   void _resetLayout() {
     _maximizedPanelId.value = null;
+    if (_tablet) {
+      _tabletSignal.value = _tabletLayout();
+      return;
+    }
     final next = _defaultLayout();
     _layoutSignal.value = next;
     _persistLayout(next);
@@ -154,6 +250,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ('Focus Changed Files', () => _focusPanel('changes')),
       ('Focus Graphical Diff Viewer', () => _focusPanel('diff')),
       ('Focus Runner Logs', () => _focusPanel('logs')),
+      ('Open Terminal', () => _focusPanel('terminal')),
       ('Keyboard Shortcuts', () => showKeyboardShortcutsDialog(context)),
       (
         'Toggle Light / Dark Theme',
@@ -358,6 +455,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   onSelected: () => _focusPanel('logs'),
                 ),
                 PlatformMenuItem(
+                  label: 'Terminal',
+                  onSelected: () => _focusPanel('terminal'),
+                ),
+                PlatformMenuItem(
                   label: 'Memory',
                   onSelected: () => _focusPanel('memory'),
                 ),
@@ -405,7 +506,10 @@ class _HomeScreenState extends State<HomeScreen> {
       ],
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final isCompact = constraints.maxWidth < _compactBreakpoint;
+          final isCompact =
+              HomeScreen.isMobileDevice() ||
+              constraints.maxWidth < _compactBreakpoint;
+          _tablet = !isCompact && constraints.maxWidth < _tabletBreakpoint;
           return Scaffold(
             appBar: buildHomeAppBar(
               context: context,
@@ -420,11 +524,27 @@ class _HomeScreenState extends State<HomeScreen> {
                     registry: registry,
                     conversationOpenRequests: store.conversationOpenRequests,
                   )
-                : DockingWorkspace(
-                    layoutSignal: _layoutSignal,
-                    maximizedPanelId: _maximizedPanelId,
-                    registry: registry,
-                    onLayoutChanged: _persistLayout,
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      PanelRail(
+                        registry: registry,
+                        layoutSignal: _layout,
+                        maximizedPanelId: _maximizedPanelId,
+                        onOpen: _focusPanel,
+                      ),
+                      Expanded(
+                        child: DockingWorkspace(
+                          key: ValueKey(_tablet),
+                          layoutSignal: _layout,
+                          maximizedPanelId: _maximizedPanelId,
+                          registry: registry,
+                          onLayoutChanged: _tablet
+                              ? (_) async {}
+                              : _persistLayout,
+                        ),
+                      ),
+                    ],
                   ),
           );
         },

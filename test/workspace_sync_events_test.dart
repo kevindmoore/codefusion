@@ -48,7 +48,7 @@ void main() {
     expect(store.applySyncEvent(created), isTrue);
 
     final ids = store.conversationsByProject.value['p1']!.map((c) => c.id);
-    expect(ids, ['c2', 'c1']);
+    expect(ids, ['c1', 'c2']);
     // Another device's activity must not steal this device's selection.
     expect(store.selectedConversationId.value, 'c1');
   });

@@ -3,7 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:core/core.dart';
+import 'package:providers/src/acp_permission_input.dart';
 import 'package:providers/src/provider_adapter.dart';
+import 'package:providers/src/provider_environment.dart';
+import 'package:providers/src/turn_process_registry.dart';
 
 /// Shared Agent Client Protocol (ACP v1) stdio JSON-RPC adapter.
 /// Powers Antigravity (`agy acp`) and OpenCode (`opencode acp`).
@@ -13,6 +16,7 @@ class AcpProviderAdapter implements AiProviderAdapter {
     required this.displayName,
     required this.executablePath,
     this.arguments = const ['acp'],
+    this.environment,
   });
 
   final ProviderKind kind;
@@ -20,7 +24,11 @@ class AcpProviderAdapter implements AiProviderAdapter {
   final String executablePath;
   final List<String> arguments;
 
-  final Map<String, Process> _running = {};
+  /// Replaces the Host's environment as the base the child's is built from
+  /// (tests); paid API keys are removed either way.
+  final Map<String, String>? environment;
+
+  final _processes = TurnProcessRegistry();
   final Map<String, String> _activeSessions = {};
 
   @override
@@ -46,6 +54,7 @@ class AcpProviderAdapter implements AiProviderAdapter {
   @override
   Stream<AgentEvent> runTurn(ProviderTurnRequest request) {
     final controller = StreamController<AgentEvent>();
+    _processes.begin(request.conversationId);
     _execute(request, controller);
     return controller.stream;
   }
@@ -54,14 +63,21 @@ class AcpProviderAdapter implements AiProviderAdapter {
     ProviderTurnRequest request,
     StreamController<AgentEvent> controller,
   ) async {
+    Process? started;
     try {
-      final process = await Process.start(
+      final process = started = await Process.start(
         executablePath,
         arguments,
         workingDirectory: request.workingDirectory,
+        // Subscription login only: never a paid API key from the Host.
+        environment: ProviderEnvironment.forChild(environment),
+        includeParentEnvironment: false,
         runInShell: false,
       );
-      _running[request.conversationId] = process;
+      _processes.attach(request.conversationId, process);
+      if (_processes.wasCancelled(request.conversationId)) {
+        throw StateError('Stopped before the agent started');
+      }
 
       var rpcId = 1;
       final pending = <int, Completer<Map<String, Object?>>>{};
@@ -141,15 +157,8 @@ class AcpProviderAdapter implements AiProviderAdapter {
                   final toolCall =
                       (params['toolCall'] as Map?)?.cast<String, Object?>() ??
                       const {};
-                  final toolName = (toolCall['title'] as String?) ?? 'Tool';
-                  final rawInput = toolCall['rawInput'];
-                  final detail = rawInput is Map
-                      ? ((rawInput['command'] ??
-                                    rawInput['path'] ??
-                                    rawInput['file_path'])
-                                as String?) ??
-                            toolName
-                      : toolName;
+                  final (:toolName, description: detail) =
+                      AcpPermissionInput.fromToolCall(toolCall);
                   final reqId =
                       'acp-perm-$id-${DateTime.now().microsecondsSinceEpoch}';
                   if (!controller.isClosed) {
@@ -209,6 +218,12 @@ class AcpProviderAdapter implements AiProviderAdapter {
 
       await callRpc('initialize', {
         'protocolVersion': 1,
+        // Required by the spec (the Gemini CLI refuses to start without it).
+        // CodeFusion does not serve files or terminals to the agent.
+        'clientCapabilities': {
+          'fs': {'readTextFile': false, 'writeTextFile': false},
+          'terminal': false,
+        },
         'clientInfo': {'name': 'codefusion', 'version': '0.1.0'},
       });
 
@@ -263,24 +278,33 @@ class AcpProviderAdapter implements AiProviderAdapter {
         controller.add(
           AgentEvent(
             conversationId: request.conversationId,
-            kind: AgentEventKind.completed,
+            kind: _processes.wasCancelled(request.conversationId)
+                ? AgentEventKind.cancelled
+                : AgentEventKind.completed,
           ),
         );
         await controller.close();
       }
     } catch (e) {
       if (!controller.isClosed) {
+        // Stop kills the agent, which fails its pending request: that is
+        // the user's choice, not an error.
+        final cancelled = _processes.wasCancelled(request.conversationId);
         controller.add(
           AgentEvent(
             conversationId: request.conversationId,
-            kind: AgentEventKind.failed,
-            errorMessage: e.toString(),
+            kind: cancelled ? AgentEventKind.cancelled : AgentEventKind.failed,
+            errorMessage: cancelled ? null : describeFailure(e),
           ),
         );
         await controller.close();
       }
     } finally {
-      _running.remove(request.conversationId)?.kill(ProcessSignal.sigterm);
+      final process = started;
+      if (process != null) {
+        process.kill(ProcessSignal.sigterm);
+        _processes.detach(request.conversationId, process);
+      }
     }
   }
 
@@ -306,7 +330,16 @@ class AcpProviderAdapter implements AiProviderAdapter {
             'sessionId': sessionId,
             'modelId': request.model!,
           });
-        } catch (_) {}
+        } catch (e) {
+          // OpenCode runs local models for Auto. Carrying on would silently
+          // use its default model, which may be a paid cloud one.
+          if (kind == ProviderKind.openCode) {
+            throw StateError(
+              'OpenCode did not accept the model "${request.model}", so the '
+              'turn was not run. Check it appears in `opencode models`. ($e)',
+            );
+          }
+        }
       }
     }
     if (request.effort != null) {
@@ -318,6 +351,32 @@ class AcpProviderAdapter implements AiProviderAdapter {
         });
       } catch (_) {}
     }
+    // Same as Claude Code's `acceptEdits`: file edits inside the project run
+    // without a prompt; commands and edits elsewhere still come to
+    // CodeFusion. Antigravity starts in "default", which asks for every edit.
+    if (kind == ProviderKind.antigravity) {
+      try {
+        await callRpc('session/set_config_option', {
+          'sessionId': sessionId,
+          'configId': 'mode',
+          'value': 'accept-edits',
+        });
+      } catch (_) {}
+    }
+  }
+
+  /// Turns known agent errors into something the user can act on.
+  static String describeFailure(Object error) {
+    final text = error.toString();
+    if (text.contains('compaction.failed') ||
+        text.contains('cannot be reduced further')) {
+      return "The model's context window is too small for the agent's "
+          'instructions and tools, so the turn never reached it. For a local '
+          'model, load it with a context length of at least 32768 (in LM '
+          'Studio: the model\'s load settings, or `lms load <model> '
+          '--context-length 32768`).';
+    }
+    return text;
   }
 
   static AgentEvent? parseAcpNotification(
@@ -339,29 +398,90 @@ class AcpProviderAdapter implements AiProviderAdapter {
           text: text,
         );
       }
-    } else if (kind == 'tool_call') {
+    } else if (kind == 'usage_update') {
+      // Tokens in the context and its size (seen live from `agy acp`).
+      final used = update?['used'];
+      final size = update?['size'];
+      if (used is int) {
+        return AgentEvent(
+          conversationId: conversationId,
+          kind: AgentEventKind.usage,
+          usage: UsageSnapshot(
+            contextTokens: used,
+            contextWindow: size is int && size > 0 ? size : null,
+          ).toJson(),
+        );
+      }
+    } else if (kind == 'tool_call' && update != null) {
+      // Named the way Claude names tools (`Bash`, `Edit` + file_path...), so
+      // the chat shows the command and Review Changes sees edited files.
+      final (:toolName, description: input) = AcpPermissionInput.fromToolCall(
+        update,
+      );
       return AgentEvent(
         conversationId: conversationId,
         kind: AgentEventKind.toolCall,
-        toolName: update?['title'] as String? ?? 'tool',
+        toolName: toolName,
+        toolInput: input,
+      );
+    } else if (kind == 'tool_call_update' &&
+        update != null &&
+        update['status'] == 'failed') {
+      // A denied or failed tool. Without this the turn just ends silently.
+      final (:toolName, description: input) = AcpPermissionInput.fromToolCall(
+        update,
+      );
+      return AgentEvent(
+        conversationId: conversationId,
+        kind: AgentEventKind.toolError,
+        toolName: toolName,
+        toolInput: input,
+        errorMessage: failureText(update),
       );
     }
     return null;
   }
 
+  /// The first line of a failed tool's output. A user denial is reworded so
+  /// the Host shows it as "Permission denied".
+  static String failureText(Map<String, Object?> update) {
+    var text = '';
+    final raw = update['rawOutput'];
+    if (raw is String) {
+      text = raw;
+    } else if (raw is Map && raw['output'] is String) {
+      text = raw['output'] as String;
+    } else if (update['content'] is List) {
+      for (final c in update['content'] as List) {
+        final inner = c is Map ? c['content'] : null;
+        if (inner is Map && inner['text'] is String) {
+          text = inner['text'] as String;
+          break;
+        }
+      }
+    }
+    final first = text.trim().split('\n').first.trim();
+    if (RegExp('denied permission', caseSensitive: false).hasMatch(first)) {
+      return 'Permission denied in CodeFusion: $first';
+    }
+    return first.isEmpty ? 'Tool failed' : first;
+  }
+
   @override
   Future<void> cancel(String conversationId) async {
-    final proc = _running[conversationId];
+    final proc = _processes.processFor(conversationId);
     final sessionId = _activeSessions[conversationId];
     if (proc != null && sessionId != null) {
-      proc.stdin.writeln(
-        jsonEncode({
-          'jsonrpc': '2.0',
-          'method': 'session/cancel',
-          'params': {'sessionId': sessionId},
-        }),
-      );
+      try {
+        proc.stdin.writeln(
+          jsonEncode({
+            'jsonrpc': '2.0',
+            'method': 'session/cancel',
+            'params': {'sessionId': sessionId},
+          }),
+        );
+      } catch (_) {}
     }
-    _running.remove(conversationId)?.kill(ProcessSignal.sigterm);
+    _processes.cancel(conversationId);
   }
 }

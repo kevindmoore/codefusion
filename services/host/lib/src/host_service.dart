@@ -4,19 +4,37 @@ import 'dart:io';
 
 import 'package:codefusion_host/src/external_tool_service.dart';
 import 'package:codefusion_host/src/git_engine.dart';
-import 'package:codefusion_host/src/host_agent_handler.dart';
+import 'package:codefusion_host/src/host_attachment_handler.dart';
 import 'package:codefusion_host/src/host_connection_gate.dart';
+import 'package:codefusion_host/src/host_conversation_handler.dart';
+import 'package:codefusion_host/src/host_event_log.dart';
 import 'package:codefusion_host/src/host_git_handler.dart';
 import 'package:codefusion_host/src/host_intelligence_handler.dart';
+import 'package:codefusion_host/src/host_log.dart';
 import 'package:codefusion_host/src/host_log_handler.dart';
 import 'package:codefusion_host/src/host_pairing_handler.dart';
 import 'package:codefusion_host/src/host_path_policy.dart';
 import 'package:codefusion_host/src/host_project_handler.dart';
+import 'package:codefusion_host/src/host_provider_handler.dart';
 import 'package:codefusion_host/src/log_redactor.dart';
 import 'package:codefusion_host/src/model_discovery_service.dart';
 import 'package:codefusion_host/src/module_registry.dart';
-import 'package:codefusion_host/src/permission_broker.dart';
+import 'package:codefusion_host/src/runners/host_runner_handler.dart';
+import 'package:codefusion_host/src/setup/host_setup_handler.dart';
+import 'package:codefusion_host/src/setup/setup_checker.dart';
+import 'package:codefusion_host/src/permissions/host_permission_handler.dart';
+import 'package:codefusion_host/src/permissions/permission_store.dart';
 import 'package:codefusion_host/src/process_engine.dart';
+import 'package:codefusion_host/src/remote/host_identity.dart';
+import 'package:codefusion_host/src/remote/host_remote_handler.dart';
+import 'package:codefusion_host/src/routing/host_routing_handler.dart';
+import 'package:codefusion_host/src/routing/router_config_store.dart';
+import 'package:codefusion_host/src/stale_turn_recovery.dart';
+import 'package:codefusion_host/src/terminals/host_terminal_handler.dart';
+import 'package:codefusion_host/src/terminals/terminal_manager.dart';
+import 'package:codefusion_host/src/host_turn_routes.dart';
+import 'package:codefusion_host/src/turn_files_store.dart';
+import 'package:connectivity/connectivity.dart';
 import 'package:core/core.dart';
 import 'package:intelligence/intelligence.dart';
 import 'package:persistence/persistence.dart';
@@ -38,7 +56,30 @@ class CodeFusionHostService {
     ModelDiscoveryService? modelDiscovery,
     this.hostLogPath,
     String? accessToken,
-  }) : gate = HostConnectionGate(accessToken: accessToken),
+    HostRoutingHandler? routing,
+    PermissionStore? permissionStore,
+    this.setupStateFile,
+    File? turnFilesFile,
+    this._setupChecker,
+    TerminalManager? terminalManager,
+    this.identityFile,
+    this.remoteConfigFile,
+    this.lanAddress,
+    this.tunnelExecutable,
+    Directory? attachmentsDir,
+    this.beaconBoard,
+  }) : attachments = HostAttachmentHandler(
+         dir: attachmentsDir,
+         conversationExists: (id) async => await db.getConversation(id) != null,
+       ),
+       terminalManager = terminalManager ?? TerminalManager(),
+       _turnFiles = TurnFilesStore(turnFilesFile),
+       gate = HostConnectionGate(accessToken: accessToken),
+       permissions = HostPermissionHandler(
+         store: permissionStore ?? PermissionStore(null),
+       ),
+       routing =
+           routing ?? HostRoutingHandler(configStore: RouterConfigStore(null)),
        processEngine = processEngine ?? ProcessEngine(),
        gitEngine = gitEngine ?? GitEngine(),
        providerRegistry = providerRegistry ?? createDefaultProviderRegistry(),
@@ -61,31 +102,95 @@ class CodeFusionHostService {
   final LifeOsAdapter lifeOsAdapter;
   final ModelDiscoveryService modelDiscovery;
   final String? hostLogPath;
-  final PermissionBroker permissionBroker = PermissionBroker();
+  late final HostLog log = HostLog(hostLogPath);
+  final HostPermissionHandler permissions;
   final HostConnectionGate gate;
   late final HostIntelligenceHandler intelligence;
+  final HostRoutingHandler routing;
+
+  /// Files a phone attaches to a message, saved where the agent can read them.
+  final HostAttachmentHandler attachments;
+
+  /// Where the tunnel's sealed address is posted for paired phones; the
+  /// public ntfy board when null. Tests pass a fake.
+  final BeaconBoard? beaconBoard;
+
+  /// Each conversation's last turn files, so they survive restarts.
+  final TurnFilesStore _turnFiles;
+
+  /// Turn state shared across requests, and sending and stopping turns.
+  late final turns = HostTurnRoutes(
+    db: db,
+    providerRegistry: providerRegistry,
+    permissions: permissions,
+    emitEvent: _emitEvent,
+    gitEngine: gitEngine,
+    intelligence: intelligence,
+    routing: routing,
+    turnFiles: _turnFiles,
+    log: log,
+  );
+
+  /// Where the first-run setup finish time is kept; `null` keeps it in memory.
+  final File? setupStateFile;
+  final SetupChecker? _setupChecker;
+  late final setup = HostSetupHandler(
+    checker:
+        _setupChecker ??
+        SetupChecker(
+          routerBaseUrl: () async => (await routing.configStore.load()).baseUrl,
+        ),
+    stateFile: setupStateFile,
+    log: log,
+  );
+  late final runners = HostRunnerHandler(
+    db: db,
+    processEngine: processEngine,
+    moduleRegistry: moduleRegistry,
+    pathPolicy: pathPolicy,
+  );
+  final TerminalManager terminalManager;
+  late final terminals = HostTerminalHandler(
+    db: db,
+    terminals: terminalManager,
+  );
   late final HostPathPolicy pathPolicy = HostPathPolicy.forHost(
     db: db,
     gitEngine: gitEngine,
   );
 
+  /// The Host's phone-connection key (`null`: in memory, for tests).
+  final File? identityFile;
+
+  /// Which phone access paths are on (`null`: in memory, for tests).
+  final File? remoteConfigFile;
+
+  /// Test overrides: the Wi-Fi bind address and the `cloudflared` path.
+  final InternetAddress? lanAddress;
+  final String? tunnelExecutable;
+  HostRemoteHandler? _remote;
+  HostRemoteHandler get remote => _remote!;
+
   HttpServer? _server;
   final Set<WebSocketChannel> _clients = {};
 
-  /// Recent events kept for `events.resume`; bounded so a long-running Host
-  /// (runner logs, agent deltas) does not grow without limit.
-  static const maxEventLog = 2000;
-  final List<HostEnvelope> _eventLog = [];
-  int _nextSeq = 1;
+  /// Recent events kept for `events.resume`.
+  final _events = HostEventLog();
+
+  /// Differs on every start, so a reconnecting app can tell whether its
+  /// event numbers still mean anything here (a restart numbers from 1).
+  final instanceId = '$pid-${DateTime.now().microsecondsSinceEpoch}';
   int _idCounter = 0;
 
   late final StreamSubscription<ProcessLogEvent> _logSub;
   late final StreamSubscription<(String, ProcessStatus)> _statusSub;
+  late final StreamSubscription<(String, String)> _terminalOutputSub;
+  late final StreamSubscription<(String, int)> _terminalExitSub;
 
   int get port => _server!.port;
 
   Future<void> start({int port = 0}) async {
-    await db.resetStaleWorkingConversations();
+    await StaleTurnRecovery(db, log).run();
     _logSub = processEngine.logs.listen((event) {
       final redacted = event.copyWith(line: LogRedactor.redact(event.line));
       _emitEvent(HostMethods.eventRunnerLog, redacted.toJson());
@@ -96,21 +201,24 @@ class CodeFusionHostService {
         'status': entry.$2.name,
       });
     });
-
-    final wsHandler = webSocketHandler((WebSocketChannel channel, String? _) {
-      _clients.add(channel);
-      gate.opened(channel);
-      void drop([Object? _]) {
-        _clients.remove(channel);
-        gate.closed(channel);
-      }
-
-      channel.stream.listen(
-        (raw) => _handleMessage(channel, raw),
-        onDone: drop,
-        onError: drop,
-      );
+    // Terminal output is not replayed by `events.resume`: it would crowd out
+    // other events, and a reconnecting app redraws from `terminal.list`.
+    _terminalOutputSub = terminalManager.output.listen((entry) {
+      _emitEvent(HostMethods.eventTerminalOutput, {
+        'terminalId': entry.$1,
+        'data': entry.$2,
+      }, resumable: false);
     });
+    _terminalExitSub = terminalManager.exits.listen((entry) {
+      _emitEvent(HostMethods.eventTerminalExit, {
+        'terminalId': entry.$1,
+        'exitCode': entry.$2,
+      });
+    });
+
+    final wsHandler = webSocketHandler(
+      (WebSocketChannel channel, String? _) => attachClient(channel),
+    );
 
     final cascade = Cascade()
         .add((Request req) {
@@ -132,22 +240,47 @@ class CodeFusionHostService {
       InternetAddress.loopbackIPv4,
       port,
     );
+
+    _remote = HostRemoteHandler(
+      identity: await HostIdentity.loadOrCreate(identityFile),
+      configFile: remoteConfigFile,
+      attach: attachClient,
+      log: log,
+      lanAddress: lanAddress,
+      tunnelExecutable: tunnelExecutable,
+      accessToken: gate.accessToken,
+      beaconBoard: beaconBoard,
+    );
+    await _remote!.start();
+  }
+
+  /// Serves one client connection: a local socket, or a phone's session
+  /// after its end-to-end encrypted handshake. Every client must pass the
+  /// access-token [gate] before anything else.
+  void attachClient(WebSocketChannel channel) {
+    _clients.add(channel);
+    gate.opened(channel);
+    void drop([Object? _]) {
+      _clients.remove(channel);
+      gate.closed(channel);
+    }
+
+    channel.stream.listen(
+      (raw) => _handleMessage(channel, raw),
+      onDone: drop,
+      onError: drop,
+    );
   }
 
   String _nextId(String prefix) =>
       '$prefix-${DateTime.now().microsecondsSinceEpoch}-${++_idCounter}';
 
-  void _emitEvent(String method, Map<String, Object?> payload) {
-    final env = HostEnvelope(
-      type: HostEnvelopeType.event,
-      method: method,
-      seq: _nextSeq++,
-      payload: payload,
-    );
-    _eventLog.add(env);
-    if (_eventLog.length > maxEventLog) {
-      _eventLog.removeRange(0, _eventLog.length - maxEventLog);
-    }
+  void _emitEvent(
+    String method,
+    Map<String, Object?> payload, {
+    bool resumable = true,
+  }) {
+    final env = _events.next(method, payload, resumable: resumable);
     final encoded = jsonEncode(env.toJson());
     for (final client in _clients.where(gate.isAdmitted).toList()) {
       client.sink.add(encoded);
@@ -165,11 +298,16 @@ class CodeFusionHostService {
       return;
     }
     if (req.type != HostEnvelopeType.request) return;
-    if (!gate.screen(channel, req)) return;
+    final allowed = gate.screen(channel, req);
+    // A phone's messages are capped at a few KB until it proves the token.
+    if (channel is SecureWebSocketChannel && gate.isAdmitted(channel)) {
+      channel.maxMessageBytes = SecureRecordCodec.defaultMaxMessageBytes;
+    }
+    if (!allowed) return;
 
     if (req.method == HostMethods.eventsResume) {
       final afterSeq = (req.payload['afterSeq'] as int?) ?? 0;
-      final missed = _eventLog.where((e) => (e.seq ?? 0) > afterSeq).toList();
+      final missed = _events.since(afterSeq);
       channel.sink.add(
         jsonEncode(
           HostEnvelope(
@@ -198,7 +336,8 @@ class CodeFusionHostService {
           ).toJson(),
         ),
       );
-    } catch (e) {
+    } catch (e, st) {
+      log.error('request', req.method, error: e, stack: st);
       channel.sink.add(
         jsonEncode(
           HostEnvelope(
@@ -218,15 +357,16 @@ class CodeFusionHostService {
   ) async {
     switch (method) {
       case HostMethods.hostPing:
-        return {'ok': true, 'protocol': HostMethods.protocolVersion};
+        return {
+          'ok': true,
+          'protocol': HostMethods.protocolVersion,
+          'instance': instanceId,
+        };
 
       case HostMethods.hostLogTail:
         return HostLogHandler(logPath: hostLogPath).tail(payload);
 
       case HostMethods.projectList:
-        final list = await db.listProjects();
-        return {'projects': list.map((e) => e.toJson()).toList()};
-
       case HostMethods.projectAdd:
       case HostMethods.projectRemove:
       case HostMethods.projectUpdate:
@@ -255,123 +395,36 @@ class CodeFusionHostService {
           pathPolicy: pathPolicy,
         ).handle(method, payload);
 
-      case HostMethods.conversationList:
-        final convs = await db.listConversations(
-          payload['projectId'] as String,
-        );
-        return {'conversations': convs.map((c) => c.toJson()).toList()};
+      case HostMethods.attachmentUpload:
+        return attachments.upload(payload);
 
-      case HostMethods.conversationCreate:
-        final now = DateTime.now().toUtc();
-        final providerName =
-            payload['provider'] as String? ?? ProviderKind.claudeCode.name;
-        final conv = Conversation(
-          id: _nextId('conv'),
-          projectId: payload['projectId'] as String,
-          title: payload['title'] as String,
-          provider: ProviderKind.values.byName(providerName),
-          worktreePath: payload['worktreePath'] as String?,
-          createdAt: now,
-          updatedAt: now,
-        );
-        await db.upsertConversation(conv);
-        _emitEvent(HostMethods.eventConversationUpdated, {
-          'conversation': conv.toJson(),
-        });
-        return {'conversation': conv.toJson()};
+      case _ when HostConversationHandler.methods.contains(method):
+        return HostConversationHandler(
+          db: db,
+          emitEvent: _emitEvent,
+          nextId: _nextId,
+          turnFiles: _turnFiles,
+          cancelTurn: turns.cancelTurn,
+        ).handle(method, payload);
 
-      case HostMethods.conversationUpdate:
-        final conv = Conversation.fromJson(
-          (payload['conversation'] as Map).cast<String, Object?>(),
-        ).copyWith(updatedAt: DateTime.now().toUtc());
-        await db.upsertConversation(conv);
-        _emitEvent(HostMethods.eventConversationUpdated, {
-          'conversation': conv.toJson(),
-        });
-        return {'conversation': conv.toJson()};
-
-      case HostMethods.conversationDelete:
-        final deletedId = payload['id'] as String;
-        final deleted = await db.deleteConversation(deletedId);
-        _emitEvent(HostMethods.eventConversationDeleted, {'id': deletedId});
-        return {'deleted': deleted};
-
-      case HostMethods.conversationMessages:
-        final msgs = await db.listMessages(payload['conversationId'] as String);
-        return {'messages': msgs.map((m) => m.toJson()).toList()};
-
-      case HostMethods.providerList:
-        return {
-          'providers': providerRegistry
-              .listCapabilities()
-              .map((c) => c.toJson())
-              .toList(),
-        };
-
-      case HostMethods.providerModels:
-        final kind = ProviderKind.values.byName(
-          (payload['provider'] as String?) ?? ProviderKind.claudeCode.name,
-        );
-        final models = await modelDiscovery.discoverModels(kind);
-        return {
-          'models': [
-            for (final m in models)
-              {'id': m.id, 'label': m.label, 'levels': m.levels},
-          ],
-        };
-
-      case HostMethods.conversationSwitchProvider:
-        final conv = Conversation.fromJson(
-          (payload['conversation'] as Map).cast<String, Object?>(),
-        );
-        final toProvider = ProviderKind.values.byName(
-          payload['toProvider'] as String,
-        );
-        final handoff = ContextHandoffBuilder.buildHandoffPrompt(
-          fromProvider: conv.provider,
-          toProvider: toProvider,
-          conversationTitle: conv.title,
-          recentMessages: (payload['recentMessages'] as List? ?? const [])
-              .cast<String>(),
-          modifiedFiles: (payload['modifiedFiles'] as List? ?? const [])
-              .cast<String>(),
-          projectRules: payload['projectRules'] as String?,
-        );
-        final updated = conv.copyWith(
-          provider: toProvider,
-          nativeSessionId: null,
-          model: payload['model'] as String?,
-          updatedAt: DateTime.now().toUtc(),
-        );
-        await db.upsertConversation(updated);
-        _emitEvent(HostMethods.eventConversationUpdated, {
-          'conversation': updated.toJson(),
-        });
-        return {'conversation': updated.toJson(), 'handoffPrompt': handoff};
+      case _ when HostProviderHandler.methods.contains(method):
+        return HostProviderHandler(
+          providerRegistry: providerRegistry,
+          modelDiscovery: modelDiscovery,
+        ).handle(method, payload);
 
       case HostMethods.agentCancel:
-        final cid = payload['conversationId'] as String;
-        final kind = ProviderKind.values.byName(
-          (payload['provider'] as String?) ?? ProviderKind.claudeCode.name,
-        );
-        await providerRegistry.get(kind)?.cancel(cid);
-        return {'cancelled': true};
+        // Cancel means stop everything: messages still waiting for their turn
+        // must not start the moment the running one is killed.
+        return turns.cancel(payload);
 
       case HostMethods.conversationSend:
-        return HostAgentHandler(
-          db: db,
-          providerRegistry: providerRegistry,
-          permissionBroker: permissionBroker,
-          emitEvent: _emitEvent,
-          gitEngine: gitEngine,
-          buildTurnContext: intelligence.buildTurnContext,
-        ).sendConversationMessage(payload);
+        return turns.send(payload);
 
       case HostMethods.permissionRespond:
-        final reqId = payload['requestId'] as String;
-        final approved = payload['approved'] == true;
-        permissionBroker.resolve(reqId, approved);
-        return {'requestId': reqId, 'approved': approved};
+      case HostMethods.permissionRulesList:
+      case HostMethods.permissionRulesDelete:
+        return permissions.handle(method, payload);
 
       case HostMethods.layoutGet:
         return {'layoutJson': await db.getLayoutJson(payload['id'] as String)};
@@ -385,53 +438,14 @@ class CodeFusionHostService {
         );
         return {'saved': true};
 
-      case HostMethods.runnerList:
-        final runners = await db.listRunners(payload['projectId'] as String);
-        return {'runners': runners.map((r) => r.toJson()).toList()};
+      case _ when HostRunnerHandler.methods.contains(method):
+        return runners.handle(method, payload);
 
-      case HostMethods.runnerSave:
-        final runner = RunnerConfig.fromJson(
-          (payload['runner'] as Map).cast<String, Object?>(),
-        );
-        await db.upsertRunner(runner);
-        return {'runner': runner.toJson()};
+      case _ when HostTerminalHandler.methods.contains(method):
+        return terminals.handle(method, payload);
 
-      case HostMethods.runnerStart:
-        var runner = RunnerConfig.fromJson(
-          (payload['runner'] as Map).cast<String, Object?>(),
-        );
-        if (runner.workingDirectory == null ||
-            runner.workingDirectory!.isEmpty) {
-          final projs = await db.listProjects();
-          final match = projs
-              .where((p) => p.id == runner.projectId)
-              .firstOrNull;
-          if (match != null && Directory(match.rootPath).existsSync()) {
-            runner = runner.copyWith(workingDirectory: match.rootPath);
-          }
-        }
-        final handle = await processEngine.start(runner);
-        return {'pid': handle.pid, 'status': handle.status.name};
-
-      case HostMethods.runnerStop:
-        await processEngine.stop(payload['runnerId'] as String);
-        return {'stopped': true};
-
-      case HostMethods.runnerExecuteAction:
-        final id = payload['runnerId'] as String;
-        final action = payload['action'] as String;
-        return {'executed': await processEngine.executeAction(id, action)};
-
-      case HostMethods.moduleList:
-        return {
-          'modules': [for (final m in moduleRegistry.listModules()) m.toJson()],
-        };
-
-      case HostMethods.flutterDevices:
-        final devices = await moduleRegistry.listFlutterDevices();
-        return {
-          'devices': [for (final d in devices) d.toJson()],
-        };
+      case _ when HostSetupHandler.methods.contains(method):
+        return setup.handle(method, payload);
 
       case HostMethods.memoryList:
       case HostMethods.memorySave:
@@ -441,17 +455,23 @@ class CodeFusionHostService {
       case HostMethods.intelligenceConfigure:
         return intelligence.handle(method, payload);
 
-      case HostMethods.pairingCreateOffer:
-        return HostPairingHandler(db: db).createOffer(port);
+      case HostMethods.routerGetConfig:
+      case HostMethods.routerSaveConfig:
+      case HostMethods.routerListModels:
+      case HostMethods.routerLocalModels:
+      case HostMethods.routerTest:
+        return routing.handle(method, payload);
 
-      case HostMethods.pairingPairDevice:
-        return HostPairingHandler(db: db).pairDevice(_nextId('dev'), payload);
+      case _ when HostRemoteHandler.methods.contains(method):
+        return remote.handle(method, payload);
 
-      case HostMethods.pairingListDevices:
-        return HostPairingHandler(db: db).listDevices();
-
-      case HostMethods.pairingRevokeDevice:
-        return HostPairingHandler(db: db).revokeDevice(payload['id'] as String);
+      case _ when HostPairingHandler.methods.contains(method):
+        return HostPairingHandler(
+          db: db,
+          identity: remote.identity,
+          port: port,
+          nextId: _nextId,
+        ).handle(method, payload);
 
       case HostMethods.externalToolOpen:
         final opened = await externalToolService.open(
@@ -473,7 +493,11 @@ class CodeFusionHostService {
   Future<void> stop() async {
     await _logSub.cancel();
     await _statusSub.cancel();
+    await _terminalOutputSub.cancel();
+    await _terminalExitSub.cancel();
+    await terminalManager.dispose();
     await processEngine.dispose();
+    await _remote?.stop();
     for (final c in _clients.toList()) {
       await c.sink.close();
     }

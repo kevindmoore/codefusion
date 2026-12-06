@@ -11,6 +11,7 @@ dependencies:
     path: ../../packages/connectivity
   core:
     path: ../../packages/core
+  dio: ^5.9.0
   drift: ^2.32.0
   intelligence:
     path: ../../packages/intelligence
@@ -25,6 +26,8 @@ dependencies:
   web_socket_channel: ^3.0.3
 
 dev_dependencies:
+  codefusion_relay:
+    path: ../relay
   host_client:
     path: ../../packages/host_client
   lints: ^6.0.0

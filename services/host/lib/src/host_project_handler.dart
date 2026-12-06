@@ -21,6 +21,10 @@ class HostProjectHandler {
     Map<String, Object?> payload,
   ) async {
     switch (method) {
+      case HostMethods.projectList:
+        final list = await db.listProjects();
+        return {'projects': list.map((e) => e.toJson()).toList()};
+
       case HostMethods.projectAdd:
         final rootPath = HostPathPolicy.requireProjectRoot(
           payload['rootPath'] as String,

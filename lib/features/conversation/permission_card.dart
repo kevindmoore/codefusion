@@ -1,5 +1,7 @@
+import 'package:codefusion/features/conversation/permission_always_buttons.dart';
 import 'package:codefusion/features/conversation/permission_summary.dart';
 import 'package:codefusion/features/home/state/pending_permission.dart';
+import 'package:core/core.dart';
 import 'package:material_ui/material_ui.dart';
 
 class PermissionCard extends StatelessWidget {
@@ -9,12 +11,24 @@ class PermissionCard extends StatelessWidget {
     required this.onDeny,
     required this.onAllowOnce,
     required this.onAllowAlways,
+    this.onRemember,
   });
 
   final PendingPermission permission;
   final VoidCallback onDeny;
   final VoidCallback onAllowOnce;
+
+  /// Approves every request in this conversation. Shown only when the Host
+  /// sent no rules to save ([onRemember] cannot be offered).
   final VoidCallback onAllowAlways;
+
+  /// Saves the answer as the selected Host rules ([PermissionRemember.broad]).
+  final void Function(
+    bool allow,
+    PermissionRemember remember,
+    List<String> rules,
+  )?
+  onRemember;
 
   @override
   Widget build(BuildContext context) {
@@ -22,6 +36,8 @@ class PermissionCard extends StatelessWidget {
       permission.toolName,
       permission.description,
     );
+    final rule = permission.broadRule ?? permission.exactRule;
+    final remember = onRemember;
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       color: Theme.of(context).colorScheme.tertiaryContainer,
@@ -65,14 +81,21 @@ class PermissionCard extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerRight,
-              child: Wrap(
-                spacing: 4,
-                runSpacing: 4,
-                children: [
+            const Divider(height: 20),
+            if (rule != null && remember != null)
+              PermissionAlwaysButtons(
+                rule: rule,
+                segmentRules: permission.segmentRules,
+                onSelected: remember,
+                onDeny: onDeny,
+                onAllowOnce: onAllowOnce,
+              )
+            else
+              PermissionAlwaysButtons.actionRow(
+                deny: [
                   TextButton(onPressed: onDeny, child: const Text('Deny')),
+                ],
+                allow: [
                   OutlinedButton(
                     onPressed: onAllowOnce,
                     child: const Text('Allow Once'),
@@ -83,7 +106,6 @@ class PermissionCard extends StatelessWidget {
                   ),
                 ],
               ),
-            ),
           ],
         ),
       ),

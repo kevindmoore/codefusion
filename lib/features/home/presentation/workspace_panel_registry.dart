@@ -10,6 +10,7 @@ import 'package:codefusion/features/projects/projects_panel.dart';
 import 'package:codefusion/features/runners/runner_logs_panel.dart';
 import 'package:codefusion/features/runners/runner_panel.dart';
 import 'package:codefusion/features/settings/settings_panel.dart';
+import 'package:codefusion/features/terminals/terminal_panel.dart';
 import 'package:codefusion/features/workspace/docking_workspace.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -23,7 +24,10 @@ Map<String, WorkspacePanelDescriptor> buildWorkspacePanelRegistry({
       id: 'projects',
       title: 'Projects',
       icon: Icons.folder_outlined,
-      builder: (_) => ProjectsPanel(store: store),
+      builder: (_) => ProjectsPanel(
+        store: store,
+        onOpenConversation: () => focusPanel('conversation'),
+      ),
     ),
     'conversation': WorkspacePanelDescriptor(
       id: 'conversation',
@@ -31,6 +35,7 @@ Map<String, WorkspacePanelDescriptor> buildWorkspacePanelRegistry({
       icon: Icons.chat_outlined,
       builder: (_) => ConversationPanel(
         store: store,
+        onOpenTerminal: () => focusPanel('terminal'),
         onReviewChanges:
             onReviewChanges ??
             () {
@@ -76,8 +81,14 @@ Map<String, WorkspacePanelDescriptor> buildWorkspacePanelRegistry({
     'logs': WorkspacePanelDescriptor(
       id: 'logs',
       title: 'Runner Logs',
-      icon: Icons.terminal,
+      icon: Icons.receipt_long_outlined,
       builder: (_) => RunnerLogsPanel(store: store),
+    ),
+    'terminal': WorkspacePanelDescriptor(
+      id: 'terminal',
+      title: 'Terminal',
+      icon: Icons.terminal,
+      builder: (_) => TerminalPanel(store: store),
     ),
     'diagnostics': WorkspacePanelDescriptor(
       id: 'diagnostics',

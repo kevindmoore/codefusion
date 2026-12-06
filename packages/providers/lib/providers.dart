@@ -9,9 +9,14 @@ import 'package:providers/src/provider_adapter.dart';
 
 export 'src/acp_adapter.dart';
 export 'src/claude_adapter.dart';
+export 'src/claude_settings_composer.dart';
+export 'src/claude_stream_parser.dart';
 export 'src/codex_adapter.dart';
+export 'src/codex_context_window.dart';
 export 'src/lm_studio_adapter.dart';
 export 'src/provider_adapter.dart';
+export 'src/provider_environment.dart';
+export 'src/turn_process_registry.dart';
 
 ProviderRegistry createDefaultProviderRegistry() {
   final home = Platform.environment['HOME'] ?? '';

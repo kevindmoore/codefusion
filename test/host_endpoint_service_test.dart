@@ -57,6 +57,29 @@ void main() {
     expect(HostEndpointService.parseWebSocketUri('   '), isNull);
   });
 
+  test(
+    'parseWebSocketUri tolerates phone keyboard capitalization and spaces',
+    () {
+      for (final input in [
+        'Https://cf.example.com',
+        'HTTPS://cf.example.com',
+        'Cf.example.com',
+        'cf. example.com',
+        ' https://cf.example .com ',
+      ]) {
+        expect(
+          HostEndpointService.parseWebSocketUri(input)?.toString(),
+          'wss://cf.example.com',
+          reason: input,
+        );
+      }
+      expect(
+        HostEndpointService.parseWebSocketUri('HTTP://cf.example.com'),
+        isNull,
+      );
+    },
+  );
+
   test('parseWebSocketUri rejects unencrypted remote endpoints', () {
     expect(
       HostEndpointService.parseWebSocketUri('ws://203.0.113.5:7420'),
@@ -121,6 +144,39 @@ void main() {
     await service.saveAccessToken('   ');
     expect(await service.loadAccessToken(), isNull);
     expect(secure.values, isEmpty);
+  });
+
+  test('a scanned Wi-Fi address and relay survive a restart', () async {
+    final service = HostEndpointService(secureStorage: secure);
+    const key = 'BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc';
+    final lan = Uri.parse('ws://192.168.1.20:7421');
+    final relay = Uri.parse(
+      'wss://relay.example.com/v1/client?id=abcdefghijklmnopqrstuv',
+    );
+    await service.saveEndpoint(uri: lan, hostKey: key, alternates: [relay]);
+
+    final reloaded = HostEndpointService(secureStorage: secure);
+    expect(await reloaded.loadUri(), lan);
+    expect(await reloaded.loadHostKey(), key);
+    expect(await reloaded.loadAlternateUris(), [relay]);
+
+    // A typed address has no key, so the plain Wi-Fi address is no longer
+    // allowed and the relay is forgotten.
+    await service.saveEndpoint(uri: Uri.parse('wss://vps.example.com'));
+    expect(await reloaded.loadHostKey(), isNull);
+    expect(await reloaded.loadAlternateUris(), isEmpty);
+    expect((await reloaded.loadUri()).host, 'vps.example.com');
+  });
+
+  test('a plain Wi-Fi address without a key is not loaded', () async {
+    SharedPreferences.setMockInitialValues({
+      'host_endpoint_url_v1': 'ws://192.168.1.20:7421',
+    });
+    final service = HostEndpointService(secureStorage: secure);
+    expect(
+      (await service.loadUri()).toString(),
+      HostEndpointService.defaultUrl,
+    );
   });
 
   test('a token left in prefs by an older build is migrated', () async {

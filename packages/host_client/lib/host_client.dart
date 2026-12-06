@@ -2,39 +2,103 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:core/core.dart';
+import 'package:host_client/src/host_channel_opener.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+export 'src/host_channel_opener.dart';
+export 'src/host_client_attachment_actions.dart';
 export 'src/host_client_git_actions.dart';
 export 'src/host_client_intelligence_actions.dart';
 export 'src/host_client_pairing_actions.dart';
+export 'src/host_client_permission_actions.dart';
+export 'src/host_client_provider_actions.dart';
+export 'src/host_client_remote_actions.dart';
+export 'src/host_client_routing_actions.dart';
+export 'src/host_client_runner_actions.dart';
+export 'src/host_client_terminal_actions.dart';
+export 'src/host_client_usage_actions.dart';
+export 'src/host_client_workspace_actions.dart';
+export 'src/host_client_worktree_actions.dart';
+export 'src/remote_access_info.dart';
+export 'src/tunnel_address_finder.dart';
+
+export 'package:connectivity/connectivity.dart' show BeaconBoard, TunnelBeacon;
 
 class HostClient {
-  HostClient(this.uri, {this.accessToken});
+  HostClient(
+    this.uri, {
+    this.accessToken,
+    this.hostKey,
+    this.alternateUris = const [],
+    this.discoverUri,
+    this.onDiscovered,
+    this.heartbeatInterval = const Duration(seconds: 20),
+    this.heartbeatTimeout = const Duration(seconds: 10),
+  });
 
   Uri uri;
+
+  /// How often a live connection is pinged; `null` turns the check off.
+  /// A socket can stay "open" after the network under it is gone (a phone
+  /// that changed networks, a sleeping Mac); without an answer within
+  /// [heartbeatTimeout] the connection counts as lost, so [connectionLost]
+  /// fires and the app reconnects. The ping is an ordinary request, so it
+  /// works the same over the end-to-end encrypted channel.
+  final Duration? heartbeatInterval;
+  final Duration heartbeatTimeout;
+
+  /// Asked for a fresh address when none of [uri] and [alternateUris]
+  /// answers, for example a free tunnel that restarted under a new name.
+  /// Only used for end-to-end encrypted connections ([hostKey] set), so the
+  /// Noise handshake proves the address leads to the right Host.
+  Future<Uri?> Function()? discoverUri;
+
+  /// Told about an address [discoverUri] found that worked, so the app can
+  /// save it for next time.
+  void Function(Uri uri)? onDiscovered;
 
   /// Sent as the first request on every connection when set. Takes effect on
   /// the next [connect].
   String? accessToken;
+
+  /// The Host's public key (base64url) from its QR code. When set, every
+  /// connection is end-to-end encrypted to it (see [HostChannelOpener]).
+  String? hostKey;
+
+  /// Tried in order when [uri] cannot be reached, for example a relay when
+  /// the phone is away from the Mac's Wi-Fi.
+  List<Uri> alternateUris;
+
+  /// The address the current connection uses.
+  Uri? get connectedUri => isConnected ? _connectedUri : null;
+  Uri? _connectedUri;
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _sub;
   int _reqCounter = 0;
   int _lastSeenSeq = 0;
 
+  /// The Host process our event numbers came from (`host.ping` `instance`).
+  String? _hostInstance;
+  Future<void>? _connecting;
+  Timer? _heartbeat;
+  bool _beating = false;
+
   final Map<String, Completer<Map<String, Object?>>> _pending = {};
   final _eventsController = StreamController<HostEnvelope>.broadcast();
+  final _lostController = StreamController<void>.broadcast();
 
   Stream<HostEnvelope> get events => _eventsController.stream;
+
+  /// Fires when the connection drops on its own (Host restarted, network
+  /// gone, the phone's OS closed the socket). Not for [disconnect].
+  Stream<void> get connectionLost => _lostController.stream;
   int get lastSeenSeq => _lastSeenSeq;
   bool get isConnected => _channel != null;
 
   /// Updates the target WebSocket endpoint and resets any active connection.
   Future<void> setUri(Uri nextUri) async {
     if (uri == nextUri && isConnected) return;
-    await _sub?.cancel();
-    _sub = null;
-    await _channel?.sink.close();
-    _channel = null;
+    await disconnect();
     uri = nextUri;
   }
 
@@ -50,15 +114,22 @@ class HostClient {
         RegExp(r'^127(\.\d{1,3}){3}$').hasMatch(host);
   }
 
-  Future<void> connect({bool resumeEvents = false}) async {
-    if (!isSecureTransport(uri)) {
-      throw StateError(
-        'Refusing unencrypted connection to $uri. '
-        'Remote Hosts must use wss:// (TLS).',
-      );
-    }
-    final channel = WebSocketChannel.connect(uri);
-    await channel.ready;
+  /// Opens a connection, closing any current one first. A call made while
+  /// another is still connecting shares that attempt: two at once (the
+  /// reconnector and the app coming to the foreground) used to open two
+  /// sockets and leak the first.
+  Future<void> connect({bool resumeEvents = false}) =>
+      _connecting ??= _connect(resumeEvents: resumeEvents)
+          .whenComplete(() => _connecting = null);
+
+  Future<void> _connect({required bool resumeEvents}) async {
+    await disconnect();
+    // Count events afresh: a restarted Host numbers from 1 again, and the
+    // old count would drop all of them (a chat made on the Mac never showed
+    // on the phone). What we had seen is kept to ask for a replay below.
+    final resumeAfter = resumeEvents ? _lastSeenSeq : 0;
+    _lastSeenSeq = 0;
+    final channel = await _openFirstReachable();
     _channel = channel;
 
     _sub = channel.stream.listen(
@@ -93,20 +164,131 @@ class HostClient {
     // Prove the connection is usable before reporting success: authenticate
     // when we hold a token, otherwise ping so an auth-enforcing Host answers
     // "Authentication required" here rather than on some later call.
+    final String? instance;
     try {
       final token = accessToken?.trim();
       if (token != null && token.isNotEmpty) {
         await request(HostMethods.hostAuthenticate, {'token': token});
-      } else {
-        await request(HostMethods.hostPing);
       }
+      final ping = await request(HostMethods.hostPing);
+      instance = ping['instance'] as String?;
     } catch (_) {
       await disconnect();
       rethrow;
     }
 
-    if (resumeEvents && _lastSeenSeq > 0) {
-      await request(HostMethods.eventsResume, {'afterSeq': _lastSeenSeq});
+    // Same Host process as before: replay what was sent while we were away
+    // (a running turn's reply, a permission prompt). Its reply is saved
+    // only when the turn ends, so reloading the chat alone would miss it.
+    if (resumeAfter > 0 && instance != null && instance == _hostInstance) {
+      await request(HostMethods.eventsResume, {'afterSeq': resumeAfter});
+    }
+    _hostInstance = instance;
+    _startHeartbeat(channel);
+  }
+
+  void _startHeartbeat(WebSocketChannel channel) {
+    _heartbeat?.cancel();
+    final every = heartbeatInterval;
+    if (every == null) return;
+    _heartbeat = Timer.periodic(every, (_) => _beat(channel));
+  }
+
+  /// Pings the Host; no answer in time means the socket is dead even if it
+  /// never reported closing.
+  Future<void> _beat(WebSocketChannel channel) async {
+    if (_beating || !identical(_channel, channel)) return;
+    _beating = true;
+    try {
+      await request(HostMethods.hostPing).timeout(heartbeatTimeout);
+    } on TimeoutException {
+      _dropDead(channel);
+    } catch (_) {
+      // Closed meanwhile; the close handler has reported it.
+    } finally {
+      _beating = false;
+    }
+  }
+
+  /// Pings now, e.g. when the app returns from the background: the heartbeat
+  /// timer doesn't run while a phone sleeps, so a socket that died meanwhile
+  /// still looks connected. A dead one is dropped, which fires
+  /// [connectionLost]. True when the Host answered.
+  Future<bool> checkAlive({
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
+    final channel = _channel;
+    if (channel == null) return false;
+    try {
+      await request(HostMethods.hostPing).timeout(timeout);
+      return true;
+    } on TimeoutException {
+      _dropDead(channel);
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _dropDead(WebSocketChannel channel) {
+    if (!identical(_channel, channel)) return;
+    final sub = _sub;
+    _sub = null;
+    unawaited(sub?.cancel());
+    unawaited(channel.sink.close().catchError((Object _) => null));
+    _closed(channel);
+  }
+
+  /// Opens [uri], then each of [alternateUris] in turn. An address that has
+  /// a fallback gets a short timeout, since an unreachable Wi-Fi address
+  /// would otherwise hang until the operating system gives up. The last
+  /// address keeps the opener's default (none for a plain connection).
+  Future<WebSocketChannel> _openFirstReachable() async {
+    final targets = [uri, ...alternateUris];
+    final errors = <String>[];
+    for (var i = 0; i < targets.length; i++) {
+      final hasFallback = i < targets.length - 1;
+      try {
+        final channel = await HostChannelOpener.open(
+          targets[i],
+          isSecureTransport: isSecureTransport,
+          hostKey: hostKey,
+          timeout: hasFallback ? const Duration(seconds: 4) : null,
+        );
+        _connectedUri = targets[i];
+        return channel;
+      } catch (e) {
+        if (targets.length == 1 && !_canDiscover) rethrow;
+        errors.add('${targets[i]}: $e');
+      }
+    }
+    final found = _canDiscover ? await _discover() : null;
+    if (found != null && !targets.contains(found)) {
+      try {
+        final channel = await HostChannelOpener.open(
+          found,
+          isSecureTransport: isSecureTransport,
+          hostKey: hostKey,
+        );
+        _connectedUri = found;
+        onDiscovered?.call(found);
+        return channel;
+      } catch (e) {
+        errors.add('$found: $e');
+      }
+    }
+    if (errors.length == 1) throw StateError(errors.single);
+    throw StateError('Could not reach the Host. ${errors.join('; ')}');
+  }
+
+  bool get _canDiscover => discoverUri != null && hostKey != null;
+
+  /// A lookup failure is not the connection's error; report the addresses.
+  Future<Uri?> _discover() async {
+    try {
+      return await discoverUri!();
+    } catch (_) {
+      return null;
     }
   }
 
@@ -114,7 +296,10 @@ class HostClient {
   void _closed(WebSocketChannel channel) {
     if (!identical(_channel, channel)) return;
     _channel = null;
+    _heartbeat?.cancel();
+    _heartbeat = null;
     _failPending();
+    if (!_lostController.isClosed) _lostController.add(null);
   }
 
   void _failPending() {
@@ -147,19 +332,6 @@ class HostClient {
     );
     channel.sink.add(jsonEncode(env.toJson()));
     return completer.future;
-  }
-
-  /// Reads the tail of the Host's own log file through the Host, so clients
-  /// never need filesystem access to the Host's data directory.
-  Future<({String? path, bool exists, List<String> lines})> tailHostLog({
-    int maxLines = 400,
-  }) async {
-    final res = await request(HostMethods.hostLogTail, {'maxLines': maxLines});
-    return (
-      path: res['path'] as String?,
-      exists: res['exists'] == true,
-      lines: (res['lines'] as List? ?? const []).cast<String>(),
-    );
   }
 
   Future<List<Project>> listProjects() async {
@@ -226,13 +398,31 @@ class HostClient {
 
   Future<List<ConversationMessage>> listConversationMessages(
     String conversationId,
-  ) async {
+  ) async => (await conversationHistory(conversationId)).messages;
+
+  /// A conversation's messages plus the files its last turn changed. The
+  /// files are null when the Host doesn't know them (an older Host, or a
+  /// turn it could not compare); empty when that turn changed none.
+  Future<
+    ({List<ConversationMessage> messages, List<GitChangedFile>? turnFiles})
+  >
+  conversationHistory(String conversationId) async {
     final res = await request(HostMethods.conversationMessages, {
       'conversationId': conversationId,
     });
     final items = (res['messages'] as List? ?? const [])
         .cast<Map<String, Object?>>();
-    return items.map(ConversationMessage.fromJson).toList();
+    final rawFiles = res['turnChangedFiles'];
+    return (
+      messages: items.map(ConversationMessage.fromJson).toList(),
+      turnFiles: rawFiles is List
+          ? [
+              for (final f in rawFiles)
+                if (f is Map)
+                  GitChangedFile.fromJson(f.cast<String, Object?>()),
+            ]
+          : null,
+    );
   }
 
   Future<void> sendMessage(
@@ -257,59 +447,6 @@ class HostClient {
     });
   }
 
-  Future<List<ProviderCapabilities>> listProviders() async {
-    final res = await request(HostMethods.providerList);
-    final items = (res['providers'] as List? ?? const [])
-        .cast<Map<String, Object?>>();
-    return items.map(ProviderCapabilities.fromJson).toList();
-  }
-
-  Future<List<({String id, String label, List<String> levels})>>
-  listProviderModels(ProviderKind provider) async {
-    final res = await request(HostMethods.providerModels, {
-      'provider': provider.name,
-    });
-    final items = (res['models'] as List? ?? const [])
-        .cast<Map<String, Object?>>();
-    return [
-      for (final item in items)
-        (
-          id: item['id'] as String? ?? '',
-          label: item['label'] as String? ?? (item['id'] as String? ?? ''),
-          levels: ((item['levels'] as List?) ?? const [])
-              .whereType<String>()
-              .toList(),
-        ),
-    ];
-  }
-
-  Future<({Conversation conversation, String handoffPrompt})> switchProvider({
-    required Conversation conversation,
-    required ProviderKind toProvider,
-    List<String> recentMessages = const [],
-    List<String> modifiedFiles = const [],
-  }) async {
-    final res = await request(HostMethods.conversationSwitchProvider, {
-      'conversation': conversation.toJson(),
-      'toProvider': toProvider.name,
-      'recentMessages': recentMessages,
-      'modifiedFiles': modifiedFiles,
-    });
-    return (
-      conversation: Conversation.fromJson(
-        (res['conversation'] as Map).cast<String, Object?>(),
-      ),
-      handoffPrompt: res['handoffPrompt'] as String? ?? '',
-    );
-  }
-
-  Future<void> cancelAgent(String conversationId, ProviderKind provider) async {
-    await request(HostMethods.agentCancel, {
-      'conversationId': conversationId,
-      'provider': provider.name,
-    });
-  }
-
   Future<GitBaseline> captureBaseline({
     required String assignmentId,
     required String repositoryDir,
@@ -327,86 +464,6 @@ class HostClient {
     );
   }
 
-  Future<List<GitWorktreeInfo>> listWorktrees(String rootPath) async {
-    final res = await request(HostMethods.projectWorktrees, {
-      'rootPath': rootPath,
-    });
-    final items = (res['worktrees'] as List? ?? const [])
-        .cast<Map<String, Object?>>();
-    return items.map(GitWorktreeInfo.fromJson).toList();
-  }
-
-  Future<List<Map<String, String>>> getGitLog(
-    String executionDir, {
-    int limit = 25,
-  }) async {
-    final res = await request(HostMethods.gitLog, {
-      'executionDir': executionDir,
-      'limit': limit,
-    });
-    final items = (res['commits'] as List? ?? const [])
-        .cast<Map<String, Object?>>();
-    return [
-      for (final item in items)
-        item.map((k, v) => MapEntry(k, v?.toString() ?? '')),
-    ];
-  }
-
-  Future<GitWorktreeInfo> createWorktree({
-    required String repoDir,
-    required String branchName,
-    required String targetPath,
-  }) async {
-    final res = await request(HostMethods.gitCreateWorktree, {
-      'repoDir': repoDir,
-      'branchName': branchName,
-      'targetPath': targetPath,
-    });
-    return GitWorktreeInfo.fromJson(
-      (res['worktree'] as Map).cast<String, Object?>(),
-    );
-  }
-
-  Future<void> removeWorktree({
-    required String repoDir,
-    required String worktreePath,
-  }) async {
-    await request(HostMethods.gitRemoveWorktree, {
-      'repoDir': repoDir,
-      'worktreePath': worktreePath,
-    });
-  }
-
-  Future<void> openInExternalTool({
-    required String toolId,
-    required String targetPath,
-    String? projectRoot,
-    int? line,
-    int? column,
-  }) async {
-    await request(HostMethods.externalToolOpen, {
-      'toolId': toolId,
-      'targetPath': targetPath,
-      'projectRoot': ?projectRoot,
-      'line': ?line,
-      'column': ?column,
-    });
-  }
-
-  Future<List<DevelopmentModuleDefinition>> listModules() async {
-    final res = await request(HostMethods.moduleList);
-    final items = (res['modules'] as List? ?? const [])
-        .cast<Map<String, Object?>>();
-    return items.map(DevelopmentModuleDefinition.fromJson).toList();
-  }
-
-  Future<List<TargetDeviceInfo>> listFlutterDevices() async {
-    final res = await request(HostMethods.flutterDevices);
-    final items = (res['devices'] as List? ?? const [])
-        .cast<Map<String, Object?>>();
-    return items.map(TargetDeviceInfo.fromJson).toList();
-  }
-
   Future<List<RunnerConfig>> listRunners(String projectId) async {
     final res = await request(HostMethods.runnerList, {'projectId': projectId});
     final items = (res['runners'] as List? ?? const [])
@@ -414,52 +471,22 @@ class HostClient {
     return items.map(RunnerConfig.fromJson).toList();
   }
 
-  Future<RunnerConfig> saveRunner(RunnerConfig runner) async {
-    final res = await request(HostMethods.runnerSave, {
-      'runner': runner.toJson(),
-    });
-    return RunnerConfig.fromJson(
-      (res['runner'] as Map).cast<String, Object?>(),
-    );
-  }
-
-  Future<void> startRunner(RunnerConfig runner) async {
-    await request(HostMethods.runnerStart, {'runner': runner.toJson()});
-  }
-
-  Future<void> stopRunner(String runnerId) async {
-    await request(HostMethods.runnerStop, {'runnerId': runnerId});
-  }
-
-  Future<void> executeRunnerAction(String runnerId, String action) async {
-    await request(HostMethods.runnerExecuteAction, {
-      'runnerId': runnerId,
-      'action': action,
-    });
-  }
-
-  Future<void> respondToPermission(String requestId, bool approved) => request(
-    HostMethods.permissionRespond,
-    {'requestId': requestId, 'approved': approved},
-  );
-
-  Future<String?> loadLayoutJson(String id) async =>
-      (await request(HostMethods.layoutGet, {'id': id}))['layoutJson']
-          as String?;
-
-  Future<void> saveLayoutJson({
-    required String id,
-    required String name,
-    required String layoutJson,
-    String? projectId,
-  }) => request(HostMethods.layoutSave, {
-    'id': id,
-    'name': name,
-    'layoutJson': layoutJson,
-    'projectId': ?projectId,
+  /// [remember] saves the answer as a rule (or [rules]) for later requests.
+  Future<void> respondToPermission(
+    String requestId,
+    bool approved, {
+    PermissionRemember remember = PermissionRemember.none,
+    List<String> rules = const [],
+  }) => request(HostMethods.permissionRespond, {
+    'requestId': requestId,
+    'approved': approved,
+    'remember': remember.name,
+    if (rules.isNotEmpty) 'rules': rules,
   });
 
   Future<void> disconnect() async {
+    _heartbeat?.cancel();
+    _heartbeat = null;
     await _sub?.cancel();
     _sub = null;
     await _channel?.sink.close();
@@ -470,5 +497,6 @@ class HostClient {
   Future<void> dispose() async {
     await disconnect();
     await _eventsController.close();
+    await _lostController.close();
   }
 }

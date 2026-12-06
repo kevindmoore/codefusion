@@ -21,12 +21,17 @@ class ConversationModelPicker extends StatelessWidget {
     final models =
         store.modelsByProvider.value[conv.provider] ??
         conv.provider.fallbackModels;
+    // Auto sits with the providers: the Host's router picks the provider,
+    // model and effort for each turn and announces the choice in the
+    // conversation before the turn runs. The model and effort pills are
+    // hidden while Auto is on.
+    final isAuto = conv.model == RoutingDecision.autoModelId;
     final activeModelOption = models.firstWhere(
       (m) => m.id == conv.model,
       orElse: () => models.first,
     );
     final levels = activeModelOption.levels;
-    final activeLevel = levels.isEmpty
+    final activeLevel = isAuto || levels.isEmpty
         ? null
         : (conv.effort != null && levels.contains(conv.effort))
         ? conv.effort!
@@ -37,32 +42,36 @@ class ConversationModelPicker extends StatelessWidget {
       runSpacing: 6,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        _PickerPill<ProviderKind>(
-          value: conv.provider,
-          items: {for (final p in ProviderKind.values) p: p.displayName},
-          onChanged: (next) => store.switchProvider(conv, next),
-        ),
         _PickerPill<String>(
-          value: activeModelOption.id,
-          items: {for (final m in models) m.id: m.label},
-          onChanged: (nextModel) {
-            final nextLevels = models
-                .firstWhere(
-                  (m) => m.id == nextModel,
-                  orElse: () => models.first,
-                )
-                .levels;
-            final nextEffort =
-                (conv.effort != null && nextLevels.contains(conv.effort))
-                ? conv.effort
-                : (nextLevels.contains('medium')
-                      ? 'medium'
-                      : (nextLevels.isNotEmpty ? nextLevels.first : null));
-            store.updateConversation(
-              conv.copyWith(model: nextModel, effort: nextEffort),
-            );
+          value: isAuto ? RoutingDecision.autoModelId : conv.provider.name,
+          items: {
+            RoutingDecision.autoModelId: 'Auto',
+            for (final p in ProviderKind.values) p.name: p.displayName,
           },
+          onChanged: (next) => _pickProvider(conv, next),
         ),
+        if (!isAuto)
+          _PickerPill<String>(
+            value: activeModelOption.id,
+            items: {for (final m in models) m.id: m.label},
+            onChanged: (nextModel) {
+              final nextLevels = models
+                  .firstWhere(
+                    (m) => m.id == nextModel,
+                    orElse: () => models.first,
+                  )
+                  .levels;
+              final nextEffort =
+                  (conv.effort != null && nextLevels.contains(conv.effort))
+                  ? conv.effort
+                  : (nextLevels.contains('medium')
+                        ? 'medium'
+                        : (nextLevels.isNotEmpty ? nextLevels.first : null));
+              store.updateConversation(
+                conv.copyWith(model: nextModel, effort: nextEffort),
+              );
+            },
+          ),
         if (activeLevel != null)
           _PickerPill<String>(
             value: activeLevel,
@@ -72,6 +81,24 @@ class ConversationModelPicker extends StatelessWidget {
           ),
       ],
     );
+  }
+
+  /// [next] is `auto` or a [ProviderKind] name. Choosing a provider leaves
+  /// Auto and uses that provider's default model.
+  Future<void> _pickProvider(Conversation conv, String next) async {
+    if (next == RoutingDecision.autoModelId) {
+      await store.updateConversation(
+        conv.copyWith(model: RoutingDecision.autoModelId, effort: null),
+      );
+      return;
+    }
+    final provider = ProviderKind.values.byName(next);
+    final manual = conv.copyWith(model: null, effort: null);
+    if (provider == conv.provider) {
+      await store.updateConversation(manual);
+    } else {
+      await store.switchProvider(manual, provider);
+    }
   }
 }
 

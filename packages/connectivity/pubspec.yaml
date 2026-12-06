@@ -1,5 +1,5 @@
 name: connectivity
-description: Secure pairing offers and X25519 + ChaCha20-Poly1305 E2EE channel for CodeFusion Host and Mobile.
+description: Noise NK end-to-end encryption for connections between the CodeFusion Host and phones.
 version: 0.1.0
 publish_to: none
 
@@ -10,6 +10,8 @@ dependencies:
   core:
     path: ../core
   cryptography: ^2.9.0
+  stream_channel: ^2.1.4
+  web_socket_channel: ^3.0.3
 
 dev_dependencies:
   lints: ^6.0.0

@@ -41,7 +41,7 @@ class GitFileTreeList extends StatelessWidget {
     }
 
     if (!treeMode) {
-      return ListView.builder(
+      return _ScrollbarList(
         itemCount: files.length,
         itemBuilder: (context, i) => _buildFileTile(context, files[i], 0),
       );
@@ -66,8 +66,16 @@ class GitFileTreeList extends StatelessWidget {
     void collectRows(_TreeNode node, int depth) {
       final dirNames = node.children.keys.toList()..sort();
       for (final name in dirNames) {
-        final child = node.children[name]!;
-        rows.add(_buildDirHeader(child, depth));
+        // Fold chains of folders that hold only one sub-folder into a single
+        // row (`android/app/src/main/res`), so deep trees do not fill the
+        // panel with folder headers and hide every other change.
+        var child = node.children[name]!;
+        var label = child.name;
+        while (child.files.isEmpty && child.children.length == 1) {
+          child = child.children.values.single;
+          label = '$label/${child.name}';
+        }
+        rows.add(_buildDirHeader(child, depth, label));
         if (!collapsedDirs.contains(child.fullPath)) {
           collectRows(child, depth + 1);
         }
@@ -80,13 +88,13 @@ class GitFileTreeList extends StatelessWidget {
     }
 
     collectRows(root, 0);
-    return ListView.builder(
+    return _ScrollbarList(
       itemCount: rows.length,
       itemBuilder: (_, i) => rows[i],
     );
   }
 
-  Widget _buildDirHeader(_TreeNode node, int depth) {
+  Widget _buildDirHeader(_TreeNode node, int depth, String label) {
     final dirPaths = node.allFilePaths();
     final isCollapsed = collapsedDirs.contains(node.fullPath);
     return HoverReveal(
@@ -111,7 +119,7 @@ class GitFileTreeList extends StatelessWidget {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      node.name,
+                      label,
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
@@ -268,6 +276,42 @@ class _RowAction extends StatelessWidget {
       constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
       icon: Icon(icon, size: 15),
       onPressed: onPressed,
+    );
+  }
+}
+
+/// A list whose scrollbar is always shown, so a list taller than its panel
+/// visibly has more rows below instead of looking complete.
+class _ScrollbarList extends StatefulWidget {
+  const _ScrollbarList({required this.itemCount, required this.itemBuilder});
+
+  final int itemCount;
+  final IndexedWidgetBuilder itemBuilder;
+
+  @override
+  State<_ScrollbarList> createState() => _ScrollbarListState();
+}
+
+class _ScrollbarListState extends State<_ScrollbarList> {
+  final _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scrollbar(
+      controller: _controller,
+      thumbVisibility: true,
+      trackVisibility: true,
+      child: ListView.builder(
+        controller: _controller,
+        itemCount: widget.itemCount,
+        itemBuilder: widget.itemBuilder,
+      ),
     );
   }
 }

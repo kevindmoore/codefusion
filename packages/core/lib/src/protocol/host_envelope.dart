@@ -33,7 +33,12 @@ abstract final class HostMethods {
   static const providerList = 'provider.list';
   static const providerModels = 'provider.models';
 
+  /// Every provider's account limits, read live where the provider allows.
+  static const providerUsage = 'provider.usage';
+
   static const permissionRespond = 'permission.respond';
+  static const permissionRulesList = 'permission.rules.list';
+  static const permissionRulesDelete = 'permission.rules.delete';
 
   static const layoutGet = 'layout.get';
   static const layoutSave = 'layout.save';
@@ -54,6 +59,12 @@ abstract final class HostMethods {
   static const fsList = 'fs.list';
   static const fsRead = 'fs.read';
 
+  /// Copies a file from a client that is not on the Host's machine (a
+  /// phone) onto the Host, so an agent can read it. Payload:
+  /// `{'conversationId', 'fileName', 'dataBase64'}`; returns `{'path'}`,
+  /// the absolute path on the Host.
+  static const attachmentUpload = 'attachment.upload';
+
   static const externalToolOpen = 'externalTool.open';
 
   static const runnerList = 'runner.list';
@@ -61,6 +72,20 @@ abstract final class HostMethods {
   static const runnerStart = 'runner.start';
   static const runnerStop = 'runner.stop';
   static const runnerExecuteAction = 'runner.executeAction';
+  static const runnerDelete = 'runner.delete';
+  static const setupStatus = 'setup.status';
+  static const setupComplete = 'setup.complete';
+  static const runnerStatuses = 'runner.statuses';
+
+  /// Shells in a project's folder. Open payload: `{'projectId', 'cols',
+  /// 'rows'}`; the others take `'terminalId'` plus `'data'` (input) or
+  /// `'cols'`/`'rows'` (resize). List returns each shell with its recent
+  /// output so a reconnecting app can redraw it.
+  static const terminalOpen = 'terminal.open';
+  static const terminalInput = 'terminal.input';
+  static const terminalResize = 'terminal.resize';
+  static const terminalClose = 'terminal.close';
+  static const terminalList = 'terminal.list';
 
   static const moduleList = 'module.list';
   static const flutterDevices = 'flutter.devices';
@@ -73,10 +98,23 @@ abstract final class HostMethods {
   static const intelligenceStatus = 'intelligence.status';
   static const intelligenceConfigure = 'intelligence.configure';
 
+  static const routerGetConfig = 'router.getConfig';
+  static const routerSaveConfig = 'router.saveConfig';
+  static const routerTest = 'router.test';
+  static const routerListModels = 'router.listModels';
+  static const routerLocalModels = 'router.localModels';
+
   static const pairingCreateOffer = 'pairing.createOffer';
   static const pairingPairDevice = 'pairing.pairDevice';
   static const pairingListDevices = 'pairing.listDevices';
   static const pairingRevokeDevice = 'pairing.revokeDevice';
+
+  /// Phone access: the Host's public key, Wi-Fi addresses and relay status.
+  static const remoteGetInfo = 'remote.getInfo';
+
+  /// `{'lanEnabled'?, 'lanPort'?, 'relayUrl'?}`: turns phone access paths on
+  /// or off. Returns the same shape as [remoteGetInfo].
+  static const remoteConfigure = 'remote.configure';
 
   static const eventProjectUpdated = 'project.updated';
   static const eventProjectRemoved = 'project.removed';
@@ -84,9 +122,23 @@ abstract final class HostMethods {
   static const eventConversationDeleted = 'conversation.deleted';
   static const eventAgentDelta = 'agent.delta';
   static const eventAgentError = 'agent.error';
+
+  /// `{'conversationId', 'usage': UsageSnapshot JSON}`: context size and
+  /// subscription limits reported by a provider.
+  static const eventAgentUsage = 'agent.usage';
   static const eventPermissionRequested = 'permission.requested';
+
+  /// `{'requestId', 'conversationId'}`: a prompt was answered (by any client),
+  /// or abandoned. Every client drops its card so none is left stale.
+  static const eventPermissionResolved = 'permission.resolved';
   static const eventRunnerLog = 'runner.log';
   static const eventRunnerStatus = 'runner.status';
+
+  /// `{'terminalId', 'data'}`: raw terminal output, escape codes included.
+  static const eventTerminalOutput = 'terminal.output';
+
+  /// `{'terminalId', 'exitCode'}`: the shell ended.
+  static const eventTerminalExit = 'terminal.exit';
 }
 
 @freezed

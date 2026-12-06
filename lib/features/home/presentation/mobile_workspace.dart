@@ -1,3 +1,4 @@
+import 'package:codefusion/app/keyboard_height.dart';
 import 'package:codefusion/app/keyboard_safe_panel.dart';
 import 'package:codefusion/features/workspace/docking_workspace.dart';
 import 'package:material_ui/material_ui.dart';
@@ -63,6 +64,7 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
     'files',
     'history',
     'runners',
+    'terminal',
     'logs',
     'diagnostics',
     'memory',
@@ -73,6 +75,9 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      // Grow to fit every panel (scrolling only past the screen height), so
+      // the last ones are not hidden below the default half-height sheet.
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
         child: ListView(
           shrinkWrap: true,
@@ -103,60 +108,73 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
             registry[currentId] ??
             registry['conversation'] ??
             registry.values.first;
-        final primaryIndex = _primaryTabs.indexOf(desc.id);
-        final selectedNavIndex = primaryIndex >= 0 ? primaryIndex : 4;
         // The on-screen keyboard already takes ~40% of a phone's height;
-        // give the rest to the panel rather than the nav bar.
-        final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
-
-        return Column(
-          children: [
-            Expanded(
-              child: KeyedSubtree(
-                key: ValueKey('mobile-panel-${desc.id}'),
-                // With the keyboard up the panel scrolls as a page rather
-                // than overflowing (Fold cover screen, small phones).
-                child: KeyboardSafePanel(child: desc.builder(context)),
-              ),
-            ),
-            if (!keyboardOpen)
-              NavigationBar(
-                height: 64,
-                selectedIndex: selectedNavIndex,
-                labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-                onDestinationSelected: (index) {
-                  if (index < _primaryTabs.length) {
-                    activePanelId.value = _primaryTabs[index];
-                  } else {
-                    _showMoreSheet(context);
-                  }
-                },
-                destinations: const [
-                  NavigationDestination(
-                    icon: Icon(Icons.folder_outlined),
-                    label: 'Projects',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.chat_outlined),
-                    label: 'Chat',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.difference_outlined),
-                    label: 'Changes',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.compare_arrows),
-                    label: 'Diff',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.apps_outlined),
-                    label: 'More',
-                  ),
-                ],
-              ),
-          ],
+        // give the rest to the panel rather than the nav bar. The height
+        // comes from the window: under the Scaffold, MediaQuery reports 0.
+        return KeyboardHeight(
+          builder: (context, keyboard) => _body(context, desc, keyboard > 0),
         );
       },
+    );
+  }
+
+  Widget _body(
+    BuildContext context,
+    WorkspacePanelDescriptor desc,
+    bool keyboardOpen,
+  ) {
+    final primaryIndex = _primaryTabs.indexOf(desc.id);
+    final selectedNavIndex = primaryIndex >= 0 ? primaryIndex : 4;
+    return Column(
+      children: [
+        Expanded(
+          child: KeyedSubtree(
+            key: ValueKey('mobile-panel-${desc.id}'),
+            // With the keyboard up the panel scrolls as a page rather
+            // than overflowing (Fold cover screen, small phones).
+            child: KeyboardSafePanel(
+              // The chat ends in the composer, so keep it in view.
+              pinBottom: desc.id == 'conversation',
+              child: desc.builder(context),
+            ),
+          ),
+        ),
+        if (!keyboardOpen)
+          NavigationBar(
+            height: 64,
+            selectedIndex: selectedNavIndex,
+            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+            onDestinationSelected: (index) {
+              if (index < _primaryTabs.length) {
+                activePanelId.value = _primaryTabs[index];
+              } else {
+                _showMoreSheet(context);
+              }
+            },
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.folder_outlined),
+                label: 'Projects',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.chat_outlined),
+                label: 'Chat',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.difference_outlined),
+                label: 'Changes',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.compare_arrows),
+                label: 'Diff',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.apps_outlined),
+                label: 'More',
+              ),
+            ],
+          ),
+      ],
     );
   }
 }

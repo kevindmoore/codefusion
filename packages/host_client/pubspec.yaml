@@ -7,6 +7,8 @@ environment:
   sdk: ^3.14.0
 
 dependencies:
+  connectivity:
+    path: ../connectivity
   core:
     path: ../core
   web_socket_channel: ^3.0.3

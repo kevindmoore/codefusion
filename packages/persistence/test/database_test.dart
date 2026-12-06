@@ -65,4 +65,43 @@ void main() {
       await db.close();
     },
   );
+
+  test('listConversations stays in creation order even after updating an older conversation', () async {
+    final db = CodeFusionDatabase(NativeDatabase.memory());
+    final t1 = DateTime.utc(2026, 12, 1, 10);
+    final t2 = DateTime.utc(2026, 12, 1, 11);
+    final t3 = DateTime.utc(2026, 12, 1, 12);
+
+    await db.upsertProject(
+      Project(
+        id: 'p1',
+        name: 'Demo',
+        rootPath: '/tmp/demo',
+        createdAt: t1,
+        updatedAt: t1,
+      ),
+    );
+    await db.upsertConversation(
+      Conversation(
+        id: 'c1',
+        projectId: 'p1',
+        title: 'First',
+        createdAt: t1,
+        updatedAt: t3,
+      ),
+    );
+    await db.upsertConversation(
+      Conversation(
+        id: 'c2',
+        projectId: 'p1',
+        title: 'Second',
+        createdAt: t2,
+        updatedAt: t2,
+      ),
+    );
+
+    final convs = await db.listConversations('p1');
+    expect(convs.map((c) => c.id), ['c1', 'c2']);
+    await db.close();
+  });
 }

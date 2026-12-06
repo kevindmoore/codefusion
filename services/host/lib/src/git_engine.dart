@@ -146,10 +146,19 @@ class GitEngine {
     String? mode,
   }) async {
     final scope = _diffScopeArgs(baseSha, mode);
-    final numstat = await _git(executionDir, ['diff', '--numstat', ...scope]);
+    // --no-renames: with rename detection numstat prints `a/{x => y}` while
+    // name-status prints two columns, so paths would not match each other or
+    // the working tree. A rename is listed as a delete plus an add instead.
+    final numstat = await _git(executionDir, [
+      'diff',
+      '--numstat',
+      '--no-renames',
+      ...scope,
+    ]);
     final status = await _git(executionDir, [
       'diff',
       '--name-status',
+      '--no-renames',
       ...scope,
     ]);
     if (numstat.exitCode != 0 || status.exitCode != 0) {
@@ -213,6 +222,15 @@ class GitEngine {
       }
     }
     return files;
+  }
+
+  /// Identifies one state of a changed file, to tell whether a turn touched
+  /// it. Line counts alone miss edits to a file that was already dirty when
+  /// the counts come out the same, so the file's size and mtime are included.
+  static String changeFingerprint(String executionDir, GitChangedFile file) {
+    final stat = FileStat.statSync('$executionDir/${file.path}');
+    return '${file.status}:${file.additions}:${file.deletions}:'
+        '${stat.size}:${stat.modified.microsecondsSinceEpoch}';
   }
 
   Future<List<Map<String, String>>> getRecentCommits(
@@ -283,6 +301,7 @@ class GitEngine {
     final res = await _git(executionDir, [
       'diff',
       '-U3',
+      '--no-renames',
       ..._diffScopeArgs(baseSha, mode),
       '--',
       filePath,

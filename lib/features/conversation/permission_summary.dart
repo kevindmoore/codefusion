@@ -1,10 +1,17 @@
 import 'dart:convert';
 
 class PermissionSummary {
-  const PermissionSummary({required this.title, required this.detail});
+  const PermissionSummary({
+    required this.title,
+    required this.detail,
+    this.readPath,
+  });
 
   final String title;
   final String detail;
+
+  /// The file a Read/View tool call opened; null for every other tool.
+  final String? readPath;
 
   static PermissionSummary fromPermission(String toolName, String description) {
     final extracted = _extractDetail(toolName, description);
@@ -40,11 +47,13 @@ class PermissionSummary {
             as String?;
     if (filePath != null && filePath.trim().isNotEmpty) {
       final base = filePath.trim().split('/').last;
-      final verb = lowerTool.contains('read') || lowerTool.contains('view')
+      final isRead = lowerTool.contains('read') || lowerTool.contains('view');
+      final verb = isRead
           ? 'Read'
           : (lowerTool.contains('write') ? 'Wrote' : 'Edited');
       return PermissionSummary(
         title: '$verb $base',
+        readPath: isRead ? filePath.trim() : null,
         detail: input.isNotEmpty ? input : filePath,
       );
     }

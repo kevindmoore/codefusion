@@ -1,3 +1,4 @@
+import 'package:codefusion/features/conversation/formatted_message_text.dart';
 import 'package:codefusion/features/conversation/permission_summary.dart';
 import 'package:codefusion/features/git/syntax_highlighter.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
@@ -9,10 +10,17 @@ class MessageBubble extends StatelessWidget {
     super.key,
     required this.entry,
     required this.onOpenFileLink,
+    this.onRunCommand,
   });
 
   final ChatEntry entry;
   final void Function(String path, int? line) onOpenFileLink;
+
+  /// Types a shell command into the project's Terminal (without pressing
+  /// Enter). Null hides the Run button.
+  final void Function(String command)? onRunCommand;
+
+  static const _shellLangs = {'', 'bash', 'sh', 'shell', 'zsh', 'console'};
 
   /// Left offset of assistant text (avatar + gap); tool rows, cards and the
   /// thinking indicator align to it.
@@ -57,6 +65,29 @@ class MessageBubble extends StatelessWidget {
     final isUser = entry.role == 'user';
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final scheme = Theme.of(context).colorScheme;
+    if (entry.role == 'routing') {
+      // Auto mode's pick, shown before the provider starts the turn.
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(assistantIndent, 4, 0, 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.alt_route, size: 14, color: scheme.primary),
+            const SizedBox(width: 6),
+            Expanded(
+              child: SelectableText(
+                entry.text,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: scheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     if (entry.role == 'tool') {
       final summary = PermissionSummary.summarizeTool(
         entry.text,
@@ -116,14 +147,11 @@ class MessageBubble extends StatelessWidget {
     final fileMatches = _fileRefRegex.allMatches(entry.text).toList();
 
     final body = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final seg in segments)
           if (!seg.isCode)
-            SelectableText(
-              seg.content,
-              style: const TextStyle(fontSize: 13, height: 1.5),
-            )
+            FormattedMessageText(text: seg.content)
           else
             Container(
               margin: const EdgeInsets.symmetric(vertical: 6),
@@ -146,6 +174,14 @@ class MessageBubble extends StatelessWidget {
                         ),
                       ),
                       const Spacer(),
+                      if (onRunCommand != null &&
+                          _shellLangs.contains(seg.lang.toLowerCase()))
+                        IconButton(
+                          tooltip: 'Run in Terminal',
+                          icon: const Icon(Icons.play_arrow, size: 16),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => onRunCommand!(seg.content),
+                        ),
                       IconButton(
                         tooltip: 'Copy Code',
                         icon: const Icon(Icons.copy, size: 14),
@@ -214,22 +250,41 @@ class MessageBubble extends StatelessWidget {
     );
 
     if (isUser) {
-      return Align(
-        alignment: Alignment.centerRight,
-        child: Container(
-          margin: const EdgeInsets.only(top: 10, bottom: 6, left: 80),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          constraints: const BoxConstraints(maxWidth: 640),
-          decoration: BoxDecoration(
-            color: scheme.surfaceContainerHigh,
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(12),
-              topRight: Radius.circular(12),
-              bottomLeft: Radius.circular(12),
-              bottomRight: Radius.circular(4),
-            ),
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 12, bottom: 8),
+        padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: scheme.outlineVariant.withValues(alpha: 0.7),
           ),
-          child: body,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 10,
+                  backgroundColor: scheme.primary.withValues(alpha: 0.16),
+                  child: Icon(Icons.person, size: 13, color: scheme.primary),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'You',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            body,
+          ],
         ),
       );
     }
@@ -241,10 +296,32 @@ class MessageBubble extends StatelessWidget {
         children: [
           const _AssistantAvatar(),
           const SizedBox(width: assistantIndent - _AssistantAvatar.size),
-          Flexible(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
-              child: body,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                body,
+                if (entry.text.trim().isNotEmpty)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: IconButton(
+                      tooltip: 'Copy reply',
+                      icon: Icon(
+                        Icons.copy_outlined,
+                        size: 14,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.all(2),
+                      constraints: const BoxConstraints(
+                        minWidth: 24,
+                        minHeight: 24,
+                      ),
+                      onPressed: () =>
+                          Clipboard.setData(ClipboardData(text: entry.text)),
+                    ),
+                  ),
+              ],
             ),
           ),
         ],

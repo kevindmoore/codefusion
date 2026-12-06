@@ -1,6 +1,7 @@
 import 'package:codefusion/app/app_theme.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/runners/declarative_module_form.dart';
+import 'package:codefusion/features/runners/runner_tile.dart';
 import 'package:core/core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
@@ -24,7 +25,7 @@ class RunnerPanel extends StatelessWidget {
           )
         : modules.first;
     final initialValues = existing != null
-        ? _extractFormValues(existing)
+        ? RunnerConfigBuilder.valuesOf(existing)
         : const <String, String>{};
     store.refreshFlutterDevices();
 
@@ -68,16 +69,20 @@ class RunnerPanel extends StatelessWidget {
                     key: ValueKey(selectedModule.id),
                     module: selectedModule,
                     devices: store.flutterDevices.value,
+                    onRefreshDevices: store.refreshFlutterDevices,
                     initialName: existing?.name,
                     initialValues: initialValues,
                     onCancel: () => Navigator.of(ctx).pop(),
                     onSave: (name, values) {
-                      final runner = _buildRunnerFromModule(
-                        id: existing?.id,
+                      final runner = RunnerConfigBuilder.build(
+                        id:
+                            existing?.id ??
+                            'run-${DateTime.now().microsecondsSinceEpoch}',
                         projectId: projectId,
                         moduleId: selectedModule.id,
                         name: name.isEmpty ? selectedModule.name : name,
                         values: values,
+                        projectRoot: store.selectedProject.value?.rootPath,
                       );
                       store.saveRunner(runner);
                       Navigator.of(ctx).pop();
@@ -89,96 +94,6 @@ class RunnerPanel extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-
-  Map<String, String> _extractFormValues(RunnerConfig runner) {
-    if (runner.moduleId == 'flutter') {
-      final args = runner.arguments;
-      String argAfter(String flag, String fallback) {
-        final idx = args.indexOf(flag);
-        return (idx >= 0 && idx + 1 < args.length) ? args[idx + 1] : fallback;
-      }
-
-      final mode = args.contains('--profile')
-          ? 'profile'
-          : (args.contains('--release') ? 'release' : 'debug');
-      final defines = args
-          .where((a) => a.startsWith('--dart-define'))
-          .join(' ');
-      return {
-        'targetDevice': argAfter('-d', 'macos'),
-        'entryPoint': argAfter('-t', 'lib/main.dart'),
-        'mode': mode,
-        'flavor': argAfter('--flavor', ''),
-        'dartDefines': defines,
-      };
-    }
-    return {
-      'executable': runner.executable,
-      'arguments': runner.arguments.join(' '),
-      if (runner.workingDirectory != null)
-        'workingDirectory': runner.workingDirectory!,
-    };
-  }
-
-  RunnerConfig _buildRunnerFromModule({
-    String? id,
-    required String projectId,
-    required String moduleId,
-    required String name,
-    required Map<String, String> values,
-  }) {
-    final runnerId = id ?? 'run-${DateTime.now().microsecondsSinceEpoch}';
-    final projectRoot = store.selectedProject.value?.rootPath;
-    if (moduleId == 'flutter') {
-      final device = values['targetDevice'] ?? 'macos';
-      final mode = values['mode'] ?? 'debug';
-      final entry = values['entryPoint'] ?? 'lib/main.dart';
-      final flavor = (values['flavor'] ?? '').trim();
-      final rawDefines = (values['dartDefines'] ?? '').trim();
-      final defineArgs = <String>[
-        if (rawDefines.isNotEmpty)
-          for (final token in rawDefines.split(RegExp(r'\s+')))
-            if (token.startsWith('--dart-define'))
-              token
-            else
-              '--dart-define=$token',
-      ];
-      return RunnerConfig(
-        id: runnerId,
-        projectId: projectId,
-        name: name,
-        executable: 'flutter',
-        arguments: [
-          'run',
-          '--machine',
-          '-d',
-          device,
-          '--$mode',
-          '-t',
-          entry,
-          if (flavor.isNotEmpty) ...['--flavor', flavor],
-          ...defineArgs,
-        ],
-        workingDirectory: projectRoot,
-        moduleId: 'flutter',
-      );
-    }
-    final exe = values['executable'] ?? 'echo';
-    final rawArgs = (values['arguments'] ?? '').trim();
-    final args = rawArgs.isEmpty
-        ? const <String>[]
-        : rawArgs.split(RegExp(r'\s+'));
-    final dir = (values['workingDirectory'] ?? '').trim();
-    return RunnerConfig(
-      id: runnerId,
-      projectId: projectId,
-      name: name,
-      executable: exe,
-      arguments: args,
-      workingDirectory: dir.isNotEmpty ? dir : projectRoot,
-      moduleId: moduleId,
     );
   }
 
@@ -194,7 +109,6 @@ class RunnerPanel extends StatelessWidget {
         }
         final runners =
             store.runnersByProject.value[project.id] ?? const <RunnerConfig>[];
-        final statuses = store.runnerStatuses.value;
         final devices = store.flutterDevices.value;
 
         return Column(
@@ -246,146 +160,15 @@ class RunnerPanel extends StatelessWidget {
                   ? const Center(child: Text('No run configurations yet.'))
                   : ListView.builder(
                       itemCount: runners.length,
-                      itemBuilder: (context, i) {
-                        final runner = runners[i];
-                        final status =
-                            statuses[runner.id] ?? ProcessStatus.idle;
-                        final isRunning = status == ProcessStatus.running;
-                        final isFlutter = runner.moduleId == 'flutter';
-                        final logs = store.runnerLogs.value
-                            .where((l) => l.processId == runner.id)
-                            .toList();
-                        final errorLines = logs
-                            .where((l) => l.isError)
-                            .map((l) => l.line)
-                            .toList();
-                        final recentLines =
-                            (errorLines.isNotEmpty
-                                    ? errorLines
-                                    : logs.map((l) => l.line).toList())
-                                .reversed
-                                .take(3)
-                                .toList()
-                                .reversed
-                                .join('\n');
-
-                        return Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ListTile(
-                              dense: true,
-                              leading: Icon(
-                                isFlutter
-                                    ? Icons.flutter_dash
-                                    : Icons.play_circle_outline,
-                                color: isRunning
-                                    ? context.cfColors.added
-                                    : (status == ProcessStatus.failed
-                                          ? context.cfColors.removed
-                                          : null),
-                              ),
-                              title: Text(runner.name),
-                              subtitle: Text(
-                                '${runner.executable} ${runner.arguments.join(' ')} (${status.name})',
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 11),
-                              ),
-                              trailing: Wrap(
-                                spacing: 4,
-                                children: [
-                                  if (!isRunning) ...[
-                                    IconButton(
-                                      tooltip: 'Edit',
-                                      icon: Icon(
-                                        Icons.edit_outlined,
-                                        size: 18,
-                                        color: context.cfColors.info,
-                                      ),
-                                      onPressed: () => _showRunnerDialog(
-                                        context,
-                                        project.id,
-                                        existing: runner,
-                                      ),
-                                    ),
-                                    IconButton(
-                                      tooltip: 'Run',
-                                      icon: Icon(
-                                        Icons.play_arrow,
-                                        size: 18,
-                                        color: context.cfColors.added,
-                                      ),
-                                      onPressed: () =>
-                                          store.startRunner(runner),
-                                    ),
-                                  ] else ...[
-                                    if (isFlutter) ...[
-                                      IconButton(
-                                        tooltip: 'Hot Reload',
-                                        icon: Icon(
-                                          Icons.bolt,
-                                          size: 18,
-                                          color: context.cfColors.modified,
-                                        ),
-                                        onPressed: () =>
-                                            store.executeRunnerAction(
-                                              runner.id,
-                                              'hotReload',
-                                            ),
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Hot Restart',
-                                        icon: Icon(
-                                          Icons.refresh,
-                                          size: 18,
-                                          color: context.cfColors.removed,
-                                        ),
-                                        onPressed: () =>
-                                            store.executeRunnerAction(
-                                              runner.id,
-                                              'hotRestart',
-                                            ),
-                                      ),
-                                    ],
-                                    IconButton(
-                                      tooltip: 'Stop',
-                                      icon: Icon(
-                                        Icons.stop,
-                                        size: 18,
-                                        color: context.cfColors.warning,
-                                      ),
-                                      onPressed: () =>
-                                          store.stopRunner(runner.id),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                            if (recentLines.isNotEmpty)
-                              Container(
-                                width: double.infinity,
-                                margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .surfaceContainerHighest,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: SelectableText(
-                                  recentLines,
-                                  style: TextStyle(
-                                    fontFamily: 'monospace',
-                                    fontSize: 11,
-                                    color: status == ProcessStatus.failed
-                                        ? Theme.of(context).colorScheme.error
-                                        : null,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        );
-                      },
+                      itemBuilder: (context, i) => RunnerTile(
+                        store: store,
+                        runner: runners[i],
+                        onEdit: () => _showRunnerDialog(
+                          context,
+                          project.id,
+                          existing: runners[i],
+                        ),
+                      ),
                     ),
             ),
           ],

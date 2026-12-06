@@ -25,7 +25,9 @@ class _ChangedFilesPanelState extends State<ChangedFilesPanel> {
   String _query = '';
   late final MultiSplitViewController _splitController =
       MultiSplitViewController(
-        areas: [Area(flex: 0.42, min: 0.2), Area(flex: 0.58, min: 0.28)],
+        // The change list gets most of the height; the staged list and
+        // commit bar below are usually short.
+        areas: [Area(flex: 0.66, min: 0.2), Area(flex: 0.34, min: 0.28)],
       );
 
   @override
@@ -188,157 +190,210 @@ class _ChangedFilesPanelState extends State<ChangedFilesPanel> {
           },
         ),
         Expanded(
-          child: MultiSplitView(
-            axis: Axis.vertical,
-            controller: _splitController,
-            dividerBuilder:
-                (axis, index, resizable, dragging, highlighted, theme) {
-                  final scheme = Theme.of(context).colorScheme;
-                  final active = dragging || highlighted;
-                  return Center(
-                    child: Container(
-                      height: active ? 2 : 1,
-                      color: active ? scheme.primary : scheme.outlineVariant,
-                    ),
-                  );
-                },
-            builder: (context, area) {
-              if (area.index == 0) {
-                return SignalBuilder(
-                  builder: (context) {
-                    final allFiles = widget.store.changedFiles.value;
-                    final turnFilter = widget.store.turnFileFilter.value;
-                    final staged = widget.store.stagedFilePaths.value;
-                    final selectedPath =
-                        widget.store.selectedChangedFilePath.value;
-                    final reviewed = widget.store.reviewedFilePaths.value;
-                    final collapsedDirs =
-                        widget.store.collapsedChangedDirs.value;
-                    final treeMode = widget.store.changedFilesTreeMode.value;
-                    final q = _query.toLowerCase();
-                    final unstagedFiles = allFiles
-                        .where(
-                          (f) =>
-                              !staged.contains(f.path) &&
-                              (turnFilter == null ||
-                                  turnFilter.contains(f.path)) &&
-                              f.path.toLowerCase().contains(q),
-                        )
-                        .toList();
-                    return GitFileTreeList(
-                      files: unstagedFiles,
-                      selectedPath: selectedPath,
-                      reviewedPaths: reviewed,
-                      collapsedDirs: collapsedDirs,
-                      treeMode: treeMode,
-                      isStagedSection: false,
-                      emptyText: staged.isNotEmpty
-                          ? 'All changes staged below.'
-                          : 'No changed files.',
-                      onToggleDir: widget.store.toggleChangedDir,
-                      onSelectFile: (path) {
-                        widget.store.selectChangedFile(path);
-                        widget.onFileSelected();
-                      },
-                      onToggleStage: (paths) => widget.store.stageFiles(paths),
-                      onStageWithComment: _stageWithComment,
+          child: MultiSplitViewTheme(
+            data: MultiSplitViewThemeData(dividerThickness: 14),
+            child: MultiSplitView(
+              axis: Axis.vertical,
+              controller: _splitController,
+              // A visible bar with a grip, so it reads as a draggable divider
+              // between the change list and the staged list.
+              dividerBuilder:
+                  (axis, index, resizable, dragging, highlighted, theme) {
+                    final scheme = Theme.of(context).colorScheme;
+                    final active = dragging || highlighted;
+                    final color = active ? scheme.primary : scheme.outline;
+                    return Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Container(height: active ? 3 : 2, color: color),
+                        Container(
+                          width: 44,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: color,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                      ],
                     );
                   },
-                );
-              }
-              return SignalBuilder(
-                builder: (context) {
-                  final allFiles = widget.store.changedFiles.value;
-                  final staged = widget.store.stagedFilePaths.value;
-                  final selectedPath =
-                      widget.store.selectedChangedFilePath.value;
-                  final reviewed = widget.store.reviewedFilePaths.value;
-                  final collapsedStagedDirs =
-                      widget.store.collapsedStagedDirs.value;
-                  final treeMode = widget.store.changedFilesTreeMode.value;
-                  final q = _query.toLowerCase();
-                  final stagedFiles = [
-                    for (final path in staged.toList()..sort())
-                      allFiles.firstWhere(
-                        (f) => f.path == path,
-                        orElse: () => GitChangedFile(
-                          path: path,
-                          status: 'A',
-                          additions: 0,
-                          deletions: 0,
-                        ),
-                      ),
-                  ].where((f) => f.path.toLowerCase().contains(q)).toList();
-
-                  final stagedTree = stagedFiles.isNotEmpty
-                      ? GitFileTreeList(
-                          files: stagedFiles,
-                          selectedPath: selectedPath,
-                          reviewedPaths: reviewed,
-                          collapsedDirs: collapsedStagedDirs,
-                          treeMode: treeMode,
-                          isStagedSection: true,
-                          emptyText: 'No staged files.',
-                          onToggleDir: (dir) =>
-                              widget.store.toggleChangedDir(dir, staged: true),
-                          onSelectFile: (path) {
-                            widget.store.selectChangedFile(path);
-                            widget.onFileSelected();
-                          },
-                          onToggleStage: (paths) =>
-                              widget.store.unstageFiles(paths),
-                        )
-                      : const Center(
-                          child: Text(
-                            'No staged files.',
-                            style: TextStyle(fontSize: 11),
-                          ),
-                        );
-
-                  return LayoutBuilder(
-                    builder: (context, constraints) {
-                      final header = stagedFiles.isNotEmpty
-                          ? Padding(
-                              padding: const EdgeInsets.fromLTRB(10, 6, 10, 2),
-                              child: Text(
-                                'Staged Files (${stagedFiles.length})',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: context.cfColors.added,
-                                ),
-                              ),
-                            )
-                          : null;
-                      if (constraints.maxHeight < 280) {
-                        return SingleChildScrollView(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              ?header,
-                              SizedBox(
-                                height: stagedFiles.isNotEmpty ? 90 : 36,
-                                child: stagedTree,
-                              ),
-                              GitCommitBar(store: widget.store),
-                            ],
-                          ),
-                        );
-                      }
+              builder: (context, area) {
+                if (area.index == 0) {
+                  return SignalBuilder(
+                    builder: (context) {
+                      final allFiles = widget.store.changedFiles.value;
+                      final turnFilter = widget.store.turnFileFilter.value;
+                      final staged = widget.store.stagedFilePaths.value;
+                      final partial = widget.store.partiallyStagedPaths.value;
+                      final selectedPath =
+                          widget.store.selectedChangedFilePath.value;
+                      final reviewed = widget.store.reviewedFilePaths.value;
+                      final collapsedDirs =
+                          widget.store.collapsedChangedDirs.value;
+                      final treeMode = widget.store.changedFilesTreeMode.value;
+                      final q = _query.toLowerCase();
+                      // Only fully staged files leave this list; a file with
+                      // more edits after staging shows in both, as in git.
+                      final unstagedFiles = allFiles
+                          .where(
+                            (f) =>
+                                (!staged.contains(f.path) ||
+                                    partial.contains(f.path)) &&
+                                (turnFilter == null ||
+                                    turnFilter.contains(f.path)) &&
+                                f.path.toLowerCase().contains(q),
+                          )
+                          .toList();
+                      final tree = GitFileTreeList(
+                        files: unstagedFiles,
+                        selectedPath: selectedPath,
+                        reviewedPaths: reviewed,
+                        collapsedDirs: collapsedDirs,
+                        treeMode: treeMode,
+                        isStagedSection: false,
+                        emptyText: turnFilter != null
+                            ? 'None of the turn\'s files are listed here.'
+                            : staged.isNotEmpty
+                            ? 'All changes staged below.'
+                            : 'No changed files.',
+                        onToggleDir: widget.store.toggleChangedDir,
+                        onSelectFile: (path) {
+                          widget.store.selectChangedFile(path);
+                          widget.onFileSelected();
+                        },
+                        onToggleStage: (paths) =>
+                            widget.store.stageFiles(paths),
+                        onStageWithComment: _stageWithComment,
+                      );
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          ?header,
-                          Expanded(child: stagedTree),
-                          GitCommitBar(store: widget.store),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(10, 2, 10, 2),
+                            child: Text(
+                              'Changes (${unstagedFiles.length})',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          Expanded(child: tree),
                         ],
                       );
                     },
                   );
-                },
-              );
-            },
+                }
+                return SignalBuilder(
+                  builder: (context) {
+                    final allFiles = widget.store.changedFiles.value;
+                    final staged = widget.store.stagedFilePaths.value;
+                    final turnFilter = widget.store.turnFileFilter.value;
+                    final selectedPath =
+                        widget.store.selectedChangedFilePath.value;
+                    final reviewed = widget.store.reviewedFilePaths.value;
+                    final collapsedStagedDirs =
+                        widget.store.collapsedStagedDirs.value;
+                    final treeMode = widget.store.changedFilesTreeMode.value;
+                    final q = _query.toLowerCase();
+                    final stagedFiles =
+                        [
+                              for (final path in staged.toList()..sort())
+                                allFiles.firstWhere(
+                                  (f) => f.path == path,
+                                  orElse: () => GitChangedFile(
+                                    path: path,
+                                    status: 'A',
+                                    additions: 0,
+                                    deletions: 0,
+                                  ),
+                                ),
+                            ]
+                            .where(
+                              (f) =>
+                                  (turnFilter == null ||
+                                      turnFilter.contains(f.path)) &&
+                                  f.path.toLowerCase().contains(q),
+                            )
+                            .toList();
+
+                    final stagedTree = stagedFiles.isNotEmpty
+                        ? GitFileTreeList(
+                            files: stagedFiles,
+                            selectedPath: selectedPath,
+                            reviewedPaths: reviewed,
+                            collapsedDirs: collapsedStagedDirs,
+                            treeMode: treeMode,
+                            isStagedSection: true,
+                            emptyText: 'No staged files.',
+                            onToggleDir: (dir) => widget.store.toggleChangedDir(
+                              dir,
+                              staged: true,
+                            ),
+                            onSelectFile: (path) {
+                              widget.store.selectChangedFile(path);
+                              widget.onFileSelected();
+                            },
+                            onToggleStage: (paths) =>
+                                widget.store.unstageFiles(paths),
+                          )
+                        : const Center(
+                            child: Text(
+                              'No staged files.',
+                              style: TextStyle(fontSize: 11),
+                            ),
+                          );
+
+                    return LayoutBuilder(
+                      builder: (context, constraints) {
+                        final header = stagedFiles.isNotEmpty
+                            ? Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  10,
+                                  6,
+                                  10,
+                                  2,
+                                ),
+                                child: Text(
+                                  'Staged Files (${stagedFiles.length})',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: context.cfColors.added,
+                                  ),
+                                ),
+                              )
+                            : null;
+                        if (constraints.maxHeight < 280) {
+                          return SingleChildScrollView(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                ?header,
+                                SizedBox(
+                                  height: stagedFiles.isNotEmpty ? 90 : 36,
+                                  child: stagedTree,
+                                ),
+                                GitCommitBar(store: widget.store),
+                              ],
+                            ),
+                          );
+                        }
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            ?header,
+                            Expanded(child: stagedTree),
+                            GitCommitBar(store: widget.store),
+                          ],
+                        );
+                      },
+                    );
+                  },
+                );
+              },
+            ),
           ),
         ),
       ],

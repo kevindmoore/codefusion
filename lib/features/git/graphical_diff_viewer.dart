@@ -107,7 +107,13 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
             widget.store.reviewCommentsByFile.value[filePath] ??
             const <ReviewComment>[];
 
-        final changedFiles = widget.store.changedFiles.value;
+        // A turn review lists only that turn's files, here as in the Changed
+        // Files panel.
+        final turnFilter = widget.store.turnFileFilter.value;
+        final changedFiles = [
+          for (final f in widget.store.changedFiles.value)
+            if (turnFilter == null || turnFilter.contains(f.path)) f,
+        ];
         return Column(
           children: [
             if (changedFiles.length > 1)

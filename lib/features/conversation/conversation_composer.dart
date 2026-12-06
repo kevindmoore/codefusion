@@ -12,8 +12,19 @@ class ConversationComposer extends StatelessWidget {
     required this.onAttach,
     required this.onRemoveAttachment,
     required this.onSubmit,
+    this.onQueue,
+    this.queued = const [],
+    this.onRemoveQueued,
     this.compact = false,
   });
+
+  /// Sends the message after the running turn finishes. Null when nothing
+  /// is running, since Send already does that.
+  final VoidCallback? onQueue;
+
+  /// Messages already waiting for the running turn to end.
+  final List<String> queued;
+  final ValueChanged<int>? onRemoveQueued;
 
   /// Phone layout: the field grows to fewer lines so the transcript keeps
   /// room above it while the keyboard is up.
@@ -21,7 +32,9 @@ class ConversationComposer extends StatelessWidget {
   final TextEditingController controller;
   final List<String> attachedPaths;
   final Widget pickers;
-  final VoidCallback onAttach;
+
+  /// `null` while an attachment uploads; the button shows a spinner.
+  final VoidCallback? onAttach;
   final ValueChanged<String> onRemoveAttachment;
   final VoidCallback onSubmit;
 
@@ -61,10 +74,57 @@ class ConversationComposer extends StatelessWidget {
                 ],
               ),
             ),
+          if (queued.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (var i = 0; i < queued.length; i++)
+                    InputChip(
+                      avatar: const Icon(Icons.schedule, size: 12),
+                      label: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 220),
+                        child: Text(
+                          'Queued: ${queued[i]}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                      ),
+                      tooltip: queued[i],
+                      visualDensity: VisualDensity.compact,
+                      onDeleted: onRemoveQueued == null
+                          ? null
+                          : () => onRemoveQueued!(i),
+                    ),
+                ],
+              ),
+            ),
           CallbackShortcuts(
             bindings: {
-              const SingleActivator(LogicalKeyboardKey.enter, meta: true):
-                  onSubmit,
+              // Enter alone adds a line; these send. Ctrl works on every
+              // platform, and the numpad Enter counts too.
+              for (final key in [
+                LogicalKeyboardKey.enter,
+                LogicalKeyboardKey.numpadEnter,
+              ])
+                for (final send in [
+                  SingleActivator(key, meta: true),
+                  SingleActivator(key, control: true),
+                ])
+                  send: onSubmit,
+              if (onQueue != null)
+                for (final key in [
+                  LogicalKeyboardKey.enter,
+                  LogicalKeyboardKey.numpadEnter,
+                ])
+                  for (final queue in [
+                    SingleActivator(key, meta: true, shift: true),
+                    SingleActivator(key, control: true, shift: true),
+                  ])
+                    queue: onQueue!,
             },
             child: TextField(
               controller: controller,
@@ -90,18 +150,40 @@ class ConversationComposer extends StatelessWidget {
             children: [
               Expanded(child: pickers),
               IconButton(
-                tooltip: 'Attach File',
-                icon: Icon(
-                  Icons.attach_file,
-                  size: 17,
-                  color: scheme.onSurfaceVariant,
-                ),
+                tooltip: onAttach == null ? 'Uploading…' : 'Attach File',
+                icon: onAttach == null
+                    ? const SizedBox.square(
+                        dimension: 15,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        Icons.attach_file,
+                        size: 17,
+                        color: scheme.onSurfaceVariant,
+                      ),
                 visualDensity: VisualDensity.compact,
                 onPressed: onAttach,
               ),
               const SizedBox(width: 4),
+              if (onQueue != null) ...[
+                Tooltip(
+                  message: 'Send after this task finishes (⇧⌘↩)',
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                    onPressed: onQueue,
+                    icon: const Icon(Icons.schedule, size: 15),
+                    label: const Text('Queue'),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
               Tooltip(
-                message: 'Send (⌘↩)',
+                message: onQueue == null
+                    ? 'Send (⌘↩)'
+                    : 'Send now, without waiting (⌘↩)',
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
                     visualDensity: VisualDensity.compact,
@@ -109,7 +191,7 @@ class ConversationComposer extends StatelessWidget {
                   ),
                   onPressed: onSubmit,
                   icon: const Icon(Icons.arrow_upward, size: 15),
-                  label: const Text('Send'),
+                  label: Text(onQueue == null ? 'Send' : 'Send now'),
                 ),
               ),
             ],

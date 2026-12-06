@@ -140,20 +140,29 @@ class ModelDiscoveryService {
     ];
   }
 
-  Future<List<DiscoveredModel>> _discoverOpenCodeModels() async {
+  /// Every model id `opencode models` lists (`provider/model`), or none when
+  /// OpenCode isn't installed. Local servers' models are in here too, e.g.
+  /// `lmstudio/google/gemma-4-31b-qat`.
+  Future<List<String>> openCodeModelIds() async {
     try {
-      final res = await Process.run('opencode', ['models'], runInShell: false);
-      if (res.exitCode == 0) {
-        final out = <DiscoveredModel>[];
-        for (final line in (res.stdout as String).split('\n')) {
-          final id = line.trim();
-          if (id.isNotEmpty && id.contains('/')) {
-            out.add((id: id, label: id, levels: const []));
-          }
-        }
-        if (out.isNotEmpty) return out.take(30).toList();
-      }
-    } catch (_) {}
+      final res = await Process.run('opencode', [
+        'models',
+      ], runInShell: false).timeout(const Duration(seconds: 20));
+      if (res.exitCode != 0) return const [];
+      return [
+        for (final line in (res.stdout as String).split('\n'))
+          if (line.trim().contains('/')) line.trim(),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<DiscoveredModel>> _discoverOpenCodeModels() async {
+    final ids = await openCodeModelIds();
+    if (ids.isNotEmpty) {
+      return [for (final id in ids) (id: id, label: id, levels: const [])];
+    }
     return const [
       (id: 'google/gemini-4-argon', label: 'google/gemini-4-argon', levels: []),
     ];

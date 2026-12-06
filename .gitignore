@@ -50,3 +50,4 @@ app.*.map.json
 # Phase 0 cloned research repositories
 research/
 apps/mobile/build/
+.env

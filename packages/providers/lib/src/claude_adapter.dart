@@ -3,14 +3,21 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:core/core.dart';
+import 'package:providers/src/claude_settings_composer.dart';
+import 'package:providers/src/claude_stream_parser.dart';
 import 'package:providers/src/provider_adapter.dart';
+import 'package:providers/src/provider_environment.dart';
+import 'package:providers/src/turn_process_registry.dart';
 
 class ClaudeCodeAdapter implements AiProviderAdapter {
-  ClaudeCodeAdapter({String? executablePath})
+  /// [environment] replaces the Host's environment as the base the child's
+  /// is built from (tests); paid API keys are removed either way.
+  ClaudeCodeAdapter({String? executablePath, this.environment})
     : executablePath = executablePath ?? _resolveDefaultExecutable();
 
   final String executablePath;
-  final Map<String, Process> _running = {};
+  final Map<String, String>? environment;
+  final _processes = TurnProcessRegistry();
 
   static String _resolveDefaultExecutable() {
     final home = Platform.environment['HOME'] ?? '';
@@ -41,6 +48,7 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
   @override
   Stream<AgentEvent> runTurn(ProviderTurnRequest request) {
     final controller = StreamController<AgentEvent>();
+    _processes.begin(request.conversationId);
     _execute(request, controller);
     return controller.stream;
   }
@@ -84,11 +92,22 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
     'Bash(git *-c *)',
   ];
 
-  static List<String> buildArgs(ProviderTurnRequest request) {
+  /// [settingsPath] is a [ClaudeSettingsComposer] document that replaces the
+  /// user, project and local settings files for this turn.
+  static List<String> buildArgs(
+    ProviderTurnRequest request, {
+    String? settingsPath,
+  }) {
     final interactive = request.onPermissionRequest != null;
     final effort = request.validatedEffort;
     return <String>[
       '-p',
+      if (settingsPath != null) ...[
+        '--setting-sources',
+        '',
+        '--settings',
+        settingsPath,
+      ],
       '--output-format',
       'stream-json',
       if (interactive) ...[
@@ -138,7 +157,10 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
           ? {'behavior': 'allow', 'updatedInput': updatedInput ?? const {}}
           : {
               'behavior': 'deny',
-              'message': 'User denied permission in CodeFusion.',
+              'message':
+                  'Denied in CodeFusion, by the user or by a saved '
+                  '"Always Deny" rule (Settings > Tool permissions). '
+                  'Do not retry the same command.',
             },
     },
   };
@@ -147,22 +169,34 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
     ProviderTurnRequest request,
     StreamController<AgentEvent> controller,
   ) async {
+    File? settingsFile;
     try {
       final interactive = request.onPermissionRequest != null;
-      final args = buildArgs(request);
+      final protectedRules = request.protectedRules;
+      if (interactive && protectedRules != null) {
+        settingsFile = await ClaudeSettingsComposer.writeTemp(
+          ClaudeSettingsComposer.compose(
+            ClaudeSettingsComposer.loadMerged(request.workingDirectory),
+            protectedRules,
+          ),
+        );
+      }
+      final args = buildArgs(request, settingsPath: settingsFile?.path);
 
       // Preserve subscription OAuth; do not silently switch to paid API keys.
-      final env = Map<String, String>.from(Platform.environment)
-        ..remove('ANTHROPIC_API_KEY');
-
       final process = await Process.start(
         executablePath,
         args,
         workingDirectory: request.workingDirectory,
-        environment: env,
+        environment: ProviderEnvironment.forChild(environment),
+        includeParentEnvironment: false,
         runInShell: false,
       );
-      _running[request.conversationId] = process;
+      _processes.attach(request.conversationId, process);
+      if (_processes.wasCancelled(request.conversationId)) {
+        await process.exitCode;
+        throw StateError('Stopped before Claude started');
+      }
 
       var stdinClosed = false;
       Future<void> closeStdin() async {
@@ -183,8 +217,10 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
       }
 
       final pendingControls = <Future<void>>[];
+      final toolNamesByUseId = <String, String>{};
+      final toolInputsByUseId = <String, String>{};
 
-      process.stdout
+      final stdoutDone = process.stdout
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .listen((line) {
@@ -218,6 +254,8 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
             for (final event in parseStreamJsonMap(
               request.conversationId,
               decoded,
+              toolNamesByUseId: toolNamesByUseId,
+              toolInputsByUseId: toolInputsByUseId,
             )) {
               if (!controller.isClosed) {
                 controller.add(event);
@@ -227,23 +265,39 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
             if (interactive && type == 'result') {
               unawaited(closeStdin());
             }
-          });
+          })
+          .asFuture<void>();
 
       final stderrBuf = StringBuffer();
-      process.stderr
+      final stderrDone = process.stderr
           .transform(utf8.decoder)
           .transform(const LineSplitter())
-          .listen(stderrBuf.writeln);
+          .listen(stderrBuf.writeln)
+          .asFuture<void>();
 
       final code = await process.exitCode;
+      // The last lines (often the `result`) may still be in the pipe.
+      // A background child that inherited the pipe can hold it open, so the
+      // wait is bounded.
+      await Future.wait([stdoutDone, stderrDone])
+          .timeout(const Duration(seconds: 5))
+          .catchError((_) => const <void>[]);
       await closeStdin();
       if (pendingControls.isNotEmpty) {
         await Future.wait(pendingControls).catchError((_) => const <void>[]);
       }
-      _running.remove(request.conversationId);
+      _processes.detach(request.conversationId, process);
 
       if (!controller.isClosed) {
-        if (code == 0) {
+        if (_processes.wasCancelled(request.conversationId)) {
+          // Stopped by the user (exit 143): not a failure.
+          controller.add(
+            AgentEvent(
+              conversationId: request.conversationId,
+              kind: AgentEventKind.cancelled,
+            ),
+          );
+        } else if (code == 0) {
           controller.add(
             AgentEvent(
               conversationId: request.conversationId,
@@ -265,15 +319,20 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
       }
     } catch (e) {
       if (!controller.isClosed) {
+        final cancelled = _processes.wasCancelled(request.conversationId);
         controller.add(
           AgentEvent(
             conversationId: request.conversationId,
-            kind: AgentEventKind.failed,
-            errorMessage: e.toString(),
+            kind: cancelled ? AgentEventKind.cancelled : AgentEventKind.failed,
+            errorMessage: cancelled ? null : e.toString(),
           ),
         );
         await controller.close();
       }
+    } finally {
+      await settingsFile?.parent.delete(recursive: true).catchError((_) {
+        return settingsFile!.parent;
+      });
     }
   }
 
@@ -346,139 +405,17 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
 
   static List<AgentEvent> parseStreamJsonMap(
     String conversationId,
-    Map<String, Object?> json,
-  ) {
-    final events = <AgentEvent>[];
-    final type = json['type'] as String?;
-    final subtype = json['subtype'] as String?;
-
-    if (type == 'system' && subtype == 'init') {
-      final sessionId = json['session_id'] as String?;
-      if (sessionId != null) {
-        events.add(
-          AgentEvent(
-            conversationId: conversationId,
-            kind: AgentEventKind.sessionBound,
-            nativeSessionId: sessionId,
-          ),
-        );
-      }
-      return events;
-    }
-
-    if (type == 'assistant') {
-      final message = (json['message'] as Map?)?.cast<String, Object?>();
-      final content = (message?['content'] as List?) ?? const [];
-      for (final item in content) {
-        if (item is Map) {
-          final itemType = item['type'] as String?;
-          if (itemType == 'text') {
-            events.add(
-              AgentEvent(
-                conversationId: conversationId,
-                kind: AgentEventKind.textDelta,
-                text: item['text'] as String? ?? '',
-              ),
-            );
-          } else if (itemType == 'tool_use') {
-            events.add(
-              AgentEvent(
-                conversationId: conversationId,
-                kind: AgentEventKind.toolCall,
-                toolName: item['name'] as String? ?? 'tool',
-                toolInput: jsonEncode(item['input'] ?? const {}),
-              ),
-            );
-          }
-        }
-      }
-      return events;
-    }
-
-    if (type == 'user') {
-      final message = (json['message'] as Map?)?.cast<String, Object?>();
-      final content = (message?['content'] as List?) ?? const [];
-      for (final item in content) {
-        if (item is Map &&
-            item['type'] == 'tool_result' &&
-            item['is_error'] == true) {
-          final errMsg = _extractToolResultText(item['content']);
-          if (errMsg.isNotEmpty) {
-            events.add(
-              AgentEvent(
-                conversationId: conversationId,
-                kind: AgentEventKind.toolError,
-                toolName: item['tool_use_id'] as String?,
-                errorMessage: errMsg,
-              ),
-            );
-          }
-        }
-      }
-      return events;
-    }
-
-    if (type == 'result') {
-      final denials = json['permission_denials'];
-      if (denials is List) {
-        for (final denial in denials) {
-          if (denial is Map) {
-            final toolName = denial['tool_name'] as String? ?? 'Tool';
-            final input = denial['tool_input'];
-            final inputStr = input != null ? jsonEncode(input) : null;
-            events.add(
-              AgentEvent(
-                conversationId: conversationId,
-                kind: AgentEventKind.toolError,
-                toolName: toolName,
-                toolInput: inputStr,
-                errorMessage: 'Permission denied for $toolName',
-              ),
-            );
-          }
-        }
-      }
-      if (json['is_error'] == true) {
-        final resultText = json['result'] as String?;
-        final errors = json['errors'];
-        final errMsg = (resultText != null && resultText.trim().isNotEmpty)
-            ? resultText.trim()
-            : (errors is List && errors.isNotEmpty
-                  ? errors.join('\n')
-                  : 'Claude reported an error');
-        events.add(
-          AgentEvent(
-            conversationId: conversationId,
-            kind: AgentEventKind.toolError,
-            errorMessage: errMsg,
-          ),
-        );
-      }
-    }
-
-    return events;
-  }
-
-  static String _extractToolResultText(Object? content) {
-    if (content is String) return content.trim();
-    if (content is List) {
-      final parts = <String>[];
-      for (final part in content) {
-        if (part is Map && part['type'] == 'text') {
-          final text = part['text'] as String?;
-          if (text != null && text.trim().isNotEmpty) {
-            parts.add(text.trim());
-          }
-        }
-      }
-      return parts.join('\n');
-    }
-    return '';
-  }
+    Map<String, Object?> json, {
+    Map<String, String>? toolNamesByUseId,
+    Map<String, String>? toolInputsByUseId,
+  }) => ClaudeStreamParser.parseMap(
+    conversationId,
+    json,
+    toolNamesByUseId: toolNamesByUseId,
+    toolInputsByUseId: toolInputsByUseId,
+  );
 
   @override
-  Future<void> cancel(String conversationId) async {
-    final proc = _running.remove(conversationId);
-    proc?.kill(ProcessSignal.sigterm);
-  }
+  Future<void> cancel(String conversationId) async =>
+      _processes.cancel(conversationId);
 }

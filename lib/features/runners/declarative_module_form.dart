@@ -8,6 +8,7 @@ class DeclarativeModuleForm extends StatefulWidget {
     required this.onSave,
     this.onCancel,
     this.devices = const [],
+    this.onRefreshDevices,
     this.initialName,
     this.initialValues = const {},
   });
@@ -16,6 +17,10 @@ class DeclarativeModuleForm extends StatefulWidget {
   final void Function(String name, Map<String, String> values) onSave;
   final VoidCallback? onCancel;
   final List<TargetDeviceInfo> devices;
+
+  /// Reloads [devices]; when set, a refresh button sits next to the device
+  /// list so a missing device can be found without closing the dialog.
+  final Future<void> Function()? onRefreshDevices;
   final String? initialName;
   final Map<String, String> initialValues;
 
@@ -26,6 +31,19 @@ class DeclarativeModuleForm extends StatefulWidget {
 class _DeclarativeModuleFormState extends State<DeclarativeModuleForm> {
   late final TextEditingController _nameController;
   final Map<String, String> _values = {};
+
+  /// Keys of required fields that were empty at the last Save.
+  Set<String> _missing = const {};
+  bool _refreshingDevices = false;
+
+  Future<void> _refreshDevices() async {
+    setState(() => _refreshingDevices = true);
+    try {
+      await widget.onRefreshDevices!();
+    } finally {
+      if (mounted) setState(() => _refreshingDevices = false);
+    }
+  }
 
   @override
   void initState() {
@@ -76,16 +94,18 @@ class _DeclarativeModuleFormState extends State<DeclarativeModuleForm> {
                 ),
                 const SizedBox(width: 8),
               ],
-              FilledButton(
-                onPressed: () =>
-                    widget.onSave(_nameController.text.trim(), _values),
-                child: const Text('Save Runner'),
-              ),
+              FilledButton(onPressed: _save, child: const Text('Save Runner')),
             ],
           ),
         ],
       ),
     );
+  }
+
+  void _save() {
+    final missing = RunnerConfigBuilder.missingRequired(widget.module, _values);
+    setState(() => _missing = {for (final f in missing) f.key});
+    if (missing.isEmpty) widget.onSave(_nameController.text.trim(), _values);
   }
 
   Widget _buildField(ModuleFieldSchema field) {
@@ -105,7 +125,7 @@ class _DeclarativeModuleFormState extends State<DeclarativeModuleForm> {
           ? current
           : options.first.id;
       _values[field.key] = selected;
-      return DropdownButtonFormField<String>(
+      final dropdown = DropdownButtonFormField<String>(
         key: ValueKey('targetDevice:${options.length}:$selected'),
         initialValue: selected,
         isExpanded: true,
@@ -124,6 +144,27 @@ class _DeclarativeModuleFormState extends State<DeclarativeModuleForm> {
         onChanged: (v) {
           if (v != null) setState(() => _values[field.key] = v);
         },
+      );
+      if (widget.onRefreshDevices == null) return dropdown;
+      return Row(
+        children: [
+          Expanded(child: dropdown),
+          const SizedBox(width: 4),
+          _refreshingDevices
+              ? const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              : IconButton(
+                  tooltip: 'Refresh devices',
+                  icon: const Icon(Icons.refresh, size: 20),
+                  onPressed: _refreshDevices,
+                ),
+        ],
       );
     }
 
@@ -161,14 +202,22 @@ class _DeclarativeModuleFormState extends State<DeclarativeModuleForm> {
         return TextFormField(
           initialValue: _values[field.key] ?? '',
           decoration: InputDecoration(
-            labelText: field.label,
+            labelText: field.required ? '${field.label} *' : field.label,
             border: const OutlineInputBorder(),
             isDense: true,
+            errorText: _missing.contains(field.key)
+                ? '${field.label} is required'
+                : null,
           ),
           keyboardType: field.type == ModuleFieldType.number
               ? TextInputType.number
               : TextInputType.text,
-          onChanged: (v) => _values[field.key] = v,
+          onChanged: (v) {
+            _values[field.key] = v;
+            if (_missing.contains(field.key) && v.trim().isNotEmpty) {
+              setState(() => _missing = {..._missing}..remove(field.key));
+            }
+          },
         );
     }
   }

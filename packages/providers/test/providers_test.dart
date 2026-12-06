@@ -228,9 +228,30 @@ void main() {
   test(
     'ClaudeCodeAdapter parses tool_result errors and permission_denials',
     () {
-      final toolErrEvents = ClaudeCodeAdapter.parseStreamJsonEvents(
+      final toolNamesByUseId = <String, String>{};
+      final toolInputsByUseId = <String, String>{};
+      ClaudeCodeAdapter.parseStreamJsonMap(
         'c1',
-        jsonEncode({
+        {
+          'type': 'assistant',
+          'message': {
+            'content': [
+              {
+                'type': 'tool_use',
+                'id': 'toolu_123',
+                'name': 'Bash',
+                'input': {'command': 'npm test'},
+              },
+            ],
+          },
+        },
+        toolNamesByUseId: toolNamesByUseId,
+        toolInputsByUseId: toolInputsByUseId,
+      );
+
+      final toolErrEvents = ClaudeCodeAdapter.parseStreamJsonMap(
+        'c1',
+        {
           'type': 'user',
           'message': {
             'content': [
@@ -242,14 +263,36 @@ void main() {
               },
             ],
           },
-        }),
+        },
+        toolNamesByUseId: toolNamesByUseId,
+        toolInputsByUseId: toolInputsByUseId,
       );
       expect(toolErrEvents, hasLength(1));
       expect(toolErrEvents.first.kind, AgentEventKind.toolError);
+      expect(toolErrEvents.first.toolName, 'Bash');
+      expect(toolErrEvents.first.toolInput, '{"command":"npm test"}');
       expect(
         toolErrEvents.first.errorMessage,
         'Command failed with exit code 1',
       );
+
+      final unmappedErr = ClaudeCodeAdapter.parseStreamJsonEvents(
+        'c1',
+        jsonEncode({
+          'type': 'user',
+          'message': {
+            'content': [
+              {
+                'type': 'tool_result',
+                'tool_use_id': 'toolu_unknown',
+                'is_error': true,
+                'content': 'Failed',
+              },
+            ],
+          },
+        }),
+      );
+      expect(unmappedErr.single.toolName, isNull);
 
       final resultEvents = ClaudeCodeAdapter.parseStreamJsonEvents(
         'c1',
@@ -268,7 +311,10 @@ void main() {
       expect(resultEvents, hasLength(2));
       expect(resultEvents[0].kind, AgentEventKind.toolError);
       expect(resultEvents[0].toolName, 'Bash');
-      expect(resultEvents[0].errorMessage, contains('Permission denied'));
+      expect(
+        resultEvents[0].errorMessage,
+        'Permission denied: Bash(rm -rf build)',
+      );
       expect(resultEvents[1].kind, AgentEventKind.toolError);
       expect(resultEvents[1].errorMessage, 'Blocked by policy');
     },

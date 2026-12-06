@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:codefusion/features/home/state/workspace_message_queue.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
 
@@ -53,14 +56,40 @@ extension WorkspaceAgentEvents on WorkspaceStore {
           .whereType<Map>()
           .map((m) => GitChangedFile.fromJson(m.cast<String, Object?>()))
           .toList();
-      if (parsed.isNotEmpty) {
-        turnChangedFilesByConversation.value = {
-          ...turnChangedFilesByConversation.value,
-          cid: parsed,
-        };
-      }
+      // An empty list is an answer too: this turn changed no files. Only a
+      // missing list means the Host could not tell.
+      turnChangedFilesByConversation.value = {
+        ...turnChangedFilesByConversation.value,
+        cid: parsed,
+      };
+    }
+    // A finished turn may have changed files; the project-folder watcher is
+    // not guaranteed to see them (sandboxed desktop, mobile clients).
+    if (done) unawaited(refreshChangedFiles());
+    // The agent worked past this turn's tool errors; they stay in host.log.
+    if (done && nextStatus == ConversationStatus.completed) {
+      _dropErrors(cid, (e) => e.kind == ConversationErrorKind.tool);
+      // Next queued message goes out now that this turn is over. A failed
+      // or cancelled turn leaves the queue for the user to sort out.
+      unawaited(sendNextQueued(cid));
     }
     if (nativeSessionId != null) return;
+
+    if (payload['role'] == 'routing') {
+      final current = messagesByConversation.value[cid] ?? const <ChatEntry>[];
+      messagesByConversation.value = {
+        ...messagesByConversation.value,
+        cid: [
+          ...current,
+          ChatEntry(
+            id: 'route-${DateTime.now().microsecondsSinceEpoch}',
+            role: 'routing',
+            text: payload['text'] as String? ?? '',
+          ),
+        ],
+      };
+      return;
+    }
 
     final toolName = payload['toolName'] as String?;
     if (toolName != null) {
@@ -139,10 +168,54 @@ extension WorkspaceAgentEvents on WorkspaceStore {
           message: message,
           toolName: payload['toolName'] as String?,
           toolInput: payload['toolInput'] as String?,
+          kind: switch (payload['kind']) {
+            'tool' => ConversationErrorKind.tool,
+            'turn' => ConversationErrorKind.turn,
+            // Hosts before 2026-12-04 send no kind.
+            _ =>
+              payload['toolName'] != null
+                  ? ConversationErrorKind.tool
+                  : ConversationErrorKind.turn,
+          },
           createdAt: createdAt,
         ),
       ],
     };
+  }
+
+  /// Runs the failed turn again with the user's last message. If Claude lost
+  /// the session it was resuming, the retry starts a new one.
+  Future<void> retryFailedTurn(ConversationError error) async {
+    final cid = error.conversationId;
+    final last = (messagesByConversation.value[cid] ?? const <ChatEntry>[])
+        .lastWhere(
+          (e) => e.role == 'user',
+          orElse: () => const ChatEntry(id: '', role: 'user', text: ''),
+        );
+    if (last.text.trim().isEmpty) return;
+    _dropErrors(cid, (e) => e.kind == ConversationErrorKind.turn);
+    if (error.isLostSession) {
+      final conv = conversationById(cid);
+      if (conv != null) {
+        await updateConversation(conv.copyWith(nativeSessionId: null));
+      }
+    }
+    await sendMessage(cid, last.text);
+  }
+
+  void _dropErrors(String cid, bool Function(ConversationError) test) {
+    final current = errorsByConversation.value[cid];
+    if (current == null || !current.any(test)) return;
+    final next = current.where((e) => !test(e)).toList();
+    final updated = Map<String, List<ConversationError>>.from(
+      errorsByConversation.value,
+    );
+    if (next.isEmpty) {
+      updated.remove(cid);
+    } else {
+      updated[cid] = next;
+    }
+    errorsByConversation.value = updated;
   }
 
   void dismissConversationError(String conversationId, String errorId) {
@@ -167,5 +240,42 @@ extension WorkspaceAgentEvents on WorkspaceStore {
       errorsByConversation.value,
     )..remove(conversationId);
     errorsByConversation.value = updated;
+  }
+
+  Future<void> respondToPermission(
+    String requestId,
+    bool approved, {
+    PermissionRemember remember = PermissionRemember.none,
+    List<String> rules = const [],
+  }) async {
+    pendingPermissions.value = pendingPermissions.value
+        .where((p) => p.requestId != requestId)
+        .toList();
+    if (client.isConnected) {
+      await client.respondToPermission(
+        requestId,
+        approved,
+        remember: remember,
+        rules: rules,
+      );
+    }
+  }
+
+  Future<void> setAutoApprove(String conversationId, bool enabled) async {
+    final next = Set<String>.from(autoApproveConversations.value);
+    if (enabled) {
+      next.add(conversationId);
+    } else {
+      next.remove(conversationId);
+    }
+    autoApproveConversations.value = next;
+    if (enabled) {
+      final matching = pendingPermissions.value
+          .where((p) => p.conversationId == conversationId)
+          .toList();
+      for (final perm in matching) {
+        await respondToPermission(perm.requestId, true);
+      }
+    }
   }
 }

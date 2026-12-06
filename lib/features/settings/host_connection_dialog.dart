@@ -1,4 +1,8 @@
+import 'dart:io';
+
 import 'package:codefusion/app/di.dart';
+import 'package:codefusion/features/settings/connect_scan_screen.dart';
+import 'package:codefusion/services/connect_link.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/services/host_endpoint_service.dart';
 import 'package:material_ui/material_ui.dart';
@@ -35,6 +39,11 @@ class _HostConnectionDialogState extends State<_HostConnectionDialog> {
   bool _connecting = false;
   bool _showToken = false;
 
+  /// From a scanned code: the Host key the connection is encrypted to, and
+  /// the fallback addresses. Typing a different address clears them.
+  late String? _hostKey = widget.store.client.hostKey;
+  late List<Uri> _alternates = widget.store.client.alternateUris;
+
   @override
   void dispose() {
     _urlController.dispose();
@@ -42,13 +51,42 @@ class _HostConnectionDialogState extends State<_HostConnectionDialog> {
     super.dispose();
   }
 
+  /// Phones and tablets can scan the Host's QR code; the desktop shows it.
+  bool get _canScan => Platform.isIOS || Platform.isAndroid;
+
+  Future<void> _scan() async {
+    final link = await Navigator.of(context).push<ConnectLink>(
+      MaterialPageRoute(builder: (_) => const ConnectScanScreen()),
+    );
+    if (link == null || !mounted) return;
+    _urlController.text = link.uri.toString();
+    _tokenController.text = link.token ?? '';
+    setState(() {
+      _hostKey = link.hostKey;
+      _alternates = link.alternates;
+    });
+    await _connect();
+  }
+
+  void _addressEdited(String _) {
+    if (_hostKey == null) return;
+    setState(() {
+      _hostKey = null;
+      _alternates = const [];
+    });
+  }
+
   Future<void> _connect() async {
-    final parsed = HostEndpointService.parseWebSocketUri(_urlController.text);
+    final parsed = HostEndpointService.parseWebSocketUri(
+      _urlController.text,
+      encrypted: _hostKey != null,
+    );
     if (parsed == null) {
       setState(
         () => _error =
             'Enter a valid URL. Remote Hosts must use wss:// or https:// '
-            '(e.g. wss://host.domain.com); ws:// is only for this machine.',
+            '(e.g. wss://host.domain.com); ws:// is only for this machine. '
+            'To connect over Wi-Fi or a relay, scan the QR code instead.',
       );
       return;
     }
@@ -61,11 +99,17 @@ class _HostConnectionDialogState extends State<_HostConnectionDialog> {
     final token = _tokenController.text.trim();
     if (getIt.isRegistered<HostEndpointService>()) {
       final endpoints = getIt<HostEndpointService>();
-      await endpoints.saveUri(parsed);
+      await endpoints.saveEndpoint(
+        uri: parsed,
+        hostKey: _hostKey,
+        alternates: _alternates,
+      );
       await endpoints.saveAccessToken(token);
     }
     final client = widget.store.client;
     client.accessToken = token.isEmpty ? null : token;
+    client.hostKey = _hostKey;
+    client.alternateUris = _alternates;
     // Always reconnect so a changed token is presented to the Host.
     await client.disconnect();
     await client.setUri(parsed);
@@ -96,8 +140,19 @@ class _HostConnectionDialogState extends State<_HostConnectionDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (_canScan) ...[
+                FilledButton.icon(
+                  onPressed: _connecting ? null : _scan,
+                  icon: const Icon(Icons.qr_code_scanner),
+                  label: const Text('Scan QR code'),
+                ),
+                const SizedBox(height: 10),
+              ],
               Text(
-                'Enter your Host WebSocket or HTTPS reverse-tunnel URL.',
+                _canScan
+                    ? 'Or enter your Host WebSocket or HTTPS reverse-tunnel '
+                          'URL.'
+                    : 'Enter your Host WebSocket or HTTPS reverse-tunnel URL.',
                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
               ),
               const SizedBox(height: 10),
@@ -106,6 +161,9 @@ class _HostConnectionDialogState extends State<_HostConnectionDialog> {
                 autofocus: true,
                 enabled: !_connecting,
                 keyboardType: TextInputType.url,
+                autocorrect: false,
+                enableSuggestions: false,
+                textCapitalization: TextCapitalization.none,
                 decoration: InputDecoration(
                   labelText: 'Host URL',
                   hintText: 'https://codefusion.yourdomain.com',
@@ -113,8 +171,31 @@ class _HostConnectionDialogState extends State<_HostConnectionDialog> {
                   isDense: true,
                   errorText: _error,
                 ),
+                onChanged: _addressEdited,
                 onSubmitted: (_) => _connect(),
               ),
+              if (_hostKey != null) ...[
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Icon(Icons.lock, size: 14, color: scheme.primary),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _alternates.isEmpty
+                            ? 'Encrypted end to end to the Mac you scanned.'
+                            : 'Encrypted end to end to the Mac you scanned. '
+                                  'Uses the relay when the Mac\'s Wi-Fi '
+                                  'address can\'t be reached.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 12),
               TextField(
                 controller: _tokenController,
@@ -143,8 +224,10 @@ class _HostConnectionDialogState extends State<_HostConnectionDialog> {
                 child: TextButton(
                   onPressed: _connecting
                       ? null
-                      : () => _urlController.text =
-                            HostEndpointService.defaultUrl,
+                      : () {
+                          _urlController.text = HostEndpointService.defaultUrl;
+                          _addressEdited('');
+                        },
                   child: const Text('Use Localhost (127.0.0.1:7420)'),
                 ),
               ),

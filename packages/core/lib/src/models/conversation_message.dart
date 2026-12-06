@@ -8,7 +8,7 @@ abstract class ConversationMessage with _$ConversationMessage {
   const factory ConversationMessage({
     required String id,
     required String conversationId,
-    required String role, // user | assistant | tool
+    required String role, // user | assistant | tool | routing
     required String text,
     String? toolDetails,
     required DateTime createdAt,

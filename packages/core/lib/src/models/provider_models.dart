@@ -40,6 +40,9 @@ enum AgentEventKind {
   toolCall,
   toolError,
   permissionRequest,
+
+  /// A usage report; its data is in [AgentEvent.usage].
+  usage,
   completed,
   failed,
   cancelled,
@@ -56,6 +59,9 @@ abstract class AgentEvent with _$AgentEvent {
     String? toolInput,
     String? requestId,
     String? errorMessage,
+
+    /// A [UsageSnapshot] as JSON, on [AgentEventKind.usage] events.
+    Map<String, Object?>? usage,
   }) = _AgentEvent;
 
   factory AgentEvent.fromJson(Map<String, Object?> json) =>

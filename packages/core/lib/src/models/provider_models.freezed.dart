@@ -592,7 +592,8 @@ as List<String>,
 /// @nodoc
 mixin _$AgentEvent {
 
- String get conversationId; AgentEventKind get kind; String? get text; String? get nativeSessionId; String? get toolName; String? get toolInput; String? get requestId; String? get errorMessage;
+ String get conversationId; AgentEventKind get kind; String? get text; String? get nativeSessionId; String? get toolName; String? get toolInput; String? get requestId; String? get errorMessage;/// A [UsageSnapshot] as JSON, on [AgentEventKind.usage] events.
+ Map<String, Object?>? get usage;
 /// Create a copy of AgentEvent
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -606,20 +607,20 @@ $AgentEventCopyWith<AgentEvent> get copyWith => _$AgentEventCopyWithImpl<AgentEv
 @override
 bool operator ==(Object other) {
   final _this = this as AgentEvent;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgentEvent&&(identical(other.conversationId, _this.conversationId) || other.conversationId == _this.conversationId)&&(identical(other.kind, _this.kind) || other.kind == _this.kind)&&(identical(other.text, _this.text) || other.text == _this.text)&&(identical(other.nativeSessionId, _this.nativeSessionId) || other.nativeSessionId == _this.nativeSessionId)&&(identical(other.toolName, _this.toolName) || other.toolName == _this.toolName)&&(identical(other.toolInput, _this.toolInput) || other.toolInput == _this.toolInput)&&(identical(other.requestId, _this.requestId) || other.requestId == _this.requestId)&&(identical(other.errorMessage, _this.errorMessage) || other.errorMessage == _this.errorMessage));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgentEvent&&(identical(other.conversationId, _this.conversationId) || other.conversationId == _this.conversationId)&&(identical(other.kind, _this.kind) || other.kind == _this.kind)&&(identical(other.text, _this.text) || other.text == _this.text)&&(identical(other.nativeSessionId, _this.nativeSessionId) || other.nativeSessionId == _this.nativeSessionId)&&(identical(other.toolName, _this.toolName) || other.toolName == _this.toolName)&&(identical(other.toolInput, _this.toolInput) || other.toolInput == _this.toolInput)&&(identical(other.requestId, _this.requestId) || other.requestId == _this.requestId)&&(identical(other.errorMessage, _this.errorMessage) || other.errorMessage == _this.errorMessage)&&const DeepCollectionEquality().equals(other.usage, _this.usage));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as AgentEvent;
-  return Object.hash(runtimeType,_this.conversationId,_this.kind,_this.text,_this.nativeSessionId,_this.toolName,_this.toolInput,_this.requestId,_this.errorMessage);
+  return Object.hash(runtimeType,_this.conversationId,_this.kind,_this.text,_this.nativeSessionId,_this.toolName,_this.toolInput,_this.requestId,_this.errorMessage,const DeepCollectionEquality().hash(_this.usage));
 }
 
 @override
 String toString() {
   final _this = this as AgentEvent;
-  return 'AgentEvent(conversationId: ${_this.conversationId}, kind: ${_this.kind}, text: ${_this.text}, nativeSessionId: ${_this.nativeSessionId}, toolName: ${_this.toolName}, toolInput: ${_this.toolInput}, requestId: ${_this.requestId}, errorMessage: ${_this.errorMessage})';
+  return 'AgentEvent(conversationId: ${_this.conversationId}, kind: ${_this.kind}, text: ${_this.text}, nativeSessionId: ${_this.nativeSessionId}, toolName: ${_this.toolName}, toolInput: ${_this.toolInput}, requestId: ${_this.requestId}, errorMessage: ${_this.errorMessage}, usage: ${_this.usage})';
 }
 
 
@@ -630,7 +631,7 @@ abstract mixin class $AgentEventCopyWith<$Res>  {
   factory $AgentEventCopyWith(AgentEvent value, $Res Function(AgentEvent) _then) = _$AgentEventCopyWithImpl;
 @useResult
 $Res call({
- String conversationId, AgentEventKind kind, String? text, String? nativeSessionId, String? toolName, String? toolInput, String? requestId, String? errorMessage
+ String conversationId, AgentEventKind kind, String? text, String? nativeSessionId, String? toolName, String? toolInput, String? requestId, String? errorMessage, Map<String, Object?>? usage
 });
 
 
@@ -647,7 +648,7 @@ class _$AgentEventCopyWithImpl<$Res>
 
 /// Create a copy of AgentEvent
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? conversationId = null,Object? kind = null,Object? text = freezed,Object? nativeSessionId = freezed,Object? toolName = freezed,Object? toolInput = freezed,Object? requestId = freezed,Object? errorMessage = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? conversationId = null,Object? kind = null,Object? text = freezed,Object? nativeSessionId = freezed,Object? toolName = freezed,Object? toolInput = freezed,Object? requestId = freezed,Object? errorMessage = freezed,Object? usage = freezed,}) {
   return _then(AgentEvent(
 conversationId: null == conversationId ? _self.conversationId : conversationId // ignore: cast_nullable_to_non_nullable
 as String,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
@@ -657,7 +658,8 @@ as String?,toolName: freezed == toolName ? _self.toolName : toolName // ignore: 
 as String?,toolInput: freezed == toolInput ? _self.toolInput : toolInput // ignore: cast_nullable_to_non_nullable
 as String?,requestId: freezed == requestId ? _self.requestId : requestId // ignore: cast_nullable_to_non_nullable
 as String?,errorMessage: freezed == errorMessage ? _self.errorMessage : errorMessage // ignore: cast_nullable_to_non_nullable
-as String?,
+as String?,usage: freezed == usage ? _self.usage : usage // ignore: cast_nullable_to_non_nullable
+as Map<String, Object?>?,
   ));
 }
 
@@ -742,10 +744,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String conversationId,  AgentEventKind kind,  String? text,  String? nativeSessionId,  String? toolName,  String? toolInput,  String? requestId,  String? errorMessage)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String conversationId,  AgentEventKind kind,  String? text,  String? nativeSessionId,  String? toolName,  String? toolInput,  String? requestId,  String? errorMessage,  Map<String, Object?>? usage)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _AgentEvent() when $default != null:
-return $default(_that.conversationId,_that.kind,_that.text,_that.nativeSessionId,_that.toolName,_that.toolInput,_that.requestId,_that.errorMessage);case _:
+return $default(_that.conversationId,_that.kind,_that.text,_that.nativeSessionId,_that.toolName,_that.toolInput,_that.requestId,_that.errorMessage,_that.usage);case _:
   return orElse();
 
 }
@@ -763,10 +765,10 @@ return $default(_that.conversationId,_that.kind,_that.text,_that.nativeSessionId
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String conversationId,  AgentEventKind kind,  String? text,  String? nativeSessionId,  String? toolName,  String? toolInput,  String? requestId,  String? errorMessage)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String conversationId,  AgentEventKind kind,  String? text,  String? nativeSessionId,  String? toolName,  String? toolInput,  String? requestId,  String? errorMessage,  Map<String, Object?>? usage)  $default,) {final _that = this;
 switch (_that) {
 case _AgentEvent():
-return $default(_that.conversationId,_that.kind,_that.text,_that.nativeSessionId,_that.toolName,_that.toolInput,_that.requestId,_that.errorMessage);case _:
+return $default(_that.conversationId,_that.kind,_that.text,_that.nativeSessionId,_that.toolName,_that.toolInput,_that.requestId,_that.errorMessage,_that.usage);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -783,10 +785,10 @@ return $default(_that.conversationId,_that.kind,_that.text,_that.nativeSessionId
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String conversationId,  AgentEventKind kind,  String? text,  String? nativeSessionId,  String? toolName,  String? toolInput,  String? requestId,  String? errorMessage)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String conversationId,  AgentEventKind kind,  String? text,  String? nativeSessionId,  String? toolName,  String? toolInput,  String? requestId,  String? errorMessage,  Map<String, Object?>? usage)?  $default,) {final _that = this;
 switch (_that) {
 case _AgentEvent() when $default != null:
-return $default(_that.conversationId,_that.kind,_that.text,_that.nativeSessionId,_that.toolName,_that.toolInput,_that.requestId,_that.errorMessage);case _:
+return $default(_that.conversationId,_that.kind,_that.text,_that.nativeSessionId,_that.toolName,_that.toolInput,_that.requestId,_that.errorMessage,_that.usage);case _:
   return null;
 
 }
@@ -798,7 +800,7 @@ return $default(_that.conversationId,_that.kind,_that.text,_that.nativeSessionId
 @JsonSerializable()
 
 class _AgentEvent implements AgentEvent {
-  const _AgentEvent({required this.conversationId, required this.kind, this.text, this.nativeSessionId, this.toolName, this.toolInput, this.requestId, this.errorMessage});
+  const _AgentEvent({required this.conversationId, required this.kind, this.text, this.nativeSessionId, this.toolName, this.toolInput, this.requestId, this.errorMessage,  Map<String, Object?>? usage}): _usage = usage;
   factory _AgentEvent.fromJson(Map<String, dynamic> json) => _$AgentEventFromJson(json);
 
 @override final  String conversationId;
@@ -809,6 +811,17 @@ class _AgentEvent implements AgentEvent {
 @override final  String? toolInput;
 @override final  String? requestId;
 @override final  String? errorMessage;
+/// A [UsageSnapshot] as JSON, on [AgentEventKind.usage] events.
+ final  Map<String, Object?>? _usage;
+/// A [UsageSnapshot] as JSON, on [AgentEventKind.usage] events.
+@override Map<String, Object?>? get usage {
+  final value = _usage;
+  if (value == null) return null;
+  if (_usage is EqualUnmodifiableMapView) return _usage;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableMapView(value);
+}
+
 
 /// Create a copy of AgentEvent
 /// with the given fields replaced by the non-null parameter values.
@@ -823,18 +836,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _AgentEvent&&(identical(other.conversationId, conversationId) || other.conversationId == conversationId)&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.text, text) || other.text == text)&&(identical(other.nativeSessionId, nativeSessionId) || other.nativeSessionId == nativeSessionId)&&(identical(other.toolName, toolName) || other.toolName == toolName)&&(identical(other.toolInput, toolInput) || other.toolInput == toolInput)&&(identical(other.requestId, requestId) || other.requestId == requestId)&&(identical(other.errorMessage, errorMessage) || other.errorMessage == errorMessage));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _AgentEvent&&(identical(other.conversationId, conversationId) || other.conversationId == conversationId)&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.text, text) || other.text == text)&&(identical(other.nativeSessionId, nativeSessionId) || other.nativeSessionId == nativeSessionId)&&(identical(other.toolName, toolName) || other.toolName == toolName)&&(identical(other.toolInput, toolInput) || other.toolInput == toolInput)&&(identical(other.requestId, requestId) || other.requestId == requestId)&&(identical(other.errorMessage, errorMessage) || other.errorMessage == errorMessage)&&const DeepCollectionEquality().equals(other.usage, _usage));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,conversationId,kind,text,nativeSessionId,toolName,toolInput,requestId,errorMessage);
+    return Object.hash(runtimeType,conversationId,kind,text,nativeSessionId,toolName,toolInput,requestId,errorMessage,const DeepCollectionEquality().hash(_usage));
 }
 
 @override
 String toString() {
-    return 'AgentEvent(conversationId: $conversationId, kind: $kind, text: $text, nativeSessionId: $nativeSessionId, toolName: $toolName, toolInput: $toolInput, requestId: $requestId, errorMessage: $errorMessage)';
+    return 'AgentEvent(conversationId: $conversationId, kind: $kind, text: $text, nativeSessionId: $nativeSessionId, toolName: $toolName, toolInput: $toolInput, requestId: $requestId, errorMessage: $errorMessage, usage: $usage)';
 }
 
 
@@ -845,7 +858,7 @@ abstract mixin class _$AgentEventCopyWith<$Res> implements $AgentEventCopyWith<$
   factory _$AgentEventCopyWith(_AgentEvent value, $Res Function(_AgentEvent) _then) = __$AgentEventCopyWithImpl;
 @override @useResult
 $Res call({
- String conversationId, AgentEventKind kind, String? text, String? nativeSessionId, String? toolName, String? toolInput, String? requestId, String? errorMessage
+ String conversationId, AgentEventKind kind, String? text, String? nativeSessionId, String? toolName, String? toolInput, String? requestId, String? errorMessage, Map<String, Object?>? usage
 });
 
 
@@ -862,7 +875,7 @@ class __$AgentEventCopyWithImpl<$Res>
 
 /// Create a copy of AgentEvent
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? conversationId = null,Object? kind = null,Object? text = freezed,Object? nativeSessionId = freezed,Object? toolName = freezed,Object? toolInput = freezed,Object? requestId = freezed,Object? errorMessage = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? conversationId = null,Object? kind = null,Object? text = freezed,Object? nativeSessionId = freezed,Object? toolName = freezed,Object? toolInput = freezed,Object? requestId = freezed,Object? errorMessage = freezed,Object? usage = freezed,}) {
   return _then(_AgentEvent(
 conversationId: null == conversationId ? _self.conversationId : conversationId // ignore: cast_nullable_to_non_nullable
 as String,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
@@ -872,7 +885,8 @@ as String?,toolName: freezed == toolName ? _self.toolName : toolName // ignore: 
 as String?,toolInput: freezed == toolInput ? _self.toolInput : toolInput // ignore: cast_nullable_to_non_nullable
 as String?,requestId: freezed == requestId ? _self.requestId : requestId // ignore: cast_nullable_to_non_nullable
 as String?,errorMessage: freezed == errorMessage ? _self.errorMessage : errorMessage // ignore: cast_nullable_to_non_nullable
-as String?,
+as String?,usage: freezed == usage ? _self._usage : usage // ignore: cast_nullable_to_non_nullable
+as Map<String, Object?>?,
   ));
 }
 
