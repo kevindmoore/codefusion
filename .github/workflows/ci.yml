@@ -19,8 +19,11 @@ jobs:
           - packages/connectivity
           - packages/host_client
           - services/host
+          - services/relay
+      # One failing package shouldn't hide the others' results.
+      fail-fast: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: '3.14.0'
@@ -32,21 +35,27 @@ jobs:
         run: dart analyze
       - name: Test
         working-directory: ${{ matrix.package }}
+        # The step already runs inside the package, so the folder is `test`;
+        # checking "<package>/test" from there never matched and every
+        # package's tests were skipped.
         run: |
-          if [ -d "${{ matrix.package }}/test" ]; then
+          if [ -d test ]; then
             dart test
           fi
 
   flutter-apps:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.1'
           channel: stable
+      # Only the app's own folders: packages/ and services/ are analyzed and
+      # tested in dart-packages, after their own `pub get`. Without one here,
+      # a plain `flutter analyze` failed on every import in them.
       - name: App Analyze & Test
         run: |
           flutter pub get
-          flutter analyze
+          flutter analyze lib test integration_test
           flutter test
