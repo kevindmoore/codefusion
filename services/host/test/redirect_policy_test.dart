@@ -124,4 +124,64 @@ void main() {
     expect(ok, isTrue);
     expect(asked, 0);
   });
+
+  test(
+    'resolves local variable and \$PWD redirects safely inside project or /tmp',
+    () {
+      final dir = Directory.systemTemp.createTempSync('cf-redir-vars-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final rules = [
+        PermissionRule(
+          id: 'm',
+          pattern: 'Bash(maestro *)',
+          allow: true,
+          createdAt: DateTime.utc(2026),
+        ),
+        PermissionRule(
+          id: 'f',
+          pattern: 'Bash(flutter *)',
+          allow: true,
+          createdAt: DateTime.utc(2026),
+        ),
+        PermissionRule(
+          id: 'g',
+          pattern: 'Bash(grep *)',
+          allow: true,
+          createdAt: DateTime.utc(2026),
+        ),
+        PermissionRule(
+          id: 'e',
+          pattern: 'Bash(echo *)',
+          allow: true,
+          createdAt: DateTime.utc(2026),
+        ),
+      ];
+      bool? eval(String cmd) => PermissionRuleMatcher.evaluate(
+        rules,
+        'Bash',
+        {'command': cmd},
+        root: dir.path,
+        home: '/Users/me',
+      );
+
+      // Local vars pointing into $PWD/build and /tmp auto-approve.
+      expect(
+        eval(
+          r'B=$PWD/build/sim_replay_test; D=86610C46; '
+          r'(nohup maestro --device $D test a.yaml > $B/maestro.log 2>&1 &); '
+          r'flutter test a_test.dart -d $D > $B/test.log 2>&1; '
+          r'grep "DEBUG" $B/test.log',
+        ),
+        isTrue,
+      );
+      expect(eval(r'OUT=/tmp/probe; echo hi > $OUT/a.log'), isTrue);
+
+      // Unsafe targets, reassignments, cd outside root, and unknown vars fail closed.
+      expect(eval(r'B=~/.ssh; echo x > $B/authorized_keys'), isNull);
+      expect(eval(r'B=/tmp/ok; B=/etc; echo x > $B/passwd'), isNull);
+      expect(eval(r'B=$PWD/../outside; echo x > $B/x'), isNull);
+      expect(eval(r'cd /etc && echo x > $PWD/passwd'), isNull);
+      expect(eval(r'echo x > $UNKNOWN/out.log'), isNull);
+    },
+  );
 }

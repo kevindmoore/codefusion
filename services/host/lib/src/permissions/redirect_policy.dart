@@ -14,19 +14,54 @@ class RedirectPolicy {
 
   static const _scratch = ['/tmp/', '/private/tmp/'];
 
+  static final _varRef = RegExp(
+    r'\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)',
+  );
+
   /// Whether every redirect in [commands] is a safe place, given the
-  /// project at [root].
+  /// project at [root]. Plain local [assignments] (`B=$PWD/build/out`) and
+  /// `$PWD` (when the shell stays in [root]) are expanded before checking.
   static bool allSafe(
     List<ShellSimpleCommand> commands, {
     required String? root,
     String? home,
+    Map<String, String> assignments = const {},
   }) {
     final targets = [for (final c in commands) ...c.redirects];
     if (targets.isEmpty) return true;
     final staysInside = _cwdStaysInside(commands, root);
+    final vars = <String, String>{
+      if (staysInside && root != null) 'PWD': root,
+      ...assignments,
+    };
     return targets.every(
-      (t) => isSafe(t, root: root, home: home, relativeOk: staysInside),
+      (t) => isSafe(
+        _expandVars(t, vars),
+        root: root,
+        home: home,
+        relativeOk: staysInside,
+      ),
     );
+  }
+
+  /// Expands `$VAR` and `${VAR}` using [vars] (up to 3 passes for chained
+  /// assignments like `B=$PWD/build` -> `$B/out.log`). Unknown variables stay
+  /// unexpanded so [isSafe] still rejects them.
+  static String _expandVars(String target, Map<String, String> vars) {
+    if (vars.isEmpty || !target.contains(r'$')) return target;
+    var current = target;
+    for (var pass = 0; pass < 3 && current.contains(r'$'); pass++) {
+      var changed = false;
+      current = current.replaceAllMapped(_varRef, (m) {
+        final name = m.group(1) ?? m.group(2)!;
+        final replacement = vars[name];
+        if (replacement == null) return m.group(0)!;
+        changed = true;
+        return replacement;
+      });
+      if (!changed) break;
+    }
+    return current;
   }
 
   /// Whether [target] is inside [root] or a scratch folder. A relative

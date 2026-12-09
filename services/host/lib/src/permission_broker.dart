@@ -28,6 +28,19 @@ class PermissionBroker {
   /// Requests whose conversation was stopped before the prompt was shown.
   final Set<String> _stopped = {};
 
+  /// What each prompt showing to the user said, for clients that connect
+  /// after it was sent.
+  final Map<String, Map<String, Object?>> _shown = {};
+
+  /// Records [payload] as showing until [hide].
+  void show(String requestId, Map<String, Object?> payload) =>
+      _shown[requestId] = payload;
+
+  void hide(String requestId) => _shown.remove(requestId);
+
+  /// The prompts waiting for the user, oldest first.
+  List<Map<String, Object?>> get shown => _shown.values.toList();
+
   Future<PermissionResponse> requestApproval(String requestId) {
     if (_stopped.remove(requestId)) return Future.value(_denied);
     final completer = Completer<PermissionResponse>();

@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:core/core.dart';
 import 'package:host_client/host_client.dart';
 
@@ -25,6 +28,28 @@ extension HostClientGitActions on HostClient {
     final items = (res['files'] as List? ?? const [])
         .cast<Map<String, Object?>>();
     return items.map(GitChangedFile.fromJson).toList();
+  }
+
+  /// A changed image's two sides: null where that side has no file (a new
+  /// or deleted image) or was too large to send ([tooLarge]).
+  Future<({Uint8List? before, Uint8List? after, bool tooLarge})> getFileImages(
+    String executionDir,
+    String baseSha,
+    String filePath, {
+    String? mode,
+  }) async {
+    final res = await request(HostMethods.gitFileImages, {
+      'executionDir': executionDir,
+      'baseSha': baseSha,
+      'filePath': filePath,
+      'mode': ?mode,
+    });
+    Uint8List? decode(Object? v) => v is String ? base64Decode(v) : null;
+    return (
+      before: decode(res['before']),
+      after: decode(res['after']),
+      tooLarge: res['tooLarge'] == true,
+    );
   }
 
   Future<List<DiffHunk>> getFileDiff(

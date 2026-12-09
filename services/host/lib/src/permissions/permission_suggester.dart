@@ -52,7 +52,12 @@ class PermissionSuggester {
       final needsWholeExact =
           parsed.opaque ||
           parsed.commands.isEmpty ||
-          !RedirectPolicy.allSafe(parsed.commands, root: root, home: home);
+          !RedirectPolicy.allSafe(
+            parsed.commands,
+            root: root,
+            home: home,
+            assignments: parsed.assignments,
+          );
       if (needsWholeExact) {
         final alreadyAllowed = <String>[];
         for (final c in parsed.commands) {

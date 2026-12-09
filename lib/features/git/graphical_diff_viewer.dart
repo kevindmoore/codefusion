@@ -3,6 +3,7 @@ import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/conversation/code_block_bubble.dart';
 import 'package:codefusion/features/conversation/file_reference.dart';
 import 'package:codefusion/features/git/diff_file_strip.dart';
+import 'package:codefusion/features/git/image_diff_view.dart';
 import 'package:codefusion/features/git/syntax_highlighter.dart';
 import 'package:codefusion/features/home/state/workspace_message_queue.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
@@ -227,7 +228,15 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
                 ],
               ),
             ),
-            if (hunks.isEmpty)
+            if (ImageDiffView.isImagePath(filePath))
+              Expanded(
+                child: ImageDiffView(
+                  key: ValueKey('image-$filePath'),
+                  store: widget.store,
+                  filePath: filePath,
+                ),
+              )
+            else if (hunks.isEmpty)
               const Expanded(
                 child: Center(
                   child: Text('No diff hunks available for this file.'),

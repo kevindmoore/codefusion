@@ -144,7 +144,12 @@ class PermissionRuleMatcher {
     }
     if (allows.any((p) => _parse(p) == ('Bash', command))) return true;
     if (parsed.opaque || parsed.commands.isEmpty) return null;
-    if (!RedirectPolicy.allSafe(parsed.commands, root: root, home: home)) {
+    if (!RedirectPolicy.allSafe(
+      parsed.commands,
+      root: root,
+      home: home,
+      assignments: parsed.assignments,
+    )) {
       return null;
     }
     final everyCommandAllowed = parsed.commands.every(

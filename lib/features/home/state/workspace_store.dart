@@ -17,6 +17,7 @@ import 'package:codefusion/features/home/state/viewed_conversations.dart';
 import 'package:codefusion/features/home/state/workspace_agent_events.dart';
 import 'package:codefusion/features/home/state/workspace_conversation_actions.dart';
 import 'package:codefusion/features/home/state/workspace_message_queue.dart';
+import 'package:codefusion/features/home/state/workspace_permission_events.dart';
 import 'package:codefusion/features/home/state/workspace_sync_events.dart';
 import 'package:codefusion/features/home/state/workspace_transcript_cache.dart';
 import 'package:codefusion/features/home/state/workspace_git_actions.dart';
@@ -294,6 +295,7 @@ class WorkspaceStore {
     } catch (e) {
       connectionError.value = e.toString();
     }
+    await syncPendingPermissions();
     drainIdleQueues(); // Typed while offline, or before a manual connect.
   }
 
@@ -354,6 +356,7 @@ class WorkspaceStore {
     } catch (e) {
       connectionError.value = e.toString();
     }
+    await syncPendingPermissions();
     drainIdleQueues();
   }
 
@@ -394,30 +397,7 @@ class WorkspaceStore {
           .where((p) => p.requestId != reqId)
           .toList();
     } else if (env.method == HostMethods.eventPermissionRequested) {
-      final reqId = env.payload['requestId'] as String;
-      final cid = env.payload['conversationId'] as String;
-      final permission = PendingPermission.fromPayload(env.payload);
-      // Auto-approve answers permission prompts, never an agent's questions
-      // or an `rm -rf`.
-      if (autoApproveConversations.value.contains(cid) &&
-          !permission.needsUser) {
-        if (client.isConnected) {
-          unawaited(client.respondToPermission(reqId, true));
-        }
-        return;
-      }
-      pendingPermissions.value = [...pendingPermissions.value, permission];
-      final notif = notifications;
-      if (notif != null) {
-        unawaited(
-          notif.notifyPermissionRequired(
-            conversationId: cid,
-            toolName: permission.toolName,
-            description: permission.description,
-            isQuestion: permission.isQuestion,
-          ),
-        );
-      }
+      handlePermissionRequested(env.payload);
     } else if (!terminals.applyEvent(env)) {
       applyRunnerEvent(env);
     }

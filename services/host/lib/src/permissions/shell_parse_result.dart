@@ -2,7 +2,11 @@ import 'package:codefusion_host/src/permissions/shell_simple_command.dart';
 
 /// The commands a shell script runs.
 class ShellParseResult {
-  const ShellParseResult(this.commands, {required this.opaque});
+  const ShellParseResult(
+    this.commands, {
+    required this.opaque,
+    this.assignments = const {},
+  });
 
   /// Every simple command, including those inside `$(...)`, backticks and
   /// `<(...)`, in the order they finish.
@@ -14,4 +18,10 @@ class ShellParseResult {
   /// may run something not listed in [commands]. Such a script is never
   /// approved by a wildcard rule.
   final bool opaque;
+
+  /// Unambiguous single-assignment local variables (`B=$PWD/build/out`),
+  /// used by `RedirectPolicy` to resolve paths like `> $B/test.log`.
+  /// Variables assigned more than once or with dynamic/unsafe values are
+  /// omitted so resolution always fails closed.
+  final Map<String, String> assignments;
 }

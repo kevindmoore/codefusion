@@ -18,7 +18,15 @@ class ShellCommandParser {
 
   static ShellParseResult parse(String script) {
     final p = _Parser(script)..parseList(inSubstitution: false);
-    return ShellParseResult(List.unmodifiable(p.commands), opaque: p.opaque);
+    final resolved = <String, String>{
+      for (final e in p.assignments.entries)
+        if (e.value != null) e.key: e.value!,
+    };
+    return ShellParseResult(
+      List.unmodifiable(p.commands),
+      opaque: p.opaque,
+      assignments: Map.unmodifiable(resolved),
+    );
   }
 }
 
@@ -31,6 +39,9 @@ class _Parser {
   int i = 0;
   bool opaque = false;
   final commands = <ShellSimpleCommand>[];
+  final assignments = <String, String?>{};
+
+  static final _simpleAssignment = RegExp(r'^([A-Za-z_][A-Za-z0-9_]*)=(.*)$');
 
   static const _separators = ';&|<>()\n';
 
@@ -451,6 +462,7 @@ class _Parser {
   void _addCommand(String raw, List<String> redirects) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return;
+    _recordBareAssignment(trimmed);
     final normalized = ShellCommandNormalizer.normalize(trimmed);
     if (normalized == null) {
       // A bare `> file` (or `} > file`) still writes a file.
@@ -477,5 +489,33 @@ class _Parser {
         redirects: redirects,
       ),
     );
+  }
+
+  /// Records a plain bare `NAME=VALUE` assignment (no spaces, globs, or
+  /// command substitutions). Any variable assigned more than once is marked
+  /// `null` so `RedirectPolicy` never guesses which value is active.
+  void _recordBareAssignment(String trimmed) {
+    final match = _simpleAssignment.firstMatch(trimmed);
+    if (match == null) return;
+    final name = match.group(1)!;
+    var value = match.group(2)!;
+    if (value.length >= 2 &&
+        ((value.startsWith('"') && value.endsWith('"')) ||
+            (value.startsWith("'") && value.endsWith("'")))) {
+      value = value.substring(1, value.length - 1);
+    }
+    final dynamicOrUnsafe =
+        value.contains(' ') ||
+        value.contains('\t') ||
+        value.contains('\n') ||
+        value.contains('`') ||
+        value.contains(r'$(') ||
+        value.contains(r'$[') ||
+        RegExp(r'[*?\[\]]').hasMatch(value);
+    if (assignments.containsKey(name) || dynamicOrUnsafe) {
+      assignments[name] = null;
+    } else {
+      assignments[name] = value;
+    }
   }
 }

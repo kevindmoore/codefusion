@@ -37,6 +37,11 @@ abstract final class HostMethods {
   static const providerUsage = 'provider.usage';
 
   static const permissionRespond = 'permission.respond';
+
+  /// Prompts still waiting for the user, as their `permission.requested`
+  /// payloads: a client that connects while one is open (a phone the OS
+  /// suspended) never saw the event.
+  static const permissionPending = 'permission.pending';
   static const permissionRulesList = 'permission.rules.list';
   static const permissionRulesDelete = 'permission.rules.delete';
 
@@ -46,6 +51,9 @@ abstract final class HostMethods {
   static const gitCaptureBaseline = 'git.captureBaseline';
   static const gitGetChanges = 'git.getChanges';
   static const gitGetFileDiff = 'git.getFileDiff';
+
+  /// A changed image's before/after bytes (base64), for the Diff panel.
+  static const gitFileImages = 'git.fileImages';
   static const gitCompareRevisions = 'git.compareRevisions';
   static const gitLog = 'git.log';
   static const gitCreateWorktree = 'git.createWorktree';

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:codefusion_host/src/file_text_editor.dart';
 import 'package:codefusion_host/src/git_engine.dart';
+import 'package:codefusion_host/src/git_image_reader.dart';
 import 'package:codefusion_host/src/host_path_policy.dart';
 import 'package:core/core.dart';
 import 'package:path/path.dart' as p;
@@ -69,6 +70,15 @@ class HostGitHandler {
           mode: payload['mode'] as String?,
         );
         return {'hunks': hunks.map((h) => h.toJson()).toList()};
+
+      case HostMethods.gitFileImages:
+        final dir = await _dir(payload, 'executionDir');
+        return const GitImageReader().read(
+          executionDir: dir,
+          baseSha: _rev(payload, 'baseSha'),
+          relativePath: p.relative(_file(dir, payload), from: dir),
+          mode: payload['mode'] as String?,
+        );
 
       case HostMethods.gitLog:
         final commits = await gitEngine.getRecentCommits(

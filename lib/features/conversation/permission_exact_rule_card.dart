@@ -196,9 +196,12 @@ class PermissionExactRuleCard extends StatefulWidget {
   /// Whether [program] is a harmless shell navigation/control builtin.
   static bool isHarmless(String program) => _harmless.contains(program);
 
+  /// Whether [program] is a bare local variable assignment (`B=...`).
+  static bool isAssignment(String program) => program.endsWith('=...');
+
   /// Extracts the program names from [steps] not in [alreadyAllowed] and not
-  /// harmless builtins, so the user can see at a glance which command(s)
-  /// actually require approval.
+  /// harmless builtins or bare variable assignments, so the user can see at a
+  /// glance which command(s) actually require approval.
   static List<String> newCommandNames(
     List<String> steps,
     List<String> alreadyAllowed,
@@ -207,7 +210,9 @@ class PermissionExactRuleCard extends StatefulWidget {
     final names = <String>[];
     for (final step in steps) {
       final name = programName(step);
-      if (name.isEmpty || _harmless.contains(name)) continue;
+      if (name.isEmpty || _harmless.contains(name) || isAssignment(name)) {
+        continue;
+      }
       if (!allowed.contains(name) && !names.contains(name)) {
         names.add(name);
       }
@@ -353,10 +358,15 @@ class _StepRow extends StatelessWidget {
     final isAllowed = program.isNotEmpty && allowedSet.contains(program);
     final isHarmless =
         program.isNotEmpty && PermissionExactRuleCard.isHarmless(program);
+    final isVar =
+        program.isNotEmpty && PermissionExactRuleCard.isAssignment(program);
+    final muted = isAllowed || isHarmless || isVar;
     final (tag, tagColor, tagBg) = isAllowed
         ? ('allowed', scheme.onSurfaceVariant, scheme.surfaceContainerHighest)
         : isHarmless
         ? ('builtin', scheme.onSurfaceVariant, scheme.surfaceContainerHighest)
+        : isVar
+        ? ('var', scheme.onSurfaceVariant, scheme.surfaceContainerHighest)
         : program.isNotEmpty
         ? ('new', scheme.onPrimaryContainer, scheme.primaryContainer)
         : (null, null, null);
@@ -373,9 +383,7 @@ class _StepRow extends StatelessWidget {
                 fontSize: 11,
                 fontFamily: 'monospace',
                 height: 1.35,
-                color: isAllowed || isHarmless
-                    ? scheme.onSurfaceVariant
-                    : scheme.onSurface,
+                color: muted ? scheme.onSurfaceVariant : scheme.onSurface,
               ),
             ),
           ),

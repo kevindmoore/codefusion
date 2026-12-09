@@ -23,6 +23,28 @@ predates them; `flutter analyze/test/build` could not run in the sandbox.
 
 ## Done since the last commit
 
+### Launch screen without the icon's tile edges (2026-12-09)
+The splash used `app_icon.png`, an opaque rounded tile with light corners,
+so its edges showed on the dark launch screen (and Android 12 cut it to a
+circle). `tool/make_splash.sh` (ImageMagick) now builds
+`assets/splash/splash.png` (the tile's inside faded into `#060B24` along an
+oval) and `splash_android12.png` (shrunk to fit Android 12's circle); the
+native screens were regenerated with `dart run flutter_native_splash:create`.
+Seen as images only, not yet on a phone.
+
+### Phone missed a permission prompt the desktop showed (2026-12-09)
+Prompts reached a client only as a live `permission.requested` event. A
+phone the OS had suspended, or an app opened after the prompt, reconnects
+fresh, and a fresh connect replays nothing, so the prompt sat unseen. Now the
+Host lists open prompts (`permission.pending`; `PermissionBroker.show/hide`,
+kept from send until answered, stopped or shut down), and the app syncs on
+every connect and reconnect (`syncPendingPermissions` in
+`workspace_permission_events.dart`). It adds missed prompts with their
+notification, drops ones answered elsewhere, and keeps auto-approve rules.
+Tests: `test/permission_sync_test.dart`,
+`services/host/test/permission_pending_test.dart`. Needs a Host restart and a
+new phone build.
+
 ### Changed Files: "+" did nothing on a deleted folder (2026-12-09)
 Kevin's case: `apps/mobile` was deleted, and git read its `pubspec.lock` as
 renamed to `apps/control_panel/pubspec.lock`. The Host's staged list used

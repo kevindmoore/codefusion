@@ -25,6 +25,12 @@ class ChangedFilesPanel extends StatefulWidget {
 
 class _ChangedFilesPanelState extends State<ChangedFilesPanel> {
   String _query = '';
+
+  /// One commit bar across the short and tall layouts below. Opening the
+  /// phone keyboard makes the panel short; without this key the bar was
+  /// rebuilt, its field lost focus, the keyboard closed, the panel grew
+  /// back, and typing a commit message was impossible.
+  final _commitBarKey = GlobalKey();
   late final MultiSplitViewController _splitController =
       MultiSplitViewController(
         // The change list gets most of the height; the staged list and
@@ -395,7 +401,10 @@ class _ChangedFilesPanelState extends State<ChangedFilesPanel> {
                                   height: stagedFiles.isNotEmpty ? 90 : 36,
                                   child: stagedTree,
                                 ),
-                                GitCommitBar(store: widget.store),
+                                GitCommitBar(
+                                  key: _commitBarKey,
+                                  store: widget.store,
+                                ),
                               ],
                             ),
                           );
@@ -405,7 +414,10 @@ class _ChangedFilesPanelState extends State<ChangedFilesPanel> {
                           children: [
                             ?header,
                             Expanded(child: stagedTree),
-                            GitCommitBar(store: widget.store),
+                            GitCommitBar(
+                              key: _commitBarKey,
+                              store: widget.store,
+                            ),
                           ],
                         );
                       },

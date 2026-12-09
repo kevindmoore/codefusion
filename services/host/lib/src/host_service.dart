@@ -356,6 +356,7 @@ class CodeFusionHostService {
       case HostMethods.gitCaptureBaseline:
       case HostMethods.gitGetChanges:
       case HostMethods.gitGetFileDiff:
+      case HostMethods.gitFileImages:
       case HostMethods.gitLog:
       case HostMethods.gitCreateWorktree:
       case HostMethods.gitRemoveWorktree:
@@ -406,6 +407,7 @@ class CodeFusionHostService {
         return turns.send(payload);
 
       case HostMethods.permissionRespond:
+      case HostMethods.permissionPending:
       case HostMethods.permissionRulesList:
       case HostMethods.permissionRulesDelete:
         return permissions.handle(method, payload);

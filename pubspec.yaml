@@ -140,13 +140,15 @@ flutter_launcher_icons:
     background_color: '#060B24'
     theme_color: '#060B24'
 
+# Images made from the app icon by tool/make_splash.sh: the icon's tile has
+# light corners, which showed as cut-out edges on the dark launch screen.
 flutter_native_splash:
   color: '#060B24'
-  image: 'assets/icon/app_icon.png'
+  image: 'assets/splash/splash.png'
   android: true
   ios: true
   web: true
   android_12:
-    image: 'assets/icon/app_icon.png'
+    image: 'assets/splash/splash_android12.png'
     color: '#060B24'
     icon_background_color: '#060B24'

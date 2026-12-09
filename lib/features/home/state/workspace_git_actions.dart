@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/settings/external_editor.dart';
 import 'package:core/core.dart';
@@ -169,6 +171,19 @@ extension WorkspaceGitActions on WorkspaceStore {
       );
       hunksByFile.value = {...hunksByFile.value, filePath: hunks};
     }
+  }
+
+  /// Both sides of a changed image, compared the same way as its text diff.
+  Future<({Uint8List? before, Uint8List? after, bool tooLarge})?>
+  changedFileImages(String filePath) async {
+    final baseline = activeBaseline.value;
+    if (baseline == null || !client.isConnected) return null;
+    return client.getFileImages(
+      baseline.executionDir,
+      baseline.baseSha,
+      filePath,
+      mode: comparisonMode.value.name,
+    );
   }
 
   void toggleFileReviewed(String filePath) {

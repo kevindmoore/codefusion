@@ -133,6 +133,8 @@ class HostPermissionHandler {
           answers: answers,
         );
         return {'requestId': reqId, 'approved': approved};
+      case HostMethods.permissionPending:
+        return {'requests': broker.shown};
       case HostMethods.permissionRulesList:
         return {
           'protected': await store.protectedRules(),

@@ -175,7 +175,7 @@ class AgentTurnReporter {
     PermissionSuggestion suggestion,
   ) async {
     await setStatus(convId, ConversationStatus.waitingForPermission);
-    emitEvent(HostMethods.eventPermissionRequested, {
+    final response = await _shown(reqId, {
       'requestId': reqId,
       'conversationId': convId,
       'toolName': toolName,
@@ -184,8 +184,7 @@ class AgentTurnReporter {
       'broadRule': suggestion.broad,
       'segmentRules': suggestion.segmentRules,
       'alreadyAllowed': suggestion.alreadyAllowed,
-    });
-    final response = await permissions.broker.requestApproval(reqId);
+    }, () => permissions.broker.requestApproval(reqId));
     emitEvent(HostMethods.eventPermissionResolved, {
       'requestId': reqId,
       'conversationId': convId,
@@ -203,18 +202,33 @@ class AgentTurnReporter {
     String desc,
   ) async {
     await setStatus(convId, ConversationStatus.waitingForPermission);
-    emitEvent(HostMethods.eventPermissionRequested, {
+    final answers = await _shown(reqId, {
       'requestId': reqId,
       'conversationId': convId,
       'toolName': toolName,
       'description': desc,
-    });
-    final answers = await permissions.broker.requestAnswers(reqId);
+    }, () => permissions.broker.requestAnswers(reqId));
     emitEvent(HostMethods.eventPermissionResolved, {
       'requestId': reqId,
       'conversationId': convId,
     });
     await setStatus(convId, ConversationStatus.working);
     return answers;
+  }
+
+  /// Sends the prompt and keeps it listed for `permission.pending` until
+  /// [wait] ends, however it ends (answer, Stop, Host shutdown).
+  Future<T> _shown<T>(
+    String reqId,
+    Map<String, Object?> payload,
+    Future<T> Function() wait,
+  ) async {
+    permissions.broker.show(reqId, payload);
+    try {
+      emitEvent(HostMethods.eventPermissionRequested, payload);
+      return await wait();
+    } finally {
+      permissions.broker.hide(reqId);
+    }
   }
 }

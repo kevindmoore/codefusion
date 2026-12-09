@@ -223,5 +223,15 @@ class FakeHostClient extends HostClient {
   Future<Map<String, Object?>> request(
     String method, [
     Map<String, Object?> payload = const {},
-  ]) async => const {};
+  ]) async => switch (method) {
+    HostMethods.permissionPending => {'requests': openPermissions},
+    HostMethods.gitFileImages => fileImages,
+    _ => const {},
+  };
+
+  /// The answer to `git.fileImages`: base64 `before`/`after`, `tooLarge`.
+  Map<String, Object?> fileImages = const {};
+
+  /// Prompts the Host has open, for `permission.pending`.
+  List<Map<String, Object?>> openPermissions = [];
 }

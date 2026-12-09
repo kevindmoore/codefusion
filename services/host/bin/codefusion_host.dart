@@ -18,7 +18,11 @@ Future<void> main(List<String> args) async {
   // shell's PATH so provider CLIs, git and flutter are found.
   await LoginShellEnv.relaunchIfNeeded(args);
   final home = Platform.environment['HOME'] ?? '.';
-  final dataDir = Directory('$home/.codefusion');
+  // CODEFUSION_DATA_DIR lets a second (test) Host keep its own database
+  // while still running the provider CLIs as this user.
+  final dataDir = Directory(
+    Platform.environment['CODEFUSION_DATA_DIR'] ?? '$home/.codefusion',
+  );
   if (!dataDir.existsSync()) dataDir.createSync(recursive: true);
   final logPath =
       Platform.environment['CODEFUSION_HOST_LOG'] ?? '${dataDir.path}/host.log';

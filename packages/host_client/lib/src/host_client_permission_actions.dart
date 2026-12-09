@@ -21,6 +21,16 @@ extension HostClientPermissionActions on HostClient {
     );
   }
 
+  /// The prompts waiting for the user right now, as `permission.requested`
+  /// payloads. An older Host without the method has none to give.
+  Future<List<Map<String, Object?>>> pendingPermissionRequests() async {
+    final res = await request(HostMethods.permissionPending);
+    return [
+      for (final r in (res['requests'] as List?) ?? const [])
+        if (r is Map) r.cast<String, Object?>(),
+    ];
+  }
+
   Future<bool> deletePermissionRule(String id) async {
     final res = await request(HostMethods.permissionRulesDelete, {'id': id});
     return res['deleted'] == true;
