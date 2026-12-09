@@ -8,7 +8,9 @@ on:
 
 jobs:
   dart-packages:
-    runs-on: macos-latest
+    # Linux: nothing here needs macOS, and hosted macOS runners were often
+    # never assigned (jobs cancelled after ~20 min in the queue).
+    runs-on: ubuntu-latest
     strategy:
       matrix:
         package:
@@ -44,7 +46,7 @@ jobs:
           fi
 
   flutter-apps:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: subosito/flutter-action@v2
