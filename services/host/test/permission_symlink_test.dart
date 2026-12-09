@@ -18,11 +18,13 @@ void main() {
   late String secrets;
 
   setUp(() {
-    // Resolved, so the test does not depend on /var -> /private/var.
+    // Resolved, so the test does not depend on /var -> /private/var. Not
+    // under the system temp: on Linux that is /tmp, which redirects may
+    // write to freely, so the "secrets" folder would count as safe.
+    final base = Directory('${Directory.current.path}/.dart_tool')
+      ..createSync(recursive: true);
     tmp = Directory(
-      Directory.systemTemp
-          .createTempSync('cf_symlink_')
-          .resolveSymbolicLinksSync(),
+      base.createTempSync('cf_symlink_').resolveSymbolicLinksSync(),
     );
     project = '${tmp.path}/project';
     secrets = '${tmp.path}/home/.ssh';

@@ -248,7 +248,10 @@ void main() {
           workingDirectory: Directory.systemTemp.path,
           ask: (s) async {
             asked++;
-            expect(s.broad, 'Bash(python3 -c *)');
+            // A made-up program: the handler also reads the user's own
+            // ~/.claude settings, and a real one (python3) can match a rule
+            // there, which changed this answer from machine to machine.
+            expect(s.broad, 'Bash(cf_fake_tool *)');
             return (
               approved: true,
               remember: PermissionRemember.broad,
@@ -257,11 +260,11 @@ void main() {
           },
         );
 
-        expect(await decide('python3 -c "print(1)"'), isTrue);
-        expect(await decide('python3 -c "print(2)"'), isTrue);
+        expect(await decide('cf_fake_tool -c "print(1)"'), isTrue);
+        expect(await decide('cf_fake_tool -c "print(2)"'), isTrue);
         expect(asked, 1);
         final saved = await handler.store.allRules();
-        expect(saved.single.pattern, 'Bash(python3 -c *)');
+        expect(saved.single.pattern, 'Bash(cf_fake_tool *)');
         expect(saved.single.projectId, 'p1');
       },
     );

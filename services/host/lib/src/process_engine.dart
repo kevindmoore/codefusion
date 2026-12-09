@@ -98,6 +98,8 @@ class ManagedProcessHandle {
   }
 
   void _attach() {
+    final outDone = Completer<void>();
+    final errDone = Completer<void>();
     _process.stdout
         .transform(utf8.decoder)
         .transform(const LineSplitter())
@@ -110,11 +112,11 @@ class ManagedProcessHandle {
           for (final l in session.handleLine(line)) {
             log(l.text, isError: l.isError);
           }
-        });
+        }, onDone: outDone.complete);
     _process.stderr
         .transform(utf8.decoder)
         .transform(const LineSplitter())
-        .listen((line) => log(line, isError: true));
+        .listen((line) => log(line, isError: true), onDone: errDone.complete);
 
     Timer? timer;
     if (config.timeoutSeconds != null) {
@@ -127,8 +129,15 @@ class ManagedProcessHandle {
       });
     }
 
-    _process.exitCode.then((code) {
+    _process.exitCode.then((code) async {
       timer?.cancel();
+      // The exit can be seen before the last output lines are read; wait
+      // for both pipes so "completed" comes after all of the output. A
+      // child that keeps a pipe open must not hold the status up for long.
+      await Future.wait([
+        outDone.future,
+        errDone.future,
+      ]).timeout(const Duration(seconds: 2), onTimeout: () => const []);
       flutter?.close();
       if (pidFilePath != null) {
         try {
