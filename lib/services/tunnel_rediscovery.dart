@@ -18,13 +18,20 @@ class TunnelRediscovery {
     HostClient client,
     HostEndpointService endpoints, {
     TunnelAddressFinder Function(String accessToken)? finder,
+    void Function(bool searching)? onSearching,
   }) {
     final makeFinder =
         finder ?? (token) => TunnelAddressFinder(accessToken: token);
     client.discoverUri = () async {
       final token = client.accessToken?.trim();
       if (token == null || token.isEmpty) return null;
-      return makeFinder(token).find();
+      // Tells the app so it can say why reconnecting takes a while.
+      onSearching?.call(true);
+      try {
+        return await makeFinder(token).find();
+      } finally {
+        onSearching?.call(false);
+      }
     };
     client.onDiscovered = (found) {
       final next = withTunnel(client.alternateUris, found);

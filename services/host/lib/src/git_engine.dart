@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:codefusion_host/src/unified_diff_parser.dart' as diff_parser;
 import 'package:core/core.dart';
 
 class GitEngine {
@@ -331,71 +332,40 @@ class GitEngine {
     return const [];
   }
 
-  static List<DiffHunk> parseUnifiedDiff(String rawDiff) {
-    final hunks = <DiffHunk>[];
-    final headerRegex = RegExp(
-      r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$',
-    );
-    DiffHunk? current;
-    var lines = <DiffLine>[];
-    var oldLine = 0;
-    var newLine = 0;
-
-    for (final raw in rawDiff.split('\n')) {
-      final m = headerRegex.firstMatch(raw);
-      if (m != null) {
-        if (current != null) hunks.add(current.copyWith(lines: lines));
-        final oldStart = int.parse(m.group(1)!);
-        final oldCount = int.tryParse(m.group(2) ?? '1') ?? 1;
-        final newStart = int.parse(m.group(3)!);
-        final newCount = int.tryParse(m.group(4) ?? '1') ?? 1;
-        oldLine = oldStart;
-        newLine = newStart;
-        lines = [];
-        current = DiffHunk(
-          header: raw,
-          oldStart: oldStart,
-          oldCount: oldCount,
-          newStart: newStart,
-          newCount: newCount,
-        );
-        continue;
-      }
-      if (current == null) continue;
-      if (raw.startsWith('+') && !raw.startsWith('+++')) {
-        lines.add(
-          DiffLine(
-            kind: DiffLineKind.add,
-            content: raw.substring(1),
-            newLineNumber: newLine++,
-          ),
-        );
-      } else if (raw.startsWith('-') && !raw.startsWith('---')) {
-        lines.add(
-          DiffLine(
-            kind: DiffLineKind.delete,
-            content: raw.substring(1),
-            oldLineNumber: oldLine++,
-          ),
-        );
-      } else if (raw.startsWith(' ')) {
-        lines.add(
-          DiffLine(
-            kind: DiffLineKind.context,
-            content: raw.substring(1),
-            oldLineNumber: oldLine++,
-            newLineNumber: newLine++,
-          ),
-        );
-      }
-    }
-    if (current != null) hunks.add(current.copyWith(lines: lines));
-    return hunks;
-  }
+  static List<DiffHunk> parseUnifiedDiff(String rawDiff) =>
+      diff_parser.parseUnifiedDiff(rawDiff);
 
   Future<void> stageFiles(String dir, List<String> paths) async {
-    final args = paths.isEmpty ? ['add', '-A'] : ['add', '--', ...paths];
-    final res = await _git(dir, args);
+    if (paths.isEmpty) return _add(dir, const ['-A']);
+    // git refuses the whole `add` when any path is gone from both the disk
+    // and the index (a deletion already staged), so one such path in a
+    // folder kept the rest from staging. Those have nothing left to stage.
+    final known = await _git(dir, [
+      'ls-files',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+      '-z',
+      '--',
+      ...paths,
+    ]);
+    if (known.exitCode != 0) {
+      throw StateError('git ls-files failed: ${known.stderr}');
+    }
+    final listed = (known.stdout as String).split('\x00');
+    final stageable = [
+      for (final p in paths)
+        if (listed.any((l) => l == p || l.startsWith('$p/')) ||
+            FileSystemEntity.typeSync('$dir/$p') !=
+                FileSystemEntityType.notFound)
+          p,
+    ];
+    if (stageable.isEmpty) return;
+    await _add(dir, ['--', ...stageable]);
+  }
+
+  Future<void> _add(String dir, List<String> rest) async {
+    final res = await _git(dir, ['add', ...rest]);
     if (res.exitCode != 0) {
       throw StateError('git add failed: ${res.stderr}');
     }
@@ -418,7 +388,16 @@ class GitEngine {
   }
 
   Future<List<String>> listStagedPaths(String dir) async {
-    final res = await _git(dir, ['diff', '--cached', '--name-only']);
+    // --no-renames, as in getChangedFiles: a staged rename's old path is a
+    // staged deletion. With rename detection only the new path came back,
+    // so the old one stayed in the change list with a Stage button that
+    // could do nothing.
+    final res = await _git(dir, [
+      'diff',
+      '--cached',
+      '--name-only',
+      '--no-renames',
+    ]);
     if (res.exitCode != 0) return const [];
     return (res.stdout as String)
         .split('\n')
@@ -476,5 +455,32 @@ class GitEngine {
     }
     final sha = await _git(dir, ['rev-parse', '--short', 'HEAD']);
     return (sha.stdout as String).trim();
+  }
+
+  Future<String> push(String dir) async {
+    var args = const ['push'];
+    final upstream = await _git(dir, ['rev-parse', '--abbrev-ref', '@{u}']);
+    if (upstream.exitCode != 0) {
+      final branchRes = await _git(dir, ['symbolic-ref', '--short', 'HEAD']);
+      final branch = branchRes.exitCode == 0
+          ? (branchRes.stdout as String).trim()
+          : '';
+      final remotes = ((await _git(dir, ['remote'])).stdout as String)
+          .split('\n')
+          .map((r) => r.trim())
+          .where((r) => r.isNotEmpty)
+          .toList();
+      if (branch.isNotEmpty && remotes.isNotEmpty) {
+        final remote = remotes.contains('origin') ? 'origin' : remotes.first;
+        args = ['push', '-u', remote, branch];
+      }
+    }
+    final res = await _git(dir, args);
+    final out = (res.stdout as String).trim();
+    final err = (res.stderr as String).trim();
+    if (res.exitCode != 0) {
+      throw StateError('git push failed: ${err.isNotEmpty ? err : out}');
+    }
+    return out.isNotEmpty ? out : err;
   }
 }

@@ -30,6 +30,23 @@ class HostProjectHandler {
           payload['rootPath'] as String,
         );
         final now = DateTime.now().toUtc();
+        // Opening a folder that is already a project returns that project
+        // (un-archiving it) instead of inserting a second row, which the
+        // unique root_path constraint would reject.
+        final existing = (await db.listProjects())
+            .where((e) => e.rootPath == rootPath)
+            .firstOrNull;
+        if (existing != null) {
+          var reopened = existing;
+          if (existing.isArchived) {
+            reopened = existing.copyWith(isArchived: false, updatedAt: now);
+            await db.upsertProject(reopened);
+          }
+          emitEvent(HostMethods.eventProjectUpdated, {
+            'project': reopened.toJson(),
+          });
+          return {'project': reopened.toJson()};
+        }
         final project = Project(
           id: nextId('proj'),
           name: (payload['name'] as String?) ?? p.basename(rootPath),

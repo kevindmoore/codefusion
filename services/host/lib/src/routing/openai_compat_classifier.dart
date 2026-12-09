@@ -1,23 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:codefusion_host/src/routing/router_prompt.dart';
 import 'package:codefusion_host/src/routing/router_unavailable.dart';
-import 'package:codefusion_host/src/routing/routing_table.dart';
 import 'package:core/core.dart';
 import 'package:dio/dio.dart';
 
-/// What the router model said about one request.
-typedef Classification = ({
-  String kind,
-  int tier,
-  double confidence,
-  String reason,
-});
+export 'package:codefusion_host/src/routing/router_prompt.dart'
+    show Classification;
 
 /// Asks any OpenAI-compatible server (LM Studio, Ollama `/v1`, llama.cpp,
 /// vLLM, ...) to classify a request. No vendor-specific code paths.
 ///
-/// The prompt and schema are the ones measured in `research/router_spike`.
+/// The prompt and schema are [RouterPrompt]'s, shared with the Claude CLI
+/// router and measured in `research/router_spike`.
 class OpenAiCompatClassifier {
   OpenAiCompatClassifier({Dio? dio}) : _dio = dio ?? Dio();
 
@@ -26,58 +22,12 @@ class OpenAiCompatClassifier {
   /// Endpoints that rejected `response_format`; later calls skip it.
   final Set<String> _noSchema = {};
 
-  static const systemPrompt = '''
-You route coding-assistant requests by the kind of work and how much work they
-need. Judge the work implied, not how long or emphatic the message is.
-
-Kinds:
-question = asks about the code or project; no change requested. A question
-    asking for options, trade-offs, advice or how to approach something is
-    design, not question.
-mechanical = a change fully specified by the request (typo, rename, label,
-    setting value).
-build = implement, extend, refactor or migrate code, UI or tests.
-debug = find and fix the cause of a bug, crash, slowness or flaky behavior,
-    including "why is X happening" about a defect.
-design = architecture, redesign, system design, planning or review where the
-    approach itself must be decided.
-
-Tiers:
-1 = a short factual question answered by reading one or two files, or a
-    trivial edit in one spot (typo, rename, label).
-2 = routine change in one area (small feature, focused bug fix, one test), or
-    a question that needs reading across several files.
-3 = multi-file change, debugging an unclear cause, or a feature touching
-    several layers.
-4 = broad refactor, architecture or design change, migration across the whole
-    codebase, or security-critical work.
-
-Use the project size: the same request is more work in a larger codebase.
-A short reply, an attachment (a path starting with @/) or "here is the
-screenshot" continues the earlier work: judge it by the earlier request shown
-under "Earlier request", not by its own length.
-Reply with JSON only:
-{"kind": "<kind>", "tier": 1-4, "confidence": 0-1, "reason": "<= 10 words"}.''';
-
   static const _schema = {
     'type': 'json_schema',
     'json_schema': {
       'name': 'route',
       'strict': true,
-      'schema': {
-        'type': 'object',
-        'properties': {
-          'kind': {'type': 'string', 'enum': RoutingTable.kinds},
-          'tier': {
-            'type': 'integer',
-            'enum': [1, 2, 3, 4],
-          },
-          'confidence': {'type': 'number'},
-          'reason': {'type': 'string', 'maxLength': 60},
-        },
-        'required': ['kind', 'tier', 'confidence', 'reason'],
-        'additionalProperties': false,
-      },
+      'schema': RouterPrompt.schema,
     },
   };
 
@@ -150,13 +100,14 @@ Reply with JSON only:
       'temperature': 0,
       'max_tokens': 120,
       'messages': [
-        {'role': 'system', 'content': systemPrompt},
+        {'role': 'system', 'content': RouterPrompt.systemPrompt},
         {
           'role': 'user',
-          'content':
-              '${trackedFiles == null ? '' : 'Project: $trackedFiles tracked files.\n'}'
-              '${earlierRequest == null ? '' : 'Earlier request: $earlierRequest\n'}'
-              'Request: $prompt',
+          'content': RouterPrompt.userMessage(
+            prompt,
+            trackedFiles: trackedFiles,
+            earlierRequest: earlierRequest,
+          ),
         },
       ],
       if (!_noSchema.contains(base)) 'response_format': _schema,
@@ -230,24 +181,7 @@ Reply with JSON only:
     } catch (_) {
       throw RouterUnavailable('router returned invalid JSON');
     }
-    final kind = parsed['kind'];
-    final tier = parsed['tier'];
-    if (kind is! String || !RoutingTable.kinds.contains(kind)) {
-      throw RouterUnavailable('router returned an unknown kind');
-    }
-    if (tier is! int || tier < 1 || tier > 4) {
-      throw RouterUnavailable('router returned an invalid tier');
-    }
-    final conf = parsed['confidence'];
-    final reason = parsed['reason'];
-    return (
-      kind: kind,
-      tier: tier,
-      confidence: conf is num ? conf.toDouble().clamp(0.0, 1.0) : 0.5,
-      reason: reason is String
-          ? (reason.length > 80 ? reason.substring(0, 80) : reason)
-          : '',
-    );
+    return RouterPrompt.fromAnswer(parsed);
   }
 
   static String _describe(DioException e) => switch (e.type) {

@@ -132,7 +132,13 @@ class CodexAdapter implements AiProviderAdapter {
           AgentEvent(
             conversationId: request.conversationId,
             kind: cancelled ? AgentEventKind.cancelled : AgentEventKind.failed,
-            errorMessage: cancelled ? null : e.toString(),
+            errorMessage: cancelled
+                ? null
+                : ProviderEnvironment.startFailure(
+                    e,
+                    executablePath,
+                    environment,
+                  ),
           ),
         );
         await controller.close();

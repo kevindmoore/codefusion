@@ -7,6 +7,7 @@ import 'package:codefusion_host/src/git_engine.dart';
 import 'package:codefusion_host/src/host_attachment_handler.dart';
 import 'package:codefusion_host/src/host_connection_gate.dart';
 import 'package:codefusion_host/src/host_conversation_handler.dart';
+import 'package:codefusion_host/src/host_event_forwarder.dart';
 import 'package:codefusion_host/src/host_event_log.dart';
 import 'package:codefusion_host/src/host_git_handler.dart';
 import 'package:codefusion_host/src/host_intelligence_handler.dart';
@@ -16,7 +17,6 @@ import 'package:codefusion_host/src/host_pairing_handler.dart';
 import 'package:codefusion_host/src/host_path_policy.dart';
 import 'package:codefusion_host/src/host_project_handler.dart';
 import 'package:codefusion_host/src/host_provider_handler.dart';
-import 'package:codefusion_host/src/log_redactor.dart';
 import 'package:codefusion_host/src/model_discovery_service.dart';
 import 'package:codefusion_host/src/module_registry.dart';
 import 'package:codefusion_host/src/runners/host_runner_handler.dart';
@@ -182,64 +182,55 @@ class CodeFusionHostService {
   final instanceId = '$pid-${DateTime.now().microsecondsSinceEpoch}';
   int _idCounter = 0;
 
-  late final StreamSubscription<ProcessLogEvent> _logSub;
-  late final StreamSubscription<(String, ProcessStatus)> _statusSub;
-  late final StreamSubscription<(String, String)> _terminalOutputSub;
-  late final StreamSubscription<(String, int)> _terminalExitSub;
+  late final _forwarder = HostEventForwarder(
+    processEngine: processEngine,
+    terminalManager: terminalManager,
+    emitEvent: _emitEvent,
+  );
 
   int get port => _server!.port;
 
   Future<void> start({int port = 0}) async {
-    await StaleTurnRecovery(db, log).run();
-    _logSub = processEngine.logs.listen((event) {
-      final redacted = event.copyWith(line: LogRedactor.redact(event.line));
-      _emitEvent(HostMethods.eventRunnerLog, redacted.toJson());
-    });
-    _statusSub = processEngine.statusChanges.listen((entry) {
-      _emitEvent(HostMethods.eventRunnerStatus, {
-        'runnerId': entry.$1,
-        'status': entry.$2.name,
-      });
-    });
-    // Terminal output is not replayed by `events.resume`: it would crowd out
-    // other events, and a reconnecting app redraws from `terminal.list`.
-    _terminalOutputSub = terminalManager.output.listen((entry) {
-      _emitEvent(HostMethods.eventTerminalOutput, {
-        'terminalId': entry.$1,
-        'data': entry.$2,
-      }, resumable: false);
-    });
-    _terminalExitSub = terminalManager.exits.listen((entry) {
-      _emitEvent(HostMethods.eventTerminalExit, {
-        'terminalId': entry.$1,
-        'exitCode': entry.$2,
-      });
-    });
+    // Bind the port before touching shared state (DB recovery, attachment
+    // pruning, event forwarding): if another Host already owns the port,
+    // this throws SocketException without marking the running Host's active
+    // conversations as interrupted.
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
+    try {
+      await StaleTurnRecovery(db, log).run();
+      // Old and oversized attachments go in the background.
+      unawaited(
+        attachments.prune().catchError(
+          (Object e) => log.error('attachments', 'prune', error: e),
+        ),
+      );
+      _forwarder.start();
 
-    final wsHandler = webSocketHandler(
-      (WebSocketChannel channel, String? _) => attachClient(channel),
-    );
+      final wsHandler = webSocketHandler(
+        (WebSocketChannel channel, String? _) => attachClient(channel),
+      );
 
-    final cascade = Cascade()
-        .add((Request req) {
-          if (req.url.path == 'health') {
-            return Response.ok(
-              jsonEncode({
-                'status': 'ok',
-                'protocol': HostMethods.protocolVersion,
-              }),
-              headers: {'content-type': 'application/json'},
-            );
-          }
-          return Response.notFound('Not found');
-        })
-        .add(wsHandler);
+      final cascade = Cascade()
+          .add((Request req) {
+            if (req.url.path == 'health') {
+              return Response.ok(
+                jsonEncode({
+                  'status': 'ok',
+                  'protocol': HostMethods.protocolVersion,
+                }),
+                headers: {'content-type': 'application/json'},
+              );
+            }
+            return Response.notFound('Not found');
+          })
+          .add(wsHandler);
 
-    _server = await shelf_io.serve(
-      cascade.handler,
-      InternetAddress.loopbackIPv4,
-      port,
-    );
+      shelf_io.serveRequests(server, cascade.handler);
+      _server = server;
+    } catch (_) {
+      await server.close(force: true);
+      rethrow;
+    }
 
     _remote = HostRemoteHandler(
       identity: await HostIdentity.loadOrCreate(identityFile),
@@ -305,19 +296,22 @@ class CodeFusionHostService {
     }
     if (!allowed) return;
 
+    void reply(HostEnvelopeType type, Map<String, Object?> payload) =>
+        channel.sink.add(
+          jsonEncode(
+            HostEnvelope(
+              type: type,
+              method: req.method,
+              requestId: req.requestId,
+              payload: payload,
+            ).toJson(),
+          ),
+        );
+
     if (req.method == HostMethods.eventsResume) {
       final afterSeq = (req.payload['afterSeq'] as int?) ?? 0;
       final missed = _events.since(afterSeq);
-      channel.sink.add(
-        jsonEncode(
-          HostEnvelope(
-            type: HostEnvelopeType.response,
-            method: req.method,
-            requestId: req.requestId,
-            payload: {'replayed': missed.length},
-          ).toJson(),
-        ),
-      );
+      reply(HostEnvelopeType.response, {'replayed': missed.length});
       for (final ev in missed) {
         channel.sink.add(jsonEncode(ev.toJson()));
       }
@@ -326,28 +320,10 @@ class CodeFusionHostService {
 
     try {
       final payload = await _dispatch(req.method, req.payload);
-      channel.sink.add(
-        jsonEncode(
-          HostEnvelope(
-            type: HostEnvelopeType.response,
-            method: req.method,
-            requestId: req.requestId,
-            payload: payload,
-          ).toJson(),
-        ),
-      );
+      reply(HostEnvelopeType.response, payload);
     } catch (e, st) {
       log.error('request', req.method, error: e, stack: st);
-      channel.sink.add(
-        jsonEncode(
-          HostEnvelope(
-            type: HostEnvelopeType.error,
-            method: req.method,
-            requestId: req.requestId,
-            payload: {'message': e.toString()},
-          ).toJson(),
-        ),
-      );
+      reply(HostEnvelopeType.error, {'message': e.toString()});
     }
   }
 
@@ -388,8 +364,11 @@ class CodeFusionHostService {
       case HostMethods.gitStageHunk:
       case HostMethods.gitStagedFiles:
       case HostMethods.gitCommit:
+      case HostMethods.gitPush:
       case HostMethods.fsList:
       case HostMethods.fsRead:
+      case HostMethods.fsReadText:
+      case HostMethods.fsWriteText:
         return HostGitHandler(
           gitEngine: gitEngine,
           pathPolicy: pathPolicy,
@@ -405,6 +384,11 @@ class CodeFusionHostService {
           nextId: _nextId,
           turnFiles: _turnFiles,
           cancelTurn: turns.cancelTurn,
+          deleteAttachments: (id) => attachments
+              .deleteConversation(id)
+              .catchError(
+                (Object e) => log.error('attachments', 'delete', error: e),
+              ),
         ).handle(method, payload);
 
       case _ when HostProviderHandler.methods.contains(method):
@@ -461,6 +445,8 @@ class CodeFusionHostService {
       case HostMethods.routerLocalModels:
       case HostMethods.routerTest:
         return routing.handle(method, payload);
+      case HostMethods.routerStatus:
+        return routing.status(turns.availability.isAvailable);
 
       case _ when HostRemoteHandler.methods.contains(method):
         return remote.handle(method, payload);
@@ -491,10 +477,7 @@ class CodeFusionHostService {
   }
 
   Future<void> stop() async {
-    await _logSub.cancel();
-    await _statusSub.cancel();
-    await _terminalOutputSub.cancel();
-    await _terminalExitSub.cancel();
+    await _forwarder.cancel();
     await terminalManager.dispose();
     await processEngine.dispose();
     await _remote?.stop();

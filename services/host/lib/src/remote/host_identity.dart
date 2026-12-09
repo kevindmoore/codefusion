@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:connectivity/connectivity.dart';
 
@@ -8,12 +7,13 @@ import 'package:connectivity/connectivity.dart';
 ///
 /// [key] is the static key of the Noise handshake: its public half goes in
 /// the Connect phone QR code, so a phone can tell the real Host from anything
-/// in between. [hostId] names this Host on a relay.
+/// in between. [hostId] names this Host on a relay; it is derived from the
+/// public key, so only the holder of [key] can register it there.
 ///
 /// Stored owner-only (`0600`) in `~/.codefusion/host_identity.json`.
 /// Deleting the file makes a new identity, so every phone must scan again.
 class HostIdentity {
-  HostIdentity._(this.key, this.hostId);
+  HostIdentity._(this.key) : hostId = RelayHostProof.hostIdFor(key.publicKey);
 
   final NoiseKeyPair key;
   final String hostId;
@@ -31,13 +31,9 @@ class HostIdentity {
         final secret = base64Url.decode(
           base64Url.normalize(json['secretKey'] as String),
         );
-        final hostId = json['hostId'] as String;
-        if (_validId.hasMatch(hostId)) {
-          return HostIdentity._(
-            await NoiseKeyPair.fromSecretKey(secret),
-            hostId,
-          );
-        }
+        // Older files also hold a random `hostId`; the id now comes from the
+        // key, so a relay can check it (phones using a relay scan again).
+        return HostIdentity._(await NoiseKeyPair.fromSecretKey(secret));
       } catch (_) {
         // Unreadable: fall through and refuse to overwrite it silently.
       }
@@ -48,16 +44,9 @@ class HostIdentity {
       );
     }
 
-    final identity = HostIdentity._(await NoiseKeyPair.generate(), _newId());
+    final identity = HostIdentity._(await NoiseKeyPair.generate());
     if (file != null) await identity._save(file);
     return identity;
-  }
-
-  static final _validId = RegExp(r'^[A-Za-z0-9_-]{22}$');
-
-  static String _newId() {
-    final rng = Random.secure();
-    return _b64(List<int>.generate(16, (_) => rng.nextInt(256)));
   }
 
   static String _b64(List<int> bytes) =>

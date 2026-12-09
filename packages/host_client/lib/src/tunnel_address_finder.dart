@@ -16,7 +16,12 @@ class TunnelAddressFinder {
   /// The newest address the Host posted, or `null` when there is none that
   /// opens with [accessToken].
   Future<Uri?> find() async {
-    final posts = await board.messages(TunnelBeacon.topic(accessToken));
+    // Only posts that open with the token are collected: anyone can post
+    // to the topic, and junk must not crowd out the Host's address.
+    final posts = await board.messages(
+      TunnelBeacon.topic(accessToken),
+      keep: (post) => TunnelBeacon.open(post, accessToken) != null,
+    );
     ({Uri address, DateTime publishedAt})? newest;
     for (final post in posts) {
       final opened = TunnelBeacon.open(post, accessToken);

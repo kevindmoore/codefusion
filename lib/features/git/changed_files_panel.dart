@@ -1,4 +1,6 @@
 import 'package:codefusion/app/app_theme.dart';
+import 'package:codefusion/app/platform_info.dart';
+import 'package:codefusion/features/files/file_editor_dialog.dart';
 import 'package:codefusion/features/git/git_commit_bar.dart';
 import 'package:codefusion/features/git/git_file_tree_list.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
@@ -155,7 +157,8 @@ class _ChangedFilesPanelState extends State<ChangedFilesPanel> {
                       IconButton(
                         tooltip: 'Stage All',
                         icon: const Icon(Icons.playlist_add, size: 18),
-                        onPressed: () => widget.store.stageFiles(const []),
+                        onPressed: () =>
+                            _git(() => widget.store.stageFiles(const [])),
                       ),
                       IconButton(
                         tooltip: 'Stage All with Comment',
@@ -262,8 +265,13 @@ class _ChangedFilesPanelState extends State<ChangedFilesPanel> {
                           widget.onFileSelected();
                         },
                         onToggleStage: (paths) =>
-                            widget.store.stageFiles(paths),
+                            _git(() => widget.store.stageFiles(paths)),
                         onStageWithComment: _stageWithComment,
+                        onEditFile: _editFile,
+                        onOpenExternal: PlatformInfo.isMobile
+                            ? null
+                            : widget.store.openInExternalEditor,
+                        externalEditorName: widget.store.externalEditorName,
                       );
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -278,7 +286,14 @@ class _ChangedFilesPanelState extends State<ChangedFilesPanel> {
                               ),
                             ),
                           ),
-                          Expanded(child: tree),
+                          Expanded(
+                            child: RefreshIndicator(
+                              onRefresh: () => widget.store.refreshChangedFiles(
+                                forceBaseline: true,
+                              ),
+                              child: tree,
+                            ),
+                          ),
                         ],
                       );
                     },
@@ -335,7 +350,12 @@ class _ChangedFilesPanelState extends State<ChangedFilesPanel> {
                               widget.onFileSelected();
                             },
                             onToggleStage: (paths) =>
-                                widget.store.unstageFiles(paths),
+                                _git(() => widget.store.unstageFiles(paths)),
+                            onEditFile: _editFile,
+                            onOpenExternal: PlatformInfo.isMobile
+                                ? null
+                                : widget.store.openInExternalEditor,
+                            externalEditorName: widget.store.externalEditorName,
                           )
                         : const Center(
                             child: Text(
@@ -400,6 +420,9 @@ class _ChangedFilesPanelState extends State<ChangedFilesPanel> {
     );
   }
 
+  Future<void> _editFile(String path) =>
+      showFileEditor(context, widget.store, path);
+
   Future<void> _stageWithComment(List<String> paths) async {
     final label = paths.isEmpty
         ? 'Stage All with Comment'
@@ -411,7 +434,20 @@ class _ChangedFilesPanelState extends State<ChangedFilesPanel> {
       builder: (ctx) => _StageCommentDialog(title: label),
     );
     if (comment != null) {
-      await widget.store.stageFiles(paths, comment: comment);
+      await _git(() => widget.store.stageFiles(paths, comment: comment));
+    }
+  }
+
+  /// Runs a stage or unstage, saying so when git refuses instead of the
+  /// button silently doing nothing.
+  Future<void> _git(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('Git: ${'$e'.replaceFirst('Bad state: ', '')}')),
+      );
     }
   }
 }

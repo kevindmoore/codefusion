@@ -10,14 +10,22 @@ import 'package:codefusion_host/src/log_redactor.dart';
 /// keeps the file bounded across restarts. Logging never throws; a failure
 /// to write is reported on stderr once.
 class HostLog {
-  HostLog(String? path, {this.maxBytes = 5 * 1024 * 1024})
-    : _file = (path == null || path.isEmpty) ? null : File(path);
+  HostLog(
+    String? path, {
+    this.maxBytes = 5 * 1024 * 1024,
+    this.checkEvery = 200,
+  }) : _file = (path == null || path.isEmpty) ? null : File(path);
 
   /// A log that writes nowhere (tests, or no log path configured).
-  HostLog.none() : _file = null, maxBytes = 0;
+  HostLog.none() : _file = null, maxBytes = 0, checkEvery = 0;
 
   final File? _file;
   final int maxBytes;
+
+  /// A long-running Host checks the size every [checkEvery] lines (one
+  /// `stat`), so the log stays bounded between restarts too.
+  final int checkEvery;
+  int _writes = 0;
   bool _warned = false;
 
   String? get path => _file?.path;
@@ -51,6 +59,7 @@ class HostLog {
     if (f == null) return;
     final ts = DateTime.now().toUtc().toIso8601String();
     final text = LogRedactor.redact(message.replaceAll('\r', ''));
+    if (checkEvery > 0 && ++_writes % checkEvery == 0) rotateIfLarge();
     try {
       _secure(f);
       f.writeAsStringSync(
@@ -79,13 +88,20 @@ class HostLog {
     }
   }
 
-  /// Moves a log past [maxBytes] to `<path>.1`. Call once at Host start,
-  /// before anything (including a launcher's output redirect) writes to it.
+  /// Moves a log past [maxBytes] to `<path>.1` (replacing an older one).
+  /// Called at Host start, before anything (including a launcher's output
+  /// redirect) writes to it, and every [checkEvery] lines after that. A
+  /// launcher's redirect keeps writing to the moved file until the Host
+  /// restarts.
   void rotateIfLarge() {
     final f = _file;
     try {
       if (f == null || maxBytes <= 0 || !f.existsSync()) return;
-      if (f.lengthSync() >= maxBytes) f.renameSync('${f.path}.1');
+      if (f.lengthSync() >= maxBytes) {
+        f.renameSync('${f.path}.1');
+        // The next line creates a new file, owner-only again.
+        _secured = false;
+      }
     } catch (_) {}
   }
 }

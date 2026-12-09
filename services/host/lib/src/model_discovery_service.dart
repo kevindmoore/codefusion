@@ -1,11 +1,29 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:core/core.dart';
+import 'package:providers/providers.dart';
 
 typedef DiscoveredModel = ({String id, String label, List<String> levels});
 
 class ModelDiscoveryService {
+  ModelDiscoveryService({
+    this.openCodeExecutable = 'opencode',
+    this.environment,
+    this.timeout = const Duration(seconds: 20),
+  });
+
+  /// The `opencode` CLI, found on PATH by default.
+  final String openCodeExecutable;
+
+  /// The environment CLIs are started from (the Host's by default), minus
+  /// [ProviderEnvironment.paidApiKeys].
+  final Map<String, String>? environment;
+
+  /// How long one CLI call may take before it is killed.
+  final Duration timeout;
+
   static const _claudeLevels = ['low', 'medium', 'high', 'xhigh', 'max'];
   static const _levelSuffixes = ['low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -77,10 +95,10 @@ class ModelDiscoveryService {
         ? '$home/.local/bin/agy'
         : 'agy';
     try {
-      final res = await Process.run(agyBin, ['models'], runInShell: false);
-      if (res.exitCode == 0) {
+      final res = await _run(agyBin, ['models']);
+      if (res != null && res.exitCode == 0) {
         final byBaseId = <String, ({String label, List<String> levels})>{};
-        for (final line in (res.stdout as String).split('\n')) {
+        for (final line in res.stdout.split('\n')) {
           final parts = line.split('\t');
           if (parts.length < 2) continue;
           final rawId = parts[0].trim();
@@ -144,17 +162,46 @@ class ModelDiscoveryService {
   /// OpenCode isn't installed. Local servers' models are in here too, e.g.
   /// `lmstudio/google/gemma-4-31b-qat`.
   Future<List<String>> openCodeModelIds() async {
+    final res = await _run(openCodeExecutable, ['models']);
+    if (res == null || res.exitCode != 0) return const [];
+    return [
+      for (final line in res.stdout.split('\n'))
+        if (line.trim().contains('/')) line.trim(),
+    ];
+  }
+
+  /// Runs a provider CLI without paid API keys in its environment. Returns
+  /// `null` when it can't start or takes longer than [timeout]; a CLI that
+  /// hangs is killed rather than left running.
+  Future<({int exitCode, String stdout})?> _run(
+    String executable,
+    List<String> args,
+  ) async {
+    final Process process;
     try {
-      final res = await Process.run('opencode', [
-        'models',
-      ], runInShell: false).timeout(const Duration(seconds: 20));
-      if (res.exitCode != 0) return const [];
-      return [
-        for (final line in (res.stdout as String).split('\n'))
-          if (line.trim().contains('/')) line.trim(),
-      ];
+      process = await Process.start(
+        executable,
+        args,
+        environment: ProviderEnvironment.forChild(environment),
+        includeParentEnvironment: false,
+        runInShell: false,
+      );
     } catch (_) {
-      return const [];
+      return null;
+    }
+    final out = process.stdout.transform(utf8.decoder).join();
+    final err = process.stderr.drain<void>().catchError((_) {});
+    try {
+      final code = await process.exitCode.timeout(timeout);
+      // A child that inherited the pipe can hold it open after the exit.
+      return (exitCode: code, stdout: await out.timeout(timeout));
+    } on TimeoutException {
+      process.kill(ProcessSignal.sigkill);
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      unawaited(err);
     }
   }
 
@@ -174,12 +221,9 @@ class ModelDiscoveryService {
         ? '$home/.lmstudio/bin/lms'
         : 'lms';
     try {
-      final res = await Process.run(lmsBin, [
-        'ls',
-        '--json',
-      ], runInShell: false);
-      if (res.exitCode == 0) {
-        final decoded = jsonDecode(res.stdout as String);
+      final res = await _run(lmsBin, ['ls', '--json']);
+      if (res != null && res.exitCode == 0) {
+        final decoded = jsonDecode(res.stdout);
         if (decoded is List && decoded.isNotEmpty) {
           final out = <DiscoveredModel>[];
           for (final item in decoded) {

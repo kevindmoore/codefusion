@@ -1,6 +1,16 @@
 import 'package:core/core.dart';
 import 'package:host_client/host_client.dart';
 
+/// A text file opened for editing: its content with `\n` line endings, the
+/// modified time used to detect a change before saving, and whether it is
+/// saved back with `\r\n`.
+typedef EditableFile = ({
+  String content,
+  int? modifiedMs,
+  bool crlf,
+  String? error,
+});
+
 extension HostClientGitActions on HostClient {
   Future<List<GitChangedFile>> getChangedFiles(
     String executionDir,
@@ -66,6 +76,13 @@ extension HostClientGitActions on HostClient {
     return (res['sha'] as String?) ?? '';
   }
 
+  Future<String> pushChanges(String executionDir) async {
+    final res = await request(HostMethods.gitPush, {
+      'executionDir': executionDir,
+    });
+    return (res['output'] as String?) ?? '';
+  }
+
   Future<List<({String path, String name, bool isDir})>> listDirectory(
     String dirPath,
   ) async {
@@ -86,5 +103,39 @@ extension HostClientGitActions on HostClient {
   Future<List<String>> readFileLines(String filePath) async {
     final res = await request(HostMethods.fsRead, {'filePath': filePath});
     return ((res['lines'] as List?) ?? const []).whereType<String>().toList();
+  }
+
+  /// A text file's exact content for editing. [error] says why it cannot be
+  /// edited (binary, too large, gone).
+  Future<EditableFile> readFileText(String filePath) async {
+    final res = await request(HostMethods.fsReadText, {'filePath': filePath});
+    return (
+      content: res['content'] as String? ?? '',
+      modifiedMs: res['modifiedMs'] as int?,
+      crlf: res['crlf'] == true,
+      error: res['error'] as String?,
+    );
+  }
+
+  /// Saves [content]. When the file changed after [file] was read, nothing
+  /// is written and [conflict] is true, unless [force] overwrites it.
+  Future<({bool saved, bool conflict, int? modifiedMs})> writeFileText(
+    String filePath,
+    String content, {
+    required EditableFile file,
+    bool force = false,
+  }) async {
+    final res = await request(HostMethods.fsWriteText, {
+      'filePath': filePath,
+      'content': content,
+      'expectedModifiedMs': ?file.modifiedMs,
+      'crlf': file.crlf,
+      'force': force,
+    });
+    return (
+      saved: res['saved'] == true,
+      conflict: res['conflict'] == true,
+      modifiedMs: res['modifiedMs'] as int?,
+    );
   }
 }

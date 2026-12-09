@@ -5,6 +5,22 @@ import 'package:path/path.dart' as p;
 class ExternalToolService {
   static const supportedTools = {'idea', 'vscode', 'finder'};
 
+  /// Prefix of a tool id naming an application the user picked, as
+  /// `app:/Applications/Zed.app`.
+  static const appPrefix = 'app:';
+
+  /// The application bundle an `app:` tool id names, or null when [toolId]
+  /// is not one. Only an absolute path to an existing `.app` bundle counts,
+  /// so a client can never make the Host run an arbitrary program.
+  static String? applicationPath(String toolId) {
+    if (!toolId.startsWith(appPrefix)) return null;
+    final path = toolId.substring(appPrefix.length);
+    if (!p.isAbsolute(path) || p.normalize(path) != path) return null;
+    if (p.extension(path).toLowerCase() != '.app') return null;
+    if (!Directory(path).existsSync()) return null;
+    return path;
+  }
+
   static String? resolveIntelliJPath() {
     final home = Platform.environment['HOME'] ?? '';
     final toolbox =
@@ -23,6 +39,19 @@ class ExternalToolService {
     final resolvedTarget = projectRoot != null && !p.isAbsolute(targetPath)
         ? p.normalize(p.join(projectRoot, targetPath))
         : targetPath;
+
+    // An application the user chose: macOS opens the file in it. Line
+    // numbers have no common form across apps, so they are not passed.
+    final app = applicationPath(toolId);
+    if (app != null) {
+      await Process.start(
+        'open',
+        ['-a', app, resolvedTarget],
+        runInShell: false,
+        mode: ProcessStartMode.detached,
+      );
+      return true;
+    }
 
     switch (toolId) {
       case 'idea':
@@ -69,7 +98,8 @@ class ExternalToolService {
         throw ArgumentError.value(
           toolId,
           'toolId',
-          'Unknown external tool (expected one of: $supportedTools)',
+          'Unknown external tool (expected one of: $supportedTools, '
+              'or $appPrefix followed by an installed .app)',
         );
     }
   }

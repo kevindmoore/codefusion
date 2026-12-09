@@ -183,6 +183,7 @@ class AgentTurnReporter {
       'exactRule': suggestion.exact,
       'broadRule': suggestion.broad,
       'segmentRules': suggestion.segmentRules,
+      'alreadyAllowed': suggestion.alreadyAllowed,
     });
     final response = await permissions.broker.requestApproval(reqId);
     emitEvent(HostMethods.eventPermissionResolved, {
@@ -191,5 +192,29 @@ class AgentTurnReporter {
     });
     await setStatus(convId, ConversationStatus.working);
     return response;
+  }
+
+  /// Sends the agent's questions to the user and waits for the answers. No
+  /// rule can answer for the user, so none is offered or saved.
+  Future<Map<String, String>?> askQuestions(
+    String convId,
+    String reqId,
+    String toolName,
+    String desc,
+  ) async {
+    await setStatus(convId, ConversationStatus.waitingForPermission);
+    emitEvent(HostMethods.eventPermissionRequested, {
+      'requestId': reqId,
+      'conversationId': convId,
+      'toolName': toolName,
+      'description': desc,
+    });
+    final answers = await permissions.broker.requestAnswers(reqId);
+    emitEvent(HostMethods.eventPermissionResolved, {
+      'requestId': reqId,
+      'conversationId': convId,
+    });
+    await setStatus(convId, ConversationStatus.working);
+    return answers;
   }
 }

@@ -150,6 +150,16 @@ class ManagedProcessHandle {
 
   bool _stopping = false;
 
+  /// How long a runner may take to exit after being asked to stop, before
+  /// it is killed. Docker Compose stops each container in turn (up to 10 s
+  /// each by default), and killing it early leaves them running; JVM
+  /// servers also shut down slowly.
+  static Duration stopGrace(String moduleId) => switch (moduleId) {
+    RunnerPresets.dockerCompose => const Duration(seconds: 30),
+    RunnerPresets.jvm => const Duration(seconds: 10),
+    _ => const Duration(seconds: 3),
+  };
+
   Future<void> stop() async {
     if (status != ProcessStatus.running || _stopping) return;
     _stopping = true;
@@ -167,7 +177,7 @@ class ManagedProcessHandle {
     _onStatus(status);
     _process.kill(ProcessSignal.sigterm);
     await _done.future.timeout(
-      const Duration(seconds: 3),
+      stopGrace(config.moduleId),
       onTimeout: () {
         _process.kill(ProcessSignal.sigkill);
         return -1;

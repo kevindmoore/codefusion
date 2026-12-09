@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
 
@@ -88,11 +90,18 @@ extension WorkspaceSyncEvents on WorkspaceStore {
     }
     if (projectId == null) return;
     conversationsByProject.value = next;
+    forgetTranscript(id);
+    drafts.forget(id);
     if (selectedConversationId.value == id) {
       final remaining = visibleConversationsFor(projectId);
-      selectedConversationId.value = remaining.isNotEmpty
-          ? remaining.first.id
-          : null;
+      if (remaining.isEmpty) {
+        selectedConversationId.value = null;
+      } else {
+        // Its transcript may have been dropped from memory; load it.
+        unawaited(
+          selectConversation(remaining.first.id).catchError((Object _) {}),
+        );
+      }
     }
   }
 

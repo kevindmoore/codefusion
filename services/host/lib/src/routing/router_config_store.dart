@@ -6,6 +6,10 @@ import 'package:core/core.dart';
 /// Persists the user's [RouterEndpointConfig] as human-editable JSON next to the Host
 /// token (`~/.codefusion/router.json`). The file can hold an API key, so it is
 /// owner-only on POSIX systems.
+///
+/// No file means the defaults: the Claude router on Haiku. A file from
+/// before the `backend` field keeps its local server (see
+/// [RouterEndpointConfig.fromJson]).
 class RouterConfigStore {
   RouterConfigStore(this.file);
 
@@ -18,18 +22,23 @@ class RouterConfigStore {
     if (f == null || !await f.exists()) {
       return _cached = const RouterEndpointConfig();
     }
+    RouterEndpointConfig? parsed;
     try {
       final json = jsonDecode(await f.readAsString());
-      final config = RouterEndpointConfig.fromJson(
+      parsed = RouterEndpointConfig.fromJson(
         (json as Map).cast<String, Object?>(),
       );
       // A hand-edited file gets the same checks as a save: no cleartext
       // router off this machine, no timeout that fails every turn.
-      validate(config);
-      return _cached = config;
+      validate(parsed);
+      return _cached = parsed;
     } catch (e) {
       stderr.writeln('CodeFusion: ignoring unreadable ${f.path}: $e');
-      return _cached = const RouterEndpointConfig();
+      // A rejected local router stays local but unset (Auto falls back and
+      // says so) rather than quietly switching to Claude.
+      return _cached = RouterEndpointConfig(
+        backend: parsed?.backend ?? RouterBackend.claude,
+      );
     }
   }
 
@@ -54,6 +63,8 @@ class RouterConfigStore {
     return _cached = config;
   }
 
+  static final _claudeModel = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$');
+
   /// Prompts contain code, so a router off this machine must use https.
   static void validate(RouterEndpointConfig config) {
     if (config.fableDailyCap < 0 || config.fableDailyCap > 1000) {
@@ -68,6 +79,13 @@ class RouterConfigStore {
           'Routing row "$kind" needs four model:effort cells',
         );
       }
+    }
+    // Passed to the CLI as `--model`; an alias such as `haiku` or a full id.
+    if (!_claudeModel.hasMatch(config.claudeModel.trim())) {
+      throw ArgumentError(
+        'Claude router model must be an alias such as haiku, '
+        'not "${config.claudeModel}"',
+      );
     }
     final local = config.localModel.trim();
     if (local.isNotEmpty && !local.contains('/')) {

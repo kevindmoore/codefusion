@@ -1,6 +1,11 @@
 import 'package:codefusion/app/app_theme.dart';
+import 'package:codefusion/app/di.dart';
+import 'package:codefusion/features/home/presentation/brand_title.dart';
+import 'package:codefusion/features/home/presentation/compact_app_bar_title.dart';
+import 'package:codefusion/features/home/presentation/host_offline_chip.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/settings/host_connection_dialog.dart';
+import 'package:codefusion/services/host_launcher.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
 
@@ -11,24 +16,24 @@ PreferredSizeWidget buildHomeAppBar({
   required bool isCompact,
   required VoidCallback onOpenCommandPalette,
   required VoidCallback onOpenShortcuts,
+  VoidCallback? onOpenSettings,
+  Signal<String>? compactPanelId,
 }) {
   return AppBar(
-    title: Text.rich(
-      TextSpan(
-        text: 'Code',
-        children: [
-          TextSpan(
-            text: 'Fusion',
-            style: TextStyle(color: Theme.of(context).colorScheme.primary),
-          ),
-        ],
-      ),
-    ),
+    // Home is the root page. Without this, a panel's back step (the phone
+    // file viewer) made the bar show a second back arrow next to the
+    // panel's own.
+    automaticallyImplyLeading: false,
+    // On a phone the Chat tab names the open chat here.
+    title: isCompact && compactPanelId != null
+        ? CompactAppBarTitle(store: store, activePanelId: compactPanelId)
+        : const BrandTitle(),
     actions: [
       if (!isCompact) ...[
+        // A search glass, not a terminal icon: this finds commands.
         IconButton(
-          tooltip: 'Command Palette (Cmd+K)',
-          icon: const Icon(Icons.terminal),
+          tooltip: 'Command Palette (⌘K)',
+          icon: const Icon(Icons.search),
           onPressed: onOpenCommandPalette,
         ),
         IconButton(
@@ -49,6 +54,16 @@ PreferredSizeWidget buildHomeAppBar({
       ],
       SignalBuilder(
         builder: (context) {
+          final launcher = getIt.isRegistered<HostLauncher>()
+              ? getIt<HostLauncher>()
+              : null;
+          if (launcher != null && HostOfflineChip.show(store, launcher)) {
+            return HostOfflineChip(
+              store: store,
+              launcher: launcher,
+              compact: isCompact,
+            );
+          }
           final connected = store.isConnected.value;
           final error = store.connectionError.value;
           final statusColor = connected
@@ -90,25 +105,29 @@ PreferredSizeWidget buildHomeAppBar({
           );
         },
       ),
+      if (!isCompact && onOpenSettings != null)
+        Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: IconButton(
+            tooltip: 'Settings (⌘,)',
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: onOpenSettings,
+          ),
+        ),
       if (isCompact)
         PopupMenuButton<String>(
           tooltip: 'Workspace Actions',
           onSelected: (value) {
-            if (value == 'palette') {
-              onOpenCommandPalette();
-            } else if (value == 'shortcuts') {
-              onOpenShortcuts();
+            if (value == 'settings') {
+              onOpenSettings?.call();
             } else if (value == 'theme') {
               store.isDarkTheme.value = !store.isDarkTheme.value;
             }
           },
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: 'palette', child: Text('Command Palette')),
-            PopupMenuItem(
-              value: 'shortcuts',
-              child: Text('Keyboard Shortcuts'),
-            ),
-            PopupMenuItem(
+          itemBuilder: (_) => [
+            if (onOpenSettings != null)
+              const PopupMenuItem(value: 'settings', child: Text('Settings')),
+            const PopupMenuItem(
               value: 'theme',
               child: Text('Toggle Light / Dark Theme'),
             ),

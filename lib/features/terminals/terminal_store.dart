@@ -74,10 +74,15 @@ class TerminalStore {
     }
   }
 
-  /// Types [command] into the project's shell without pressing Enter, so
-  /// it can be read and edited first. Opens a shell if the project has no
-  /// running one. Returns false if no shell could be reached.
-  Future<bool> typeCommand(String projectId, String command) async {
+  /// Types [command] into the project's shell. By default it omits Enter so
+  /// the command can be read and edited first; pass [execute] `true` to run it
+  /// immediately. Opens a shell if the project has no running one. Returns
+  /// false if no shell could be reached.
+  Future<bool> typeCommand(
+    String projectId,
+    String command, {
+    bool execute = false,
+  }) async {
     final running = forProject(projectId).where((s) => s.isRunning).toList();
     var shell = running.where((s) => s.id == selectedId.value).firstOrNull;
     shell ??= running.lastOrNull;
@@ -93,7 +98,7 @@ class TerminalStore {
         .replaceAll(RegExp(r'\s*\\\r?\n\s*'), ' ')
         .replaceAll(RegExp(r'\s*\r?\n\s*'), ' ');
     try {
-      await client.terminalInput(shell.id, line);
+      await client.terminalInput(shell.id, execute ? '$line\r' : line);
       return true;
     } catch (_) {
       return false;

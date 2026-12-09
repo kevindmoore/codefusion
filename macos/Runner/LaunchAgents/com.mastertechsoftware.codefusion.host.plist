@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  "Start Host when you log in": registered by the app with SMAppService
+  (macos/Runner/HostServiceChannel.swift). scripts/embed_host.sh copies it to
+  CodeFusion.app/Contents/Library/LaunchAgents/. launchd gives the Host a
+  minimal PATH, so the Host gets the login-path flag and re-runs itself with
+  the login shell's PATH (services/host/bin/src/login_shell_env.dart).
+  No KeepAlive: if the app already started a Host, this one exits.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.mastertechsoftware.codefusion.host</string>
+	<key>BundleProgram</key>
+	<string>Contents/Helpers/CodeFusionHost/bin/codefusion_host</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>Contents/Helpers/CodeFusionHost/bin/codefusion_host</string>
+		<string>--login-path</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>com.mastertechsoftware.codefusion</string>
+	</array>
+</dict>
+</plist>

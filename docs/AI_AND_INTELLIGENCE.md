@@ -1,7 +1,7 @@
 # AI Providers, Conversation Management & Optional Intelligence
 
 ## 1. Local Provider Verification Results (Live Evidence)
-All four target CLIs were verified locally in [verify_providers.dart](file:///Users/kevin/Projects/FlutterApps/codefusion/prototypes/host_runner_poc/bin/verify_providers.dart):
+All four target CLIs were verified locally in an early prototype (`verify_providers.dart`, since removed):
 
 | Provider | Installed Version | Verified Structured Interface | Auth / Subscription Handling |
 |---|---|---|---|

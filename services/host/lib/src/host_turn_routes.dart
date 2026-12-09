@@ -63,6 +63,7 @@ class HostTurnRoutes {
         folderTurns: folderTurns,
         log: log,
         availability: availability,
+        interruptTurn: (id) => cancelTurn(id, keepWaiting: true),
       ).sendConversationMessage(payload);
 
   /// `agent.cancel`: stops the turn and drops the messages waiting behind it.
@@ -78,11 +79,19 @@ class HostTurnRoutes {
   /// then never starts) or running (its process is killed). The provider is
   /// the one the Host chose for the turn; [fallback] (the app's idea, which
   /// under Auto may be stale) is used only when none was chosen yet.
+  /// [keepWaiting] keeps the messages waiting behind the turn ("Send now").
   Future<void> cancelTurn(
     String conversationId, {
     ProviderKind? fallback,
+    bool keepWaiting = false,
   }) async {
-    final chosen = turnQueue.requestCancel(conversationId);
+    final chosen = turnQueue.requestCancel(
+      conversationId,
+      keepWaiting: keepWaiting,
+    );
+    // A prompt still waiting for the user would hold the turn (and the
+    // queue behind it) forever; Stop answers it with a denial.
+    permissions.broker.cancelConversation(conversationId);
     final kind = chosen ?? fallback;
     if (kind != null) await providerRegistry.get(kind)?.cancel(conversationId);
   }

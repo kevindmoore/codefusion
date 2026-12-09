@@ -1,26 +1,24 @@
+import 'package:codefusion/features/conversation/code_block_bubble.dart';
+import 'package:codefusion/features/conversation/file_link_chip.dart';
 import 'package:codefusion/features/conversation/formatted_message_text.dart';
 import 'package:codefusion/features/conversation/permission_summary.dart';
-import 'package:codefusion/features/git/syntax_highlighter.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 class MessageBubble extends StatelessWidget {
   const MessageBubble({
     super.key,
     required this.entry,
-    required this.onOpenFileLink,
+    this.onOpenFileLink,
     this.onRunCommand,
   });
 
   final ChatEntry entry;
-  final void Function(String path, int? line) onOpenFileLink;
+  final void Function(String path, int? line)? onOpenFileLink;
 
   /// Types a shell command into the project's Terminal (without pressing
   /// Enter). Null hides the Run button.
   final void Function(String command)? onRunCommand;
-
-  static const _shellLangs = {'', 'bash', 'sh', 'shell', 'zsh', 'console'};
 
   /// Left offset of assistant text (avatar + gap); tool rows, cards and the
   /// thinking indicator align to it.
@@ -63,7 +61,6 @@ class MessageBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isUser = entry.role == 'user';
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final scheme = Theme.of(context).colorScheme;
     if (entry.role == 'routing') {
       // Auto mode's pick, shown before the provider starts the turn.
@@ -75,7 +72,7 @@ class MessageBubble extends StatelessWidget {
             Icon(Icons.alt_route, size: 14, color: scheme.primary),
             const SizedBox(width: 6),
             Expanded(
-              child: SelectableText(
+              child: Text(
                 entry.text,
                 style: TextStyle(
                   fontSize: 12,
@@ -128,7 +125,7 @@ class MessageBubble extends StatelessWidget {
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Align(
                       alignment: Alignment.centerLeft,
-                      child: SelectableText(
+                      child: Text(
                         summary.detail,
                         style: const TextStyle(
                           fontFamily: 'monospace',
@@ -153,58 +150,10 @@ class MessageBubble extends StatelessWidget {
           if (!seg.isCode)
             FormattedMessageText(text: seg.content)
           else
-            Container(
-              margin: const EdgeInsets.symmetric(vertical: 6),
-              padding: const EdgeInsets.fromLTRB(10, 2, 2, 10),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerLowest,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: scheme.outlineVariant),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        seg.lang.isEmpty ? 'code' : seg.lang,
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: Theme.of(context).colorScheme.outline,
-                        ),
-                      ),
-                      const Spacer(),
-                      if (onRunCommand != null &&
-                          _shellLangs.contains(seg.lang.toLowerCase()))
-                        IconButton(
-                          tooltip: 'Run in Terminal',
-                          icon: const Icon(Icons.play_arrow, size: 16),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => onRunCommand!(seg.content),
-                        ),
-                      IconButton(
-                        tooltip: 'Copy Code',
-                        icon: const Icon(Icons.copy, size: 14),
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () =>
-                            Clipboard.setData(ClipboardData(text: seg.content)),
-                      ),
-                    ],
-                  ),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: SelectableText.rich(
-                      CodeSyntaxHighlighter.instance.highlightLine(
-                        seg.content.trimRight(),
-                        filePath: seg.lang.isEmpty
-                            ? 'code.dart'
-                            : 'code.${seg.lang}',
-                        isDark: isDark,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            CodeBlockBubble(
+              lang: seg.lang,
+              code: seg.content,
+              onRunCommand: onRunCommand,
             ),
         if (fileMatches.isNotEmpty)
           Padding(
@@ -214,17 +163,15 @@ class MessageBubble extends StatelessWidget {
               runSpacing: 4,
               children: [
                 for (final m in fileMatches.take(5))
-                  ActionChip(
-                    avatar: const Icon(Icons.open_in_new, size: 12),
-                    label: Text(
-                      '${m.group(1)}:${m.group(2)}',
-                      style: const TextStyle(fontSize: 11),
-                    ),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => onOpenFileLink(
-                      m.group(1)!,
-                      int.tryParse(m.group(2) ?? ''),
-                    ),
+                  FileLinkChip(
+                    path: m.group(1)!,
+                    line: int.tryParse(m.group(2) ?? ''),
+                    onOpen: onOpenFileLink == null
+                        ? null
+                        : () => onOpenFileLink!(
+                            m.group(1)!,
+                            int.tryParse(m.group(2) ?? ''),
+                          ),
                   ),
               ],
             ),
@@ -297,32 +244,26 @@ class MessageBubble extends StatelessWidget {
           const _AssistantAvatar(),
           const SizedBox(width: assistantIndent - _AssistantAvatar.size),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                body,
-                if (entry.text.trim().isNotEmpty)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: IconButton(
-                      tooltip: 'Copy reply',
-                      icon: Icon(
-                        Icons.copy_outlined,
-                        size: 14,
-                        color: scheme.onSurfaceVariant,
+            child: entry.text.trim().isEmpty
+                ? body
+                // Copy sits in the top right corner of the reply; the text
+                // keeps clear of it so they never overlap.
+                : Stack(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(right: 32),
+                        child: body,
                       ),
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.all(2),
-                      constraints: const BoxConstraints(
-                        minWidth: 24,
-                        minHeight: 24,
+                      Positioned(
+                        top: 0,
+                        right: 0,
+                        child: CopyIconButton(
+                          text: entry.text,
+                          tooltip: 'Copy reply',
+                        ),
                       ),
-                      onPressed: () =>
-                          Clipboard.setData(ClipboardData(text: entry.text)),
-                    ),
+                    ],
                   ),
-              ],
-            ),
           ),
         ],
       ),

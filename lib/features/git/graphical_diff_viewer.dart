@@ -1,6 +1,10 @@
 import 'package:codefusion/app/app_theme.dart';
+import 'package:codefusion/app/platform_info.dart';
+import 'package:codefusion/features/conversation/code_block_bubble.dart';
+import 'package:codefusion/features/conversation/file_reference.dart';
 import 'package:codefusion/features/git/diff_file_strip.dart';
 import 'package:codefusion/features/git/syntax_highlighter.dart';
+import 'package:codefusion/features/home/state/workspace_message_queue.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -138,29 +142,34 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text(
+                  SelectableText(
                     filePath,
                     style: const TextStyle(
                       fontFamily: 'monospace',
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                     ),
-                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
                   ),
                   Wrap(
                     spacing: 6,
                     runSpacing: 4,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      IconButton(
-                        tooltip: 'Open in External Editor',
-                        icon: const Icon(Icons.open_in_new, size: 16),
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () => widget.store.openInExternalEditor(
-                          filePath,
-                          line: hunks.isNotEmpty ? hunks.first.newStart : 1,
-                        ),
+                      CopyIconButton(
+                        text: filePath,
+                        tooltip: FileReference.copyTooltip,
                       ),
+                      if (!PlatformInfo.isMobile)
+                        IconButton(
+                          tooltip: 'Open in ${widget.store.externalEditorName}',
+                          icon: const Icon(Icons.open_in_new, size: 16),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => widget.store.openInExternalEditor(
+                            filePath,
+                            line: hunks.isNotEmpty ? hunks.first.newStart : 1,
+                          ),
+                        ),
                       if (comments.isNotEmpty)
                         FilledButton.tonalIcon(
                           onPressed: () {
@@ -173,7 +182,8 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
                                       '- $filePath:${c.lineNumber}: ${c.text}',
                                 )
                                 .join('\n');
-                            widget.store.sendMessage(
+                            // Waits for a running turn; never stops it.
+                            widget.store.queueMessage(
                               cid,
                               'Please address these review comments:\n$summary',
                             );

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:codefusion_host/src/agent_turn_reporter.dart';
 import 'package:codefusion_host/src/git_engine.dart';
@@ -74,6 +75,8 @@ class AgentTurnStream {
     var toolErrors = 0;
     var ended = false;
     var cancelSent = false;
+    // Permission prompts still waiting for the user.
+    final asks = <Future<void>>{};
     GitBaseline? turnBaseline;
     var beforeMap = <String, String>{};
     final git = gitEngine;
@@ -126,6 +129,13 @@ class AgentTurnStream {
 
     Future<void> stopped() async {
       ended = true;
+      // A prompt denied by the Stop sets the status back to `working` once
+      // it settles; let that happen first, so the turn ends `idle`.
+      if (asks.isNotEmpty) {
+        await Future.wait(asks.toList())
+            .timeout(const Duration(seconds: 5))
+            .catchError((_) => const <void>[]);
+      }
       await reporter.stopped(
         convId,
         partialReply: assistantBuf.toString(),
@@ -158,14 +168,52 @@ class AgentTurnStream {
               : plan.turnContext,
           protectedRules: plan.protectedRules,
           onPermissionRequest: (reqId, toolName, desc) async {
-            final conv = await db.getConversation(convId);
-            return permissions.decide(
-              toolName: toolName,
-              description: desc,
-              projectId: conv?.projectId,
-              workingDirectory: workingDir,
-              ask: (s) => reporter.askUser(convId, reqId, toolName, desc, s),
-            );
+            // A Stop denies this conversation's prompts (see cancelTurn).
+            if (turnQueue.isCancelled(convId)) return false;
+            permissions.broker.bind(reqId, convId);
+            try {
+              final conv = await db.getConversation(convId);
+              return await permissions.decide(
+                toolName: toolName,
+                description: desc,
+                projectId: conv?.projectId,
+                workingDirectory: workingDir,
+                ask: (s) {
+                  final asked = reporter.askUser(
+                    convId,
+                    reqId,
+                    toolName,
+                    desc,
+                    s,
+                  );
+                  final settled = asked.then<void>((_) {}, onError: (_) {});
+                  asks.add(settled);
+                  unawaited(settled.whenComplete(() => asks.remove(settled)));
+                  return asked;
+                },
+              );
+            } finally {
+              permissions.broker.unbind(reqId);
+            }
+          },
+          onQuestion: (reqId, input) async {
+            // A Stop declines this conversation's questions too.
+            if (turnQueue.isCancelled(convId)) return null;
+            permissions.broker.bind(reqId, convId);
+            try {
+              final asked = reporter.askQuestions(
+                convId,
+                reqId,
+                ClaudeCodeAdapter.askUserQuestionTool,
+                jsonEncode(input),
+              );
+              final settled = asked.then<void>((_) {}, onError: (_) {});
+              asks.add(settled);
+              unawaited(settled.whenComplete(() => asks.remove(settled)));
+              return await asked;
+            } finally {
+              permissions.broker.unbind(reqId);
+            }
           },
         ),
       );
@@ -254,6 +302,8 @@ class AgentTurnStream {
           default:
             break;
         }
+        // The turn has ended; anything after it would end it a second time.
+        if (_terminal.contains(event.kind)) break;
       }
       if (!ended) {
         // The stream closed without saying how the turn ended.

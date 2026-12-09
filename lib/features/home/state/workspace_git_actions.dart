@@ -1,4 +1,5 @@
 import 'package:codefusion/features/home/state/workspace_store.dart';
+import 'package:codefusion/features/settings/external_editor.dart';
 import 'package:core/core.dart';
 import 'package:host_client/host_client.dart';
 
@@ -138,6 +139,13 @@ extension WorkspaceGitActions on WorkspaceStore {
     return sha;
   }
 
+  Future<String?> pushChanges() async {
+    final dir =
+        activeBaseline.value?.executionDir ?? selectedProject.value?.rootPath;
+    if (dir == null || !client.isConnected) return null;
+    return client.pushChanges(dir);
+  }
+
   Future<void> reviewTurnFiles(List<GitChangedFile> files) async {
     turnFileFilter.value = files.map((f) => f.path).toSet();
     await refreshChangedFiles();
@@ -195,13 +203,18 @@ extension WorkspaceGitActions on WorkspaceStore {
     };
   }
 
+  /// The name of the editor files open in for the selected project, such as
+  /// "IntelliJ IDEA" or "Zed".
+  String get externalEditorName =>
+      ExternalEditor.label(ExternalEditor.toolIdFor(selectedProject.value));
+
   Future<void> openInExternalEditor(String filePath, {int? line}) async {
     final proj = selectedProject.value;
     final conv = selectedConversation.value;
     final executionDir = conv?.worktreePath ?? proj?.rootPath;
     if (!client.isConnected) return;
     await client.openInExternalTool(
-      toolId: proj?.preferredExternalEditor ?? 'idea',
+      toolId: ExternalEditor.toolIdFor(proj),
       targetPath: filePath,
       projectRoot: executionDir,
       line: line,

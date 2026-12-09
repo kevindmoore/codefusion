@@ -11,7 +11,28 @@ typedef RouterTestResult = ({
   int? latencyMs,
 });
 
+/// Whether the Host can run Auto. [autoAvailable] is `null` when the Host
+/// did not say (an older Host).
+typedef RouterStatus = ({
+  bool? autoAvailable,
+  String? reason,
+  String? backend,
+  String? routerModel,
+});
+
 extension HostClientRoutingActions on HostClient {
+  /// Whether Auto can run: the Claude router needs Claude Code installed,
+  /// the local one a configured server.
+  Future<RouterStatus> getRouterStatus() async {
+    final res = await request(HostMethods.routerStatus);
+    return (
+      autoAvailable: res['autoAvailable'] as bool?,
+      reason: res['reason'] as String?,
+      backend: res['backend'] as String?,
+      routerModel: res['routerModel'] as String?,
+    );
+  }
+
   Future<RouterEndpointConfig> getRouterConfig() async {
     final res = await request(HostMethods.routerGetConfig);
     return RouterEndpointConfig.fromJson(

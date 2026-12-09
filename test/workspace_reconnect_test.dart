@@ -33,6 +33,8 @@ ConversationMessage _saved(String id, String role, String text) =>
     );
 
 void main() {
+  addProjectTests();
+
   test(
     'a reconnect after a failed first connect loads and goes live',
     () async {
@@ -119,6 +121,52 @@ void main() {
       expect(shown.last.isStreaming, isTrue);
     });
 
+    test('keeps the reply when a message was sent with "Send now"', () async {
+      final host = FakeHostClient()
+        ..history = {
+          'c1': [
+            _saved('h1', 'user', 'earlier'),
+            _saved('h2', 'assistant', 'earlier answer'),
+            _saved('h3', 'user', 'fix the bug'),
+            _saved('h4', 'tool', 'Used tool: Read'),
+            // Saved by the Host at once; it waits behind the running turn.
+            _saved('h5', 'user', 'also add a test'),
+          ],
+        };
+      final store = WorkspaceStore(host)
+        ..conversationsByProject.value = {
+          'p1': [_conv('c1', status: ConversationStatus.working)],
+        }
+        ..messagesByConversation.value = {
+          'c1': const [
+            ChatEntry(id: 'h1', role: 'user', text: 'earlier'),
+            ChatEntry(id: 'h2', role: 'assistant', text: 'earlier answer'),
+            ChatEntry(id: 'user-1', role: 'user', text: 'fix the bug'),
+            ChatEntry(id: 'msg-1', role: 'assistant', text: 'Looking.'),
+            ChatEntry(id: 'tool-1', role: 'tool', text: 'Used tool: Read'),
+            ChatEntry(
+              id: 'msg-2',
+              role: 'assistant',
+              text: 'Found it',
+              isStreaming: true,
+            ),
+            ChatEntry(id: 'user-2', role: 'user', text: 'also add a test'),
+          ],
+        };
+
+      await store.selectConversation('c1');
+
+      expect(store.messagesByConversation.value['c1']!.map((e) => e.text), [
+        'earlier',
+        'earlier answer',
+        'fix the bug',
+        'Looking.',
+        'Used tool: Read',
+        'Found it',
+        'also add a test',
+      ]);
+    });
+
     test('a finished chat shows exactly what the Host saved', () async {
       final host = FakeHostClient()
         ..history = {
@@ -188,4 +236,35 @@ class _SlowBaselineHost extends FakeHostClient {
     required String executionDir,
     String? worktreePath,
   }) => baseline.future;
+}
+
+void addProjectTests() {
+  for (final eventFirst in [true, false]) {
+    test(
+      'adding a project lists it once, '
+      '${eventFirst ? 'event before the reply' : 'reply before the event'}',
+      () async {
+        final host = FakeHostClient()
+          ..eventFirst = eventFirst
+          ..addedProject = _project('p9')
+          ..conversations = {
+            'p9': [_conv('c9').copyWith(projectId: 'p9')],
+          };
+        final store = WorkspaceStore(host);
+        await store.connect();
+
+        await store.addProject('/work/p9');
+        if (!eventFirst) {
+          host.emit(HostMethods.eventProjectUpdated, {
+            'project': _project('p9').toJson(),
+          });
+          await Future<void>.delayed(Duration.zero);
+        }
+
+        expect(store.projects.value.where((p) => p.id == 'p9'), hasLength(1));
+        expect(store.selectedProjectId.value, 'p9');
+        expect(store.conversationsByProject.value['p9'], hasLength(1));
+      },
+    );
+  }
 }

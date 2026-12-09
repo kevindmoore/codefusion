@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:connectivity/connectivity.dart';
 import 'package:core/core.dart';
 import 'package:host_client/host_client.dart';
+import 'package:host_client/src/host_heartbeat.dart';
 import 'package:test/test.dart';
 import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -100,6 +101,68 @@ void main() {
 
         host.answering = false;
         await lost.timeout(const Duration(seconds: 2));
+        expect(client.isConnected, isFalse);
+        await client.dispose();
+        await host.stop();
+      },
+    );
+  });
+
+  group('heartbeat tolerance', () {
+    test('one slow ping is not a drop', () async {
+      var answered = 0;
+      final beat = HostHeartbeat(
+        // The first ping goes unanswered; later ones are answered.
+        ping: () =>
+            answered++ == 0 ? Completer<void>().future : Future<void>.value(),
+        onDead: () => fail('dropped after one missed ping'),
+        interval: const Duration(milliseconds: 40),
+        timeout: const Duration(milliseconds: 60),
+      )..start();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      beat.stop();
+      expect(answered, greaterThan(1));
+    });
+
+    test('other traffic from the Host counts as an answer', () async {
+      var dead = false;
+      final beat = HostHeartbeat(
+        // The Host is too busy to answer pings but keeps streaming events.
+        ping: () => Completer<void>().future,
+        onDead: () => dead = true,
+        interval: const Duration(milliseconds: 40),
+        timeout: const Duration(milliseconds: 60),
+      )..start();
+      final traffic = Timer.periodic(
+        const Duration(milliseconds: 20),
+        (_) => beat.sawTraffic(),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      traffic.cancel();
+      expect(dead, isFalse);
+      // Once it goes quiet, two missed pings drop it.
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      beat.stop();
+      expect(dead, isTrue);
+    });
+
+    test(
+      'a Host that accepts the socket but never answers fails connect',
+      () async {
+        final host = _FakeHost()..answering = false;
+        await host.start();
+        final client = HostClient(
+          host.uri,
+          heartbeatInterval: null,
+          connectTimeout: const Duration(milliseconds: 300),
+        );
+        await expectLater(
+          client.connect().timeout(
+            const Duration(seconds: 5),
+            onTimeout: () => throw StateError('connect hung'),
+          ),
+          throwsA(isA<TimeoutException>()),
+        );
         expect(client.isConnected, isFalse);
         await client.dispose();
         await host.stop();

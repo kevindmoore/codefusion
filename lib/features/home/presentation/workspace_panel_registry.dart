@@ -32,6 +32,7 @@ Map<String, WorkspacePanelDescriptor> buildWorkspacePanelRegistry({
     'conversation': WorkspacePanelDescriptor(
       id: 'conversation',
       title: 'AI Conversation',
+      label: 'Chat',
       icon: Icons.chat_outlined,
       builder: (_) => ConversationPanel(
         store: store,
@@ -48,6 +49,7 @@ Map<String, WorkspacePanelDescriptor> buildWorkspacePanelRegistry({
     'changes': WorkspacePanelDescriptor(
       id: 'changes',
       title: 'Changed Files',
+      label: 'Changes',
       icon: Icons.difference_outlined,
       builder: (_) => ChangedFilesPanel(
         store: store,
@@ -57,6 +59,7 @@ Map<String, WorkspacePanelDescriptor> buildWorkspacePanelRegistry({
     'diff': WorkspacePanelDescriptor(
       id: 'diff',
       title: 'Diff Viewer',
+      label: 'Diff',
       icon: Icons.compare_arrows,
       builder: (_) => GraphicalDiffViewer(store: store),
     ),
@@ -69,18 +72,21 @@ Map<String, WorkspacePanelDescriptor> buildWorkspacePanelRegistry({
     'history': WorkspacePanelDescriptor(
       id: 'history',
       title: 'Git & Worktrees',
+      label: 'Git',
       icon: Icons.history,
       builder: (_) => GitHistoryPanel(store: store),
     ),
     'runners': WorkspacePanelDescriptor(
       id: 'runners',
       title: 'App Runner',
+      label: 'Run',
       icon: Icons.play_arrow_outlined,
       builder: (_) => RunnerPanel(store: store),
     ),
     'logs': WorkspacePanelDescriptor(
       id: 'logs',
       title: 'Runner Logs',
+      label: 'Logs',
       icon: Icons.receipt_long_outlined,
       builder: (_) => RunnerLogsPanel(store: store),
     ),
@@ -93,6 +99,7 @@ Map<String, WorkspacePanelDescriptor> buildWorkspacePanelRegistry({
     'diagnostics': WorkspacePanelDescriptor(
       id: 'diagnostics',
       title: 'Diagnostics',
+      label: 'Diagnose',
       icon: Icons.troubleshoot,
       builder: (_) => DiagnosticsPanel(store: store),
     ),

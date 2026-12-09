@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:codefusion/app/di.dart';
+import 'package:codefusion/app/platform_info.dart';
+import 'package:codefusion/features/conversation/code_block_bubble.dart';
+import 'package:codefusion/features/conversation/file_reference.dart';
 import 'package:codefusion/features/git/syntax_highlighter.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/services/macos_bookmark_service.dart';
@@ -21,6 +24,8 @@ class FileExplorerPanel extends StatefulWidget {
 }
 
 class _FileExplorerPanelState extends State<FileExplorerPanel> {
+  static const _compactBreakpoint = 600.0;
+
   String _query = '';
   String? _lastProjectRoot;
   String? _selectedFilePath;
@@ -29,6 +34,54 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
   final Set<String> _expandedDirs = {};
   final Map<String, List<_FsEntry>> _dirCache = {};
   final Set<String> _loadingDirs = {};
+  bool _isCompact = false;
+  LocalHistoryEntry? _backEntry;
+  ModalRoute<dynamic>? _route;
+
+  bool _disposing = false;
+
+  @override
+  void dispose() {
+    // Removing the entry runs its onRemove, which must not rebuild a panel
+    // that is going away (leaving Files with a file open crashed).
+    _disposing = true;
+    _removeFileBackEntry();
+    super.dispose();
+  }
+
+  void _pushFileBackEntry() {
+    if (!_isCompact || _backEntry != null || !mounted) return;
+    final route = ModalRoute.of(context);
+    if (route == null) return;
+    final entry = LocalHistoryEntry(
+      onRemove: () {
+        _backEntry = null;
+        if (mounted && !_disposing && _selectedFilePath != null) {
+          setState(() => _selectedFilePath = null);
+        }
+      },
+    );
+    _backEntry = entry;
+    _route = route;
+    route.addLocalHistoryEntry(entry);
+  }
+
+  void _removeFileBackEntry() {
+    final entry = _backEntry;
+    _backEntry = null;
+    if (entry != null) {
+      _route?.removeLocalHistoryEntry(entry);
+    }
+    _route = null;
+  }
+
+  void _closeSelectedFile() {
+    if (_backEntry != null) {
+      unawaited(Navigator.of(context).maybePop());
+    } else {
+      setState(() => _selectedFilePath = null);
+    }
+  }
 
   Future<void> _loadDir(String dirPath) async {
     if (_loadingDirs.contains(dirPath)) return;
@@ -178,6 +231,7 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
           _selectedFilePath = path;
           _lines = lines;
         });
+        _pushFileBackEntry();
       }
     } on FileSystemException catch (e) {
       if (mounted) {
@@ -185,6 +239,7 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
           _selectedFilePath = path;
           _lines = ['Cannot read file: ${e.message}'];
         });
+        _pushFileBackEntry();
       }
     }
   }
@@ -200,6 +255,7 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
         if (_lastProjectRoot != project.rootPath) {
           _lastProjectRoot = project.rootPath;
           _selectedFilePath = null;
+          _removeFileBackEntry();
           _lines = const [];
           _accessError = null;
           _expandedDirs.clear();
@@ -208,121 +264,136 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
         final treeRows = _buildTreeRows(project.rootPath, 0);
         final isDark = Theme.of(context).brightness == Brightness.dark;
 
-        return Row(
-          children: [
-            SizedBox(
-              width: 240,
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            decoration: const InputDecoration(
-                              hintText: 'Filter files...',
-                              isDense: true,
-                              prefixIcon: Icon(Icons.search, size: 16),
-                              border: OutlineInputBorder(),
-                            ),
-                            onChanged: (v) => setState(() => _query = v),
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final compact = constraints.maxWidth < _compactBreakpoint;
+            _isCompact = compact;
+
+            final treePane = Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          decoration: const InputDecoration(
+                            hintText: 'Filter files...',
+                            isDense: true,
+                            prefixIcon: Icon(Icons.search, size: 16),
+                            border: OutlineInputBorder(),
                           ),
+                          onChanged: (v) => setState(() => _query = v),
                         ),
-                        const SizedBox(width: 4),
-                        IconButton(
-                          tooltip: 'Refresh Files',
-                          icon: const Icon(Icons.refresh, size: 18),
-                          onPressed: () {
-                            setState(() {
-                              _dirCache.clear();
-                              _accessError = null;
-                            });
-                          },
-                        ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        tooltip: 'Refresh Files',
+                        icon: const Icon(Icons.refresh, size: 18),
+                        onPressed: () {
+                          setState(() {
+                            _dirCache.clear();
+                            _accessError = null;
+                          });
+                        },
+                      ),
+                    ],
                   ),
-                  Expanded(
-                    child: treeRows.isEmpty
-                        ? Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Text(
-                                _accessError != null
-                                    ? 'Cannot list ${project.rootPath}: $_accessError'
-                                    : (_loadingDirs.contains(project.rootPath)
-                                          ? 'Loading...'
-                                          : 'No files found.'),
-                                style: const TextStyle(fontSize: 12),
-                              ),
+                ),
+                Expanded(
+                  child: treeRows.isEmpty
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Text(
+                              _accessError != null
+                                  ? 'Cannot list ${project.rootPath}: $_accessError'
+                                  : (_loadingDirs.contains(project.rootPath)
+                                        ? 'Loading...'
+                                        : 'No files found.'),
+                              style: const TextStyle(fontSize: 12),
                             ),
-                          )
-                        : ListView(children: treeRows),
-                  ),
-                ],
-              ),
-            ),
-            const VerticalDivider(width: 1),
-            Expanded(
-              child: _selectedFilePath == null
-                  ? const Center(child: Text('Select a file to view source.'))
-                  : Column(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
                           ),
-                          color: Theme.of(context)
-                              .colorScheme
-                              .surfaceContainerLow,
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  _selectedFilePath!,
-                                  style: const TextStyle(
-                                    fontFamily: 'monospace',
-                                    fontSize: 12,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
+                        )
+                      : ListView(children: treeRows),
+                ),
+              ],
+            );
+
+            final viewerPane = _selectedFilePath == null
+                ? const Center(child: Text('Select a file to view source.'))
+                : Column(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerLow,
+                        child: Row(
+                          children: [
+                            if (compact)
                               IconButton(
-                                tooltip: 'Open in External Editor',
+                                tooltip: 'Back to files',
+                                icon: const Icon(Icons.arrow_back, size: 18),
+                                visualDensity: VisualDensity.compact,
+                                onPressed: _closeSelectedFile,
+                              ),
+                            Expanded(
+                              child: SelectableText(
+                                _selectedFilePath!,
+                                style: const TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 12,
+                                ),
+                                maxLines: 1,
+                              ),
+                            ),
+                            CopyIconButton(
+                              text: _selectedFilePath!,
+                              tooltip: FileReference.copyTooltip,
+                            ),
+                            if (!PlatformInfo.isMobile)
+                              IconButton(
+                                tooltip:
+                                    'Open in ${widget.store.externalEditorName}',
                                 icon: const Icon(Icons.open_in_new, size: 16),
                                 onPressed: () => widget.store
                                     .openInExternalEditor(_selectedFilePath!),
                               ),
-                            ],
-                          ),
+                          ],
                         ),
-                        Expanded(
+                      ),
+                      Expanded(
+                        child: SelectionArea(
                           child: ListView.builder(
                             padding: const EdgeInsets.all(8),
                             itemCount: _lines.length,
                             itemBuilder: (_, i) => Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                SizedBox(
-                                  width: 44,
-                                  child: Text(
-                                    '${i + 1}',
-                                    textAlign: TextAlign.right,
-                                    style: TextStyle(
-                                      fontFamily: 'monospace',
-                                      fontSize: 11,
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .outline,
+                                SelectionContainer.disabled(
+                                  child: SizedBox(
+                                    width: 44,
+                                    child: Text(
+                                      '${i + 1}',
+                                      textAlign: TextAlign.right,
+                                      style: TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontSize: 11,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .outline,
+                                      ),
                                     ),
                                   ),
                                 ),
                                 const SizedBox(width: 10),
                                 Expanded(
-                                  child: RichText(
-                                    text: CodeSyntaxHighlighter.instance
+                                  child: Text.rich(
+                                    CodeSyntaxHighlighter.instance
                                         .highlightLine(
                                           _lines[i],
                                           filePath: _selectedFilePath!,
@@ -334,10 +405,21 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
                             ),
                           ),
                         ),
-                      ],
-                    ),
-            ),
-          ],
+                      ),
+                    ],
+                  );
+
+            if (compact) {
+              return _selectedFilePath == null ? treePane : viewerPane;
+            }
+            return Row(
+              children: [
+                SizedBox(width: 240, child: treePane),
+                const VerticalDivider(width: 1),
+                Expanded(child: viewerPane),
+              ],
+            );
+          },
         );
       },
     );

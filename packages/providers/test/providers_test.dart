@@ -226,6 +226,47 @@ void main() {
   );
 
   test(
+    'an answered AskUserQuestion is allowed with the answers in its input',
+    () {
+      const input = {
+        'questions': [
+          {
+            'question': 'How should I handle deletions?',
+            'options': [
+              {'label': 'Give me a list'},
+            ],
+          },
+        ],
+      };
+      final answered = ClaudeCodeAdapter.buildQuestionResponse(
+        requestId: 'req-q',
+        input: input,
+        answers: const {'How should I handle deletions?': 'Give me a list'},
+      );
+      final reply =
+          (answered['response'] as Map)['response'] as Map<String, Object?>;
+      expect(reply['behavior'], 'allow');
+      final updated = reply['updatedInput'] as Map;
+      expect(updated['questions'], input['questions']);
+      expect(updated['answers'], {
+        'How should I handle deletions?': 'Give me a list',
+      });
+
+      // Skipped: the agent is told so, rather than allowed with no answer.
+      for (final none in [null, const <String, String>{}]) {
+        final skipped = ClaudeCodeAdapter.buildQuestionResponse(
+          requestId: 'req-q',
+          input: input,
+          answers: none,
+        );
+        final denied =
+            (skipped['response'] as Map)['response'] as Map<String, Object?>;
+        expect(denied['behavior'], 'deny');
+      }
+    },
+  );
+
+  test(
     'ClaudeCodeAdapter parses tool_result errors and permission_denials',
     () {
       final toolNamesByUseId = <String, String>{};

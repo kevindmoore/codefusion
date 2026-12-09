@@ -13,11 +13,15 @@ class HostConversationHandler {
     required this.nextId,
     required this.turnFiles,
     this.cancelTurn,
+    this.deleteAttachments,
   });
 
   /// Stops a conversation's running turn (and drops its waiting messages);
   /// called before the conversation is deleted.
   final Future<void> Function(String conversationId)? cancelTurn;
+
+  /// Removes the files attached in a conversation once it is deleted.
+  final Future<void> Function(String conversationId)? deleteAttachments;
 
   static const methods = {
     HostMethods.conversationList,
@@ -55,6 +59,9 @@ class HostConversationHandler {
           projectId: payload['projectId'] as String,
           title: payload['title'] as String,
           provider: ProviderKind.values.byName(providerName),
+          // The app's default model for new chats, if it has one.
+          model: payload['model'] as String?,
+          effort: payload['effort'] as String?,
           worktreePath: payload['worktreePath'] as String?,
           createdAt: now,
           updatedAt: now,
@@ -90,6 +97,7 @@ class HostConversationHandler {
         await cancelTurn?.call(deletedId);
         final deleted = await db.deleteConversation(deletedId);
         turnFiles.remove(deletedId);
+        await deleteAttachments?.call(deletedId);
         emitEvent(HostMethods.eventConversationDeleted, {'id': deletedId});
         return {'deleted': deleted};
 

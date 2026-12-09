@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:codefusion/app/di.dart';
+import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/services/macos_bookmark_service.dart';
 import 'package:file_selector/file_selector.dart';
@@ -57,38 +58,40 @@ class _AddProjectDialogState extends State<_AddProjectDialog> {
                     autofocus: true,
                     decoration: const InputDecoration(
                       labelText: 'Project Directory Path',
-                      hintText: '/Users/kevin/Projects/...',
+                      hintText: '/Users/you/Projects/my_app',
                       border: OutlineInputBorder(),
                       isDense: true,
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final selected =
-                        await (widget.pickDirectory?.call() ??
-                            getDirectoryPath(
-                              confirmButtonText: 'Select Project',
-                            ));
-                    if (selected != null && selected.isNotEmpty) {
-                      _pathCtrl.text = selected;
-                      if (_nameCtrl.text.trim().isEmpty) {
-                        _nameCtrl.text = selected.split('/').last;
+                if (!PlatformInfo.isMobile || widget.pickDirectory != null) ...[
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final selected =
+                          await (widget.pickDirectory?.call() ??
+                              getDirectoryPath(
+                                confirmButtonText: 'Select Project',
+                              ));
+                      if (selected != null && selected.isNotEmpty) {
+                        _pathCtrl.text = selected;
+                        if (_nameCtrl.text.trim().isEmpty) {
+                          _nameCtrl.text = selected.split('/').last;
+                        }
+                        if (widget.pickDirectory == null &&
+                            getIt.isRegistered<MacosBookmarkService>()) {
+                          unawaited(
+                            getIt<MacosBookmarkService>().saveBookmarkForPath(
+                              selected,
+                            ),
+                          );
+                        }
                       }
-                      if (widget.pickDirectory == null &&
-                          getIt.isRegistered<MacosBookmarkService>()) {
-                        unawaited(
-                          getIt<MacosBookmarkService>().saveBookmarkForPath(
-                            selected,
-                          ),
-                        );
-                      }
-                    }
-                  },
-                  icon: const Icon(Icons.folder_open, size: 16),
-                  label: const Text('Browse...'),
-                ),
+                    },
+                    icon: const Icon(Icons.folder_open, size: 16),
+                    label: const Text('Browse...'),
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: 8),

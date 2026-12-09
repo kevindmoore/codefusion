@@ -18,11 +18,7 @@ typedef UploadAttachment = Future<String> Function({
 /// a phone's (`/data/user/0/...`), or a desktop app connected to a Host on
 /// another Mac. Then the file is uploaded and the Host's copy is used.
 class AttachmentResolver {
-  AttachmentResolver({
-    required this.upload,
-    this._uploadFiles,
-    this.hostUri,
-  });
+  AttachmentResolver({required this.upload, this._uploadFiles, this.hostUri});
 
   final UploadAttachment upload;
 

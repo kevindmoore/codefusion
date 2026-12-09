@@ -5,14 +5,10 @@ import 'package:material_ui/material_ui.dart';
 /// A finished stretch of tool calls folded into one line. Expanding it shows
 /// each call as its own row, as they appeared while the agent worked.
 class ToolRunTile extends StatelessWidget {
-  const ToolRunTile({
-    super.key,
-    required this.run,
-    required this.onOpenFileLink,
-  });
+  const ToolRunTile({super.key, required this.run, this.onOpenFileLink});
 
   final ToolRunItem run;
-  final void Function(String path, int? line) onOpenFileLink;
+  final void Function(String path, int? line)? onOpenFileLink;
 
   @override
   Widget build(BuildContext context) {

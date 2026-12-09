@@ -16,6 +16,21 @@ class ConversationTurnQueue {
   final _waiting = <String, List<Map<String, Object?>>>{};
   final _cancelled = <String>{};
   final _provider = <String, ProviderKind>{};
+  final _seenClientIds = <String, List<String>>{};
+
+  /// How many client message ids are remembered per conversation.
+  static const _seenLimit = 50;
+
+  /// Records the app's id for a sent message. False when it was taken
+  /// before: the app resent it after losing the connection before the
+  /// answer arrived, and it must not run twice.
+  bool firstDelivery(String conversationId, String clientMessageId) {
+    final seen = _seenClientIds.putIfAbsent(conversationId, () => []);
+    if (seen.contains(clientMessageId)) return false;
+    seen.add(clientMessageId);
+    if (seen.length > _seenLimit) seen.removeAt(0);
+    return true;
+  }
 
   /// Whether a turn is running or about to start for [conversationId].
   bool isBusy(String conversationId) => _busy.contains(conversationId);
@@ -45,11 +60,15 @@ class ConversationTurnQueue {
   /// The provider running [conversationId]'s turn, if it is known yet.
   ProviderKind? providerFor(String conversationId) => _provider[conversationId];
 
-  /// Stops the running turn: drops waiting messages and marks the turn so it
-  /// does not start if it is still being set up. Returns the provider the
-  /// turn runs on, if known.
-  ProviderKind? requestCancel(String conversationId) {
-    clearWaiting(conversationId);
+  /// Stops the running turn: drops waiting messages (unless [keepWaiting],
+  /// for "Send now", whose message is already first in line) and marks the
+  /// turn so it does not start if it is still being set up. Returns the
+  /// provider the turn runs on, if known.
+  ProviderKind? requestCancel(
+    String conversationId, {
+    bool keepWaiting = false,
+  }) {
+    if (!keepWaiting) clearWaiting(conversationId);
     if (_busy.contains(conversationId)) _cancelled.add(conversationId);
     return _provider[conversationId];
   }
@@ -63,6 +82,14 @@ class ConversationTurnQueue {
   int enqueue(String conversationId, Map<String, Object?> payload) {
     final list = _waiting.putIfAbsent(conversationId, () => []);
     list.add(payload);
+    return list.length;
+  }
+
+  /// Puts [payload] ahead of every waiting request ("Send now"). Returns how
+  /// many turns now wait, including this one.
+  int enqueueFirst(String conversationId, Map<String, Object?> payload) {
+    final list = _waiting.putIfAbsent(conversationId, () => []);
+    list.insert(0, payload);
     return list.length;
   }
 

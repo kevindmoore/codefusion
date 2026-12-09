@@ -5,17 +5,49 @@ import 'dart:math';
 
 import 'package:async/async.dart';
 import 'package:codefusion_relay/codefusion_relay.dart';
+import 'package:connectivity/connectivity.dart';
 import 'package:test/test.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 const _wait = Duration(seconds: 5);
 
-/// A fresh, valid Host id: 16 random bytes, base64url without padding.
-String newHostId() {
-  final rng = Random.secure();
-  return base64Url
-      .encode(List<int>.generate(16, (_) => rng.nextInt(256)))
-      .replaceAll('=', '');
+/// The key behind each id [newHostId] made, for [connectControl].
+final _hostKeys = <String, NoiseKeyPair>{};
+
+/// A fresh Host id, derived from a new Host key (kept for [connectControl]).
+Future<String> newHostId() async {
+  final key = await NoiseKeyPair.generate();
+  final id = RelayHostProof.hostIdFor(key.publicKey);
+  _hostKeys[id] = key;
+  return id;
+}
+
+/// The public key behind [id], base64url.
+String hostKeyText(String id) => RelayHostProof.encode(_hostKeys[id]!.publicKey);
+
+/// Opens a control socket without answering the challenge.
+Future<Peer> connectUnproven(RelayServer relay, String id) =>
+    connect(relay, 'v1/host?id=$id&key=${hostKeyText(id)}');
+
+/// Reads the relay's challenge and answers it with [key].
+Future<void> answerChallenge(Peer control, String id, NoiseKeyPair key) async {
+  final challenge =
+      jsonDecode(await control.next() as String) as Map<String, Object?>;
+  expect(challenge['type'], 'challenge');
+  control.send(
+    jsonEncode({
+      'type': 'proof',
+      'mac': RelayHostProof.respond(
+        hostKey: key,
+        hostId: id,
+        relayPublicKey: RelayHostProof.decode(challenge['key'] as String)!,
+        nonce: RelayHostProof.decode(
+          challenge['nonce'] as String,
+          length: RelayHostProof.nonceLength,
+        )!,
+      ),
+    }),
+  );
 }
 
 /// One test-side WebSocket with a queue of what it received.
@@ -54,8 +86,20 @@ Future<Peer> connect(RelayServer relay, String pathAndQuery) async {
   return Peer(channel);
 }
 
-Future<Peer> connectControl(RelayServer relay, String id) =>
-    connect(relay, 'v1/host?id=$id');
+/// A control socket that has proven its key, past the `registered` notice
+/// (unless the relay refuses it, which [Peer.closed] then shows).
+Future<Peer> connectControl(RelayServer relay, String id) async {
+  final control = await connectUnproven(relay, id);
+  await answerChallenge(control, id, _hostKeys[id]!);
+  try {
+    final notice =
+        jsonDecode(await control.next() as String) as Map<String, Object?>;
+    expect(notice['type'], 'registered');
+  } on StateError {
+    // Closed instead (for example, relay full).
+  }
+  return control;
+}
 
 Future<Peer> connectPhone(RelayServer relay, String id) =>
     connect(relay, 'v1/client?id=$id');

@@ -411,7 +411,7 @@ void main() {
           '{"model":"gemma","temp":0}\n'
           'EOF\n'
           'sed -i \'\' \'s/a;b/c|d/\' /tmp/probe.json; '
-          'for i in 1 2 3; do FOO=1 curl -s http://localhost; '
+          'for i in 1 2 3; do CI=1 curl -s http://localhost; '
           'python3 -c "import json; d=1; print(d)"; done';
 
       final suggestion = PermissionSuggester.suggest('Bash', const {
@@ -424,6 +424,8 @@ void main() {
         'Bash(python3 *)',
       ]);
       expect(suggestion.broad, 'Bash(cat *)');
+      final saved = [for (final r in suggestion.segmentRules) _rule(r)];
+      expect(_bash(saved, messy), isTrue);
     });
 
     test(
@@ -446,23 +448,26 @@ void main() {
       },
     );
 
-    test('rm and other risky commands are offered only as the exact command', () {
-      const command = 'rm -rf build && flutter test && rm -f a.log';
-      final s = PermissionSuggester.suggest('Bash', const {
-        'command': command,
-      });
-      expect(s.segmentRules, [
-        'Bash(rm -rf build)',
-        'Bash(flutter *)',
-        'Bash(rm -f a.log)',
-      ]);
-      expect(s.segmentRules, isNot(contains('Bash(rm *)')));
-      final saved = [for (final r in s.segmentRules) _rule(r)];
-      // Remembering covers this exact command again...
-      expect(_bash(saved, command), isTrue);
-      // ...but not a different rm.
-      expect(_bash(saved, 'rm -rf ~'), isNull);
-      expect(_bash(saved, 'flutter test && rm -rf lib'), isNull);
-    });
+    test(
+      'rm and other risky commands are offered only as the exact command',
+      () {
+        const command = 'rm -rf build && flutter test && rm -f a.log';
+        final s = PermissionSuggester.suggest('Bash', const {
+          'command': command,
+        });
+        expect(s.segmentRules, [
+          'Bash(rm -rf build)',
+          'Bash(flutter *)',
+          'Bash(rm -f a.log)',
+        ]);
+        expect(s.segmentRules, isNot(contains('Bash(rm *)')));
+        final saved = [for (final r in s.segmentRules) _rule(r)];
+        // Remembering covers this exact command again...
+        expect(_bash(saved, command), isTrue);
+        // ...but not a different rm.
+        expect(_bash(saved, 'rm -rf ~'), isNull);
+        expect(_bash(saved, 'flutter test && rm -rf lib'), isNull);
+      },
+    );
   });
 }

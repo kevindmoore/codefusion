@@ -1,5 +1,7 @@
+import 'package:codefusion/features/conversation/code_block_bubble.dart';
 import 'package:codefusion/features/conversation/conversation_panel.dart';
 import 'package:codefusion/features/conversation/message_bubble.dart';
+import 'package:flutter/services.dart';
 import 'package:codefusion/features/conversation/permission_summary.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
@@ -98,8 +100,8 @@ void main() {
 
       expect(find.text('1 Approval Needed · 1 Error'), findsOneWidget);
       expect(find.text('Deny'), findsOneWidget);
-      expect(find.text('Allow Once'), findsOneWidget);
-      expect(find.text('Allow Always'), findsOneWidget);
+      expect(find.text('Allow once'), findsOneWidget);
+      expect(find.text('Allow for this chat'), findsOneWidget);
 
       // Test Deny clears the permission.
       await tester.tap(find.text('Deny'));
@@ -117,7 +119,7 @@ void main() {
         ),
       ];
       await tester.pump();
-      await tester.tap(find.text('Allow Once'));
+      await tester.tap(find.text('Allow once'));
       await tester.pump();
       expect(store.pendingPermissions.value, isEmpty);
       expect(store.autoApproveConversations.value.contains('c1'), isFalse);
@@ -132,7 +134,7 @@ void main() {
         ),
       ];
       await tester.pump();
-      await tester.tap(find.text('Allow Always'));
+      await tester.tap(find.text('Allow for this chat'));
       await tester.pump();
       expect(store.pendingPermissions.value, isEmpty);
       expect(store.autoApproveConversations.value.contains('c1'), isTrue);
@@ -277,5 +279,107 @@ void main() {
     expect(find.byTooltip('Run in Terminal'), findsOneWidget);
     await tester.tap(find.byTooltip('Run in Terminal'));
     expect(ran, ['flutter test\n']);
+
+    // Reply copy sits in the top right corner, not under the text.
+    final bubble = tester.getRect(find.byType(MessageBubble));
+    final copy = tester.getRect(find.byTooltip('Copy reply'));
+    expect(copy.right, closeTo(bubble.right, 12));
+    expect(copy.top, lessThan(bubble.top + 24));
+
+    // The shell command shows as a "$ command" bubble.
+    expect(find.text(r'$'), findsOneWidget);
+  });
+
+  testWidgets('copy buttons confirm with a check mark', (tester) async {
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: CodeBlockBubble(lang: 'bash', code: 'npm run dev\n'),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byTooltip('Copy Code'));
+    await tester.pump();
+    expect(copied, ['npm run dev']);
+    expect(find.byIcon(Icons.check), findsOneWidget);
+    expect(find.byTooltip('Run in Terminal'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byIcon(Icons.check), findsNothing);
+  });
+
+  testWidgets('recoverable tool errors start collapsed as quiet Tool Notices', (
+    tester,
+  ) async {
+    final store = WorkspaceStore(HostClient(Uri.parse('ws://127.0.0.1:1/ws')));
+    final now = DateTime.now().toUtc();
+    store.projects.value = [
+      Project(
+        id: 'p1',
+        name: 'Demo',
+        rootPath: '/tmp/demo',
+        createdAt: now,
+        updatedAt: now,
+      ),
+    ];
+    store.selectedProjectId.value = 'p1';
+    store.conversationsByProject.value = {
+      'p1': [
+        Conversation(
+          id: 'c1',
+          projectId: 'p1',
+          title: 'Test Conv',
+          provider: ProviderKind.claudeCode,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      ],
+    };
+    store.selectedConversationId.value = 'c1';
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ConversationPanel(store: store, onReviewChanges: () {}),
+        ),
+      ),
+    );
+
+    store.handleAgentError({
+      'id': 'tool-err-1',
+      'conversationId': 'c1',
+      'title': 'Tool error: Bash',
+      'toolName': 'Bash',
+      'toolInput': '{"command":"grep foo bar"}',
+      'message': 'Exit code 1',
+      'kind': 'tool',
+    });
+    await tester.pump();
+
+    expect(find.text('1 Tool Notice'), findsOneWidget);
+    // Collapsed by default so transient tool exits don't hijack the screen.
+    expect(find.text('Exit code 1'), findsNothing);
+
+    // Tapping the header expands the quiet notice card.
+    await tester.tap(find.text('1 Tool Notice'));
+    await tester.pump();
+    expect(find.text('Exit code 1'), findsOneWidget);
   });
 }

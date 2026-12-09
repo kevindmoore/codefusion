@@ -9,6 +9,7 @@ import 'package:core/core.dart';
 import 'package:test/test.dart';
 
 const _base = RouterEndpointConfig(
+  backend: RouterBackend.local,
   baseUrl: 'http://127.0.0.1:1234/v1',
   model: 'router-model',
 );

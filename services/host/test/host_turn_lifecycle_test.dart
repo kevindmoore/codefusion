@@ -224,6 +224,239 @@ void main() {
     expect(doneEvents().single['status'], ConversationStatus.idle.name);
     expect(await status(), ConversationStatus.idle);
     expect(r.turnQueue.isBusy('c'), isFalse);
+    // The router chose Codex, but the Stop came first: nothing moved.
+    final stored = (await db.getConversation('c'))!;
+    expect(stored.provider, ProviderKind.claudeCode);
+    expect(stored.nativeSessionId, 'claude-old-session');
+    final roles = [for (final m in await db.listMessages('c')) m.role];
+    expect(roles, isNot(contains('routing')));
+  });
+
+  test('Stop while a permission prompt waits denies it and ends the turn; '
+      'the next message runs', () async {
+    claude.hold = Completer<void>();
+    final r = routes(codexRouter());
+    await r.send({...send('one'), 'model': null});
+    await _until(() => claude.requests.isNotEmpty);
+    final answer = claude.requests.single.onPermissionRequest!(
+      'req-1',
+      'Bash',
+      '{"command":"ls -la"}',
+    );
+    await _until(
+      () => events.any((e) => e.$1 == HostMethods.eventPermissionRequested),
+    );
+    expect(await status(), ConversationStatus.waitingForPermission);
+    await r.cancel({'conversationId': 'c', 'provider': 'claudeCode'});
+    expect(await answer.timeout(const Duration(seconds: 5)), isFalse);
+    expect(
+      events.where((e) => e.$1 == HostMethods.eventPermissionResolved),
+      hasLength(1),
+    );
+    await _until(() => !r.turnQueue.isBusy('c'));
+    expect(await status(), ConversationStatus.idle);
+    claude.hold = null;
+    await r.send({...send('two'), 'model': null});
+    await _until(() => claude.requests.length == 2);
+  });
+
+  group('questions from the agent', () {
+    const input = {
+      'questions': [
+        {
+          'question': 'How should I handle deletions?',
+          'header': 'Deletions',
+          'multiSelect': false,
+          'options': [
+            {'label': 'Allow rm', 'description': 'Approve rm commands'},
+            {'label': 'Give me a list', 'description': 'Collect them'},
+          ],
+        },
+      ],
+    };
+
+    /// Starts a turn and has the agent ask [input]. The answer is wrapped so
+    /// the async function does not wait for it.
+    Future<({Future<Map<String, String>?> answer})> ask(
+      HostTurnRoutes r,
+    ) async {
+      claude.hold = Completer<void>();
+      await r.send({...send('one'), 'model': null});
+      await _until(() => claude.requests.isNotEmpty);
+      final answer = claude.requests.single.onQuestion!('req-q', input);
+      await _until(
+        () => events.any((e) => e.$1 == HostMethods.eventPermissionRequested),
+      );
+      return (answer: answer);
+    }
+
+    test('the chosen answers go back to the agent', () async {
+      final r = routes(codexRouter());
+      final answer = (await ask(r)).answer;
+      final request = events
+          .firstWhere((e) => e.$1 == HostMethods.eventPermissionRequested)
+          .$2;
+      expect(request['toolName'], 'AskUserQuestion');
+      // No saved rule can answer for the user, so none is offered.
+      expect(request.containsKey('exactRule'), isFalse);
+      expect(await status(), ConversationStatus.waitingForPermission);
+
+      await permissions.handle(HostMethods.permissionRespond, {
+        'requestId': 'req-q',
+        'approved': true,
+        'answers': {'How should I handle deletions?': 'Give me a list'},
+      });
+      expect(await answer, {'How should I handle deletions?': 'Give me a list'});
+      expect(
+        events.where((e) => e.$1 == HostMethods.eventPermissionResolved),
+        hasLength(1),
+      );
+      expect(await status(), ConversationStatus.working);
+      claude.hold!.complete();
+    });
+
+    test('skipping the question gives the agent no answers', () async {
+      final r = routes(codexRouter());
+      final answer = (await ask(r)).answer;
+      await permissions.handle(HostMethods.permissionRespond, {
+        'requestId': 'req-q',
+        'approved': false,
+      });
+      expect(await answer, isNull);
+      claude.hold!.complete();
+    });
+
+    test('approving without choosing is not an answer', () async {
+      final r = routes(codexRouter());
+      final answer = (await ask(r)).answer;
+      await permissions.handle(HostMethods.permissionRespond, {
+        'requestId': 'req-q',
+        'approved': true,
+      });
+      expect(await answer, isNull);
+      claude.hold!.complete();
+    });
+
+    test('Stop declines a question that is waiting', () async {
+      final r = routes(codexRouter());
+      final answer = (await ask(r)).answer;
+      await r.cancel({'conversationId': 'c', 'provider': 'claudeCode'});
+      expect(await answer.timeout(const Duration(seconds: 5)), isNull);
+      await _until(() => !r.turnQueue.isBusy('c'));
+      expect(await status(), ConversationStatus.idle);
+    });
+  });
+
+  test('a message resent with the same client id runs once', () async {
+    claude.hold = Completer<void>();
+    final r = routes(codexRouter());
+    final message = {...send('once'), 'model': null, 'clientMessageId': 'm1'};
+    await r.send(message);
+    await _until(() => claude.requests.isNotEmpty);
+    // The app lost the answer and sends it again.
+    final again = await r.send(message);
+    expect(again['duplicate'], isTrue);
+    expect(r.turnQueue.waitingCount('c'), 0);
+    claude.hold!.complete();
+    await _until(() => !r.turnQueue.isBusy('c'));
+    expect(claude.requests, hasLength(1));
+    final users = [
+      for (final m in await db.listMessages('c'))
+        if (m.role == 'user') m.text,
+    ];
+    expect(users, ['once']);
+    // A different message is not a repeat.
+    await r.send({...message, 'clientMessageId': 'm2'});
+    await _until(() => claude.requests.length == 2);
+  });
+
+  test('Send now stops the running turn and runs the new message next, '
+      'ahead of messages already waiting', () async {
+    claude.hold = Completer<void>();
+    final r = routes(codexRouter());
+    await r.send({...send('one'), 'model': null});
+    await _until(() => claude.requests.length == 1);
+    // Queued normally while one runs.
+    final waited = await r.send({...send('two'), 'model': null});
+    expect(waited['queued'], isTrue);
+    expect(claude.cancels, isEmpty);
+    // "Send now".
+    final now = await r.send({
+      ...send('urgent'),
+      'model': null,
+      'interrupt': true,
+    });
+    expect(now['interrupted'], isTrue);
+    expect(claude.cancels, ['c']);
+    await _until(() => claude.requests.length == 2);
+    expect(claude.requests[1].prompt, 'urgent');
+    // The message queued before it was kept and runs after it.
+    claude.hold!.complete();
+    await _until(() => claude.requests.length == 3);
+    expect(claude.requests[2].prompt, 'two');
+    await _until(() => !r.turnQueue.isBusy('c'));
+    expect(await status(), ConversationStatus.completed);
+  });
+
+  test('Send now with nothing running just sends', () async {
+    final r = routes(codexRouter());
+    final res = await r.send({
+      ...send('hi'),
+      'model': null,
+      'interrupt': true,
+    });
+    expect(res['interrupted'], isNull);
+    await _until(() => !r.turnQueue.isBusy('c'));
+    expect(claude.requests.single.prompt, 'hi');
+    expect(claude.cancels, isEmpty);
+  });
+
+  test('a provider event after the turn ended is ignored', () async {
+    claude.script = (id) => [
+      AgentEvent(conversationId: id, kind: AgentEventKind.completed),
+      AgentEvent(
+        conversationId: id,
+        kind: AgentEventKind.failed,
+        errorMessage: 'late',
+      ),
+    ];
+    final r = routes(codexRouter());
+    await r.send({...send('hi'), 'model': null});
+    await _until(() => !r.turnQueue.isBusy('c'));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(doneEvents(), hasLength(1));
+    expect(await status(), ConversationStatus.completed);
+  });
+
+  test('a queued message still runs when recording a setup failure '
+      'fails too', () async {
+    final setup = Completer<String?>();
+    var calls = 0;
+    final handler = HostAgentHandler(
+      db: db,
+      providerRegistry: registry,
+      permissions: permissions,
+      emitEvent: (m, p) {
+        if (m == HostMethods.eventAgentError) throw StateError('app gone');
+        emit(m, p);
+      },
+      buildTurnContext: ({
+        required conversationId,
+        required provider,
+        required workingDirectory,
+        required prompt,
+      }) => ++calls == 1 ? setup.future : Future.value(null),
+    );
+    final first = handler.sendConversationMessage({
+      ...send('one'),
+      'model': null,
+    });
+    await _until(() => calls == 1);
+    await handler.sendConversationMessage({...send('two'), 'model': null});
+    setup.completeError(StateError('context broke'));
+    await expectLater(first, throwsStateError);
+    await _until(() => claude.requests.any((r) => r.prompt == 'two'));
+    await _until(() => !handler.turnQueue.isBusy('c'));
   });
 
   test('Stop goes to the provider Auto chose, not the one the app sent; '
@@ -324,17 +557,20 @@ void main() {
   test('deleting a conversation mid-turn stops the turn', () async {
     claude.hold = Completer<void>();
     final r = routes(codexRouter());
+    final attachmentsDeleted = <String>[];
     final handler = HostConversationHandler(
       db: db,
       emitEvent: emit,
       nextId: (p) => p,
       turnFiles: r.turnFiles,
       cancelTurn: r.cancelTurn,
+      deleteAttachments: (id) async => attachmentsDeleted.add(id),
     );
     await r.send({...send('hi'), 'model': null});
     await _until(() => claude.requests.isNotEmpty);
     await handler.handle(HostMethods.conversationDelete, {'id': 'c'});
     expect(claude.cancels, ['c']);
+    expect(attachmentsDeleted, ['c']);
     await _until(() => !r.turnQueue.isBusy('c'));
     expect(r.turnFiles.get('c'), isNull);
   });

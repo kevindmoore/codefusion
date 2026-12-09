@@ -48,6 +48,22 @@ void main() {
       expect(file.readAsLinesSync(), hasLength(1));
     });
 
+    test('a running Host rotates a log that grew past the limit', () {
+      final log = HostLog(file.path, maxBytes: 300, checkEvery: 5);
+      for (var i = 0; i < 20; i++) {
+        log.info('host', 'line $i ${'x' * 40}');
+      }
+      final old = File('${file.path}.1');
+      expect(old.existsSync(), isTrue, reason: 'rotated without a restart');
+      expect(file.lengthSync(), lessThan(300 + 100));
+      final lines = [...old.readAsLinesSync(), ...file.readAsLinesSync()];
+      expect(lines.last, contains('line 19'));
+      if (!Platform.isWindows) {
+        final mode = file.statSync().mode & 0x1ff;
+        expect(mode, 0x180, reason: 'the new file is owner-only (0600)');
+      }
+    });
+
     test('never throws when the log cannot be written', () {
       final log = HostLog('${dir.path}/missing/dir/host.log');
       expect(() => log.error('x', 'y'), returnsNormally);

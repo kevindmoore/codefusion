@@ -10,7 +10,13 @@ import 'package:codefusion_host/src/routing/router_config_store.dart';
 import 'package:drift/native.dart';
 import 'package:persistence/persistence.dart';
 
+import 'src/login_shell_env.dart';
+
 Future<void> main(List<String> args) async {
+  // Whoever started the Host (the app, the login item, a launcher, a
+  // script) may have given it a minimal PATH: run again with the login
+  // shell's PATH so provider CLIs, git and flutter are found.
+  await LoginShellEnv.relaunchIfNeeded(args);
   final home = Platform.environment['HOME'] ?? '.';
   final dataDir = Directory('$home/.codefusion');
   if (!dataDir.existsSync()) dataDir.createSync(recursive: true);
@@ -29,6 +35,7 @@ Future<void> main(List<String> args) async {
 
 Future<void> _run(Directory dataDir, String logPath, HostLog log) async {
   log.info('host', 'starting (pid $pid)');
+  log.info('host', LoginShellEnv.describe(Platform.environment));
 
   final db = CodeFusionDatabase(
     NativeDatabase(File('${dataDir.path}/codefusion.db')),
@@ -55,7 +62,16 @@ Future<void> _run(Directory dataDir, String logPath, HostLog log) async {
   final port =
       int.tryParse(Platform.environment['CODEFUSION_HOST_PORT'] ?? '') ?? 7420;
 
-  await host.start(port: port);
+  try {
+    await host.start(port: port);
+  } on SocketException catch (e) {
+    // Usually another Host already owns the port (the app started one and
+    // the login item started a second). Exit instead of idling.
+    log.error('host', 'could not listen on port $port', error: e);
+    await db.close();
+    exit(2);
+  }
+  log.info('host', 'listening on 127.0.0.1:${host.port}');
   stdout.writeln('CodeFusion Host listening on ws://127.0.0.1:${host.port}');
   stdout.writeln(
     Platform.environment['CODEFUSION_HOST_TOKEN']?.trim().isNotEmpty == true
@@ -63,9 +79,17 @@ Future<void> _run(Directory dataDir, String logPath, HostLog log) async {
         : 'Access token: ${tokenFile.path} (enter it in Connect to Host)',
   );
 
-  ProcessSignal.sigint.watch().listen((_) async {
-    await host.stop();
-    await db.close();
-    exit(0);
-  });
+  // SIGINT from a terminal; SIGTERM from the app ("Restart Host", or quit
+  // with "keep running" off), launchd or pkill.
+  var stopping = false;
+  for (final signal in [ProcessSignal.sigint, ProcessSignal.sigterm]) {
+    signal.watch().listen((_) async {
+      if (stopping) return;
+      stopping = true;
+      log.info('host', 'stopping (${signal.name})');
+      await host.stop();
+      await db.close();
+      exit(0);
+    });
+  }
 }

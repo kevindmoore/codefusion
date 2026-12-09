@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements for the embedded CodeFusion Host (scripts/embed_host.sh).
+  Under the hardened runtime, macOS kills a Dart AOT executable at launch
+  (exit 137) unless it may map unsigned executable memory. Measured
+  2026-12-06: allow-jit alone is not enough; this key is.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+</dict>
+</plist>

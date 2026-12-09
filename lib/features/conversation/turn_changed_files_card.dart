@@ -1,4 +1,6 @@
 import 'package:codefusion/app/app_theme.dart';
+import 'package:codefusion/features/conversation/code_block_bubble.dart';
+import 'package:codefusion/features/conversation/file_reference.dart';
 import 'package:codefusion/features/conversation/message_bubble.dart';
 import 'package:codefusion/features/git/git_status_badge.dart';
 import 'package:core/core.dart';
@@ -99,6 +101,14 @@ class TurnChangedFilesCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 6),
+                    SelectionContainer.disabled(
+                      child: CopyIconButton(
+                        text: shown[i].path,
+                        tooltip: FileReference.copyTooltip,
+                        dense: true,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
                   ],
                 ),
               ),

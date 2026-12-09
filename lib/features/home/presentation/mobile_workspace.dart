@@ -29,10 +29,29 @@ class MobileWorkspace extends StatefulWidget {
 
 class _MobileWorkspaceState extends State<MobileWorkspace> {
   void Function()? _disposeFollowChat;
+  void Function()? _disposeHistory;
+  final _history = signal<List<String>>([]);
+  late String _lastPanelId;
+  bool _popping = false;
+
+  static const _maxHistory = 20;
 
   @override
   void initState() {
     super.initState();
+    _lastPanelId = widget.activePanelId.peek();
+    _disposeHistory = effect(() {
+      final current = widget.activePanelId.value;
+      if (current == _lastPanelId) return;
+      if (!_popping) {
+        final next = [..._history.peek(), _lastPanelId];
+        if (next.length > _maxHistory) {
+          next.removeRange(0, next.length - _maxHistory);
+        }
+        _history.value = next;
+      }
+      _lastPanelId = current;
+    });
     final requests = widget.conversationOpenRequests;
     if (requests == null) return;
     final initial = requests.peek();
@@ -46,7 +65,19 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
   @override
   void dispose() {
     _disposeFollowChat?.call();
+    _disposeHistory?.call();
     super.dispose();
+  }
+
+  void _popHistory() {
+    final stack = _history.peek();
+    if (stack.isEmpty) return;
+    final previous = stack.last;
+    _history.value = stack.sublist(0, stack.length - 1);
+    _popping = true;
+    _lastPanelId = previous;
+    widget.activePanelId.value = previous;
+    _popping = false;
   }
 
   Signal<String> get activePanelId => widget.activePanelId;
@@ -64,7 +95,6 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
     'files',
     'history',
     'runners',
-    'terminal',
     'logs',
     'diagnostics',
     'memory',
@@ -104,6 +134,7 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
     return SignalBuilder(
       builder: (context) {
         final currentId = activePanelId.value;
+        final canPop = _history.value.isEmpty;
         final desc =
             registry[currentId] ??
             registry['conversation'] ??
@@ -111,8 +142,14 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
         // The on-screen keyboard already takes ~40% of a phone's height;
         // give the rest to the panel rather than the nav bar. The height
         // comes from the window: under the Scaffold, MediaQuery reports 0.
-        return KeyboardHeight(
-          builder: (context, keyboard) => _body(context, desc, keyboard > 0),
+        return PopScope(
+          canPop: canPop,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _popHistory();
+          },
+          child: KeyboardHeight(
+            builder: (context, keyboard) => _body(context, desc, keyboard > 0),
+          ),
         );
       },
     );

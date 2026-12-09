@@ -84,4 +84,49 @@ void main() {
     await mac2.dispose();
     await host.stop();
   });
+
+  test('a duplicate Host failing to bind the port does not mark working turns failed', () async {
+    final host1 = await startHost();
+    final db2 = CodeFusionDatabase(NativeDatabase(dbFile));
+    final host2 = CodeFusionHostService(
+      db: db2,
+      providerRegistry: ProviderRegistry(),
+      hostLogPath: '${dir.path}/host.log',
+    );
+    try {
+      final now = DateTime.now().toUtc();
+      await host1.db.upsertProject(
+        Project(
+          id: 'p1',
+          name: 'Demo',
+          rootPath: dir.path,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      await host1.db.upsertConversation(
+        Conversation(
+          id: 'c1',
+          projectId: 'p1',
+          title: 'Active chat',
+          status: ConversationStatus.working,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+
+      await expectLater(
+        host2.start(port: host1.port),
+        throwsA(isA<SocketException>()),
+      );
+
+      final convs = await host1.db.listConversations('p1');
+      expect(convs.single.status, ConversationStatus.working);
+      expect(await host1.db.listMessages('c1'), isEmpty);
+    } finally {
+      await db2.close();
+      await host1.stop();
+      await host1.db.close();
+    }
+  });
 }

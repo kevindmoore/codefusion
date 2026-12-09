@@ -45,13 +45,7 @@ jobs:
         with:
           flutter-version: '3.50.1'
           channel: stable
-      - name: Desktop Analyze & Test
-        run: |
-          flutter pub get
-          flutter analyze
-          flutter test
-      - name: Mobile Analyze & Test
-        working-directory: apps/mobile
+      - name: App Analyze & Test
         run: |
           flutter pub get
           flutter analyze

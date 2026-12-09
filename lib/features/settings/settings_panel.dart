@@ -1,10 +1,16 @@
 import 'package:codefusion/app/app_theme.dart';
+import 'package:codefusion/app/di.dart';
+import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/settings/connect_phone_dialog.dart';
+import 'package:codefusion/features/settings/default_chat_setting.dart';
+import 'package:codefusion/features/settings/external_editor_setting.dart';
 import 'package:codefusion/features/settings/host_connection_dialog.dart';
+import 'package:codefusion/features/settings/host_settings_section.dart';
 import 'package:codefusion/features/settings/permission_rules_dialog.dart';
 import 'package:codefusion/features/settings/router_settings_dialog.dart';
 import 'package:codefusion/features/settings/setup_dialog.dart';
+import 'package:codefusion/services/host_launcher.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
@@ -19,20 +25,47 @@ class SettingsPanel extends StatefulWidget {
 }
 
 class _SettingsPanelState extends State<SettingsPanel> {
-  String _selectedEditor = 'idea';
+  /// The bundled-Host launcher, when this Mac app has a Host to start.
+  HostLauncher? get _launcher {
+    if (!getIt.isRegistered<HostLauncher>()) return null;
+    final launcher = getIt<HostLauncher>();
+    return launcher.isAvailable ? launcher : null;
+  }
+
+  /// Forgets the Mac this phone is paired with, after asking.
+  Future<void> _confirmUnpair() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Unpair from this Mac?'),
+        content: const Text(
+          'This phone disconnects and forgets the Mac\'s address and access '
+          'token. Nothing on the Mac is changed. To use it again, scan its '
+          'QR code once more.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Unpair'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await widget.store.unpair();
+  }
 
   @override
   Widget build(BuildContext context) {
     return SignalBuilder(
       builder: (context) {
         final project = widget.store.selectedProject.value;
-        final currentEditor =
-            project?.preferredExternalEditor ?? _selectedEditor;
         // A phone is the thing being paired, so it scans; only the Mac
         // shows the code.
-        final mobile =
-            defaultTargetPlatform == TargetPlatform.android ||
-            defaultTargetPlatform == TargetPlatform.iOS;
+        final mobile = PlatformInfo.isMobile;
 
         return ListView(
           padding: const EdgeInsets.all(12),
@@ -55,7 +88,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                     : context.cfColors.warning,
               ),
               title: Text(
-                widget.store.client.uri.toString(),
+                widget.store.hostUri.value.toString(),
                 style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
                 overflow: TextOverflow.ellipsis,
               ),
@@ -65,6 +98,20 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 child: Text(mobile ? 'Pair with Mac' : 'Change'),
               ),
             ),
+            if (mobile && widget.store.isPaired)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: const ValueKey('settings-unpair'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: Theme.of(context).colorScheme.error,
+                    padding: EdgeInsets.zero,
+                  ),
+                  onPressed: _confirmUnpair,
+                  icon: const Icon(Icons.link_off, size: 16),
+                  label: const Text('Unpair from this Mac'),
+                ),
+              ),
             if (mobile)
               Text(
                 'To connect: on your Mac open CodeFusion → Settings → '
@@ -95,6 +142,12 @@ class _SettingsPanelState extends State<SettingsPanel> {
                   child: const Text('Show QR code'),
                 ),
               ),
+            if (!mobile && _launcher != null) ...[
+              const SizedBox(height: 12),
+              const Divider(),
+              const SizedBox(height: 8),
+              HostSettingsSection(store: widget.store, launcher: _launcher!),
+            ],
             const SizedBox(height: 12),
             const Divider(),
             const SizedBox(height: 8),
@@ -155,40 +208,59 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 child: const Text('Manage'),
               ),
             ),
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(
+                Icons.notifications_active_outlined,
+                size: 18,
+              ),
+              title: const Text(
+                'Beep when the agent is done',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+              ),
+              subtitle: const Text(
+                'Plays a sound once it has finished everything, not between '
+                'queued messages',
+                style: TextStyle(fontSize: 11),
+              ),
+              value: widget.store.beepWhenDone.value,
+              onChanged: widget.store.setBeepWhenDone,
+            ),
             const SizedBox(height: 8),
             const Divider(),
             const SizedBox(height: 8),
             const Text(
-              'External Editor',
+              'New Conversations',
               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
             ),
-            const SizedBox(height: 8),
-            DropdownButtonFormField<String>(
-              initialValue: currentEditor,
-              decoration: const InputDecoration(
-                labelText: 'Preferred External Tool',
-                border: OutlineInputBorder(),
-                isDense: true,
+            const SizedBox(height: 4),
+            Text(
+              'Provider and model every new conversation starts with.',
+              style: TextStyle(
+                fontSize: 11,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
-              items: const [
-                DropdownMenuItem(value: 'idea', child: Text('IntelliJ IDEA')),
-                DropdownMenuItem(value: 'vscode', child: Text('VS Code')),
-                DropdownMenuItem(value: 'finder', child: Text('Finder')),
-              ],
-              onChanged: (v) {
-                if (v == null) return;
-                setState(() => _selectedEditor = v);
-                if (project != null) {
-                  widget.store.projects.value = [
-                    for (final p in widget.store.projects.value)
-                      if (p.id == project.id)
-                        p.copyWith(preferredExternalEditor: v)
-                      else
-                        p,
-                  ];
-                }
-              },
             ),
+            const SizedBox(height: 8),
+            DefaultChatSetting(store: widget.store),
+            if (!mobile) ...[
+              const SizedBox(height: 12),
+              const Divider(),
+              const SizedBox(height: 8),
+              const Text(
+                'External Editor',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+              ),
+              const SizedBox(height: 8),
+              ExternalEditorSetting(
+                project: project,
+                canPickApplication: !kIsWeb,
+                onChanged: (toolId) => widget.store.updateProject(
+                  project!.copyWith(preferredExternalEditor: toolId),
+                ),
+              ),
+            ],
           ],
         );
       },

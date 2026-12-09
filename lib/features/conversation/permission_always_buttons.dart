@@ -1,20 +1,21 @@
+import 'package:codefusion/features/conversation/permission_exact_rule_card.dart';
 import 'package:core/core.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// The lower half of a permission prompt: what to remember for next time,
-/// then the answer buttons, with the deny choices on the left and the allow
-/// choices on the right.
+/// The lower half of a permission prompt: what "Always allow" will remember,
+/// then three answers: `Deny ▾` (with "Always deny" in its menu), `Allow
+/// once` and `Always allow`.
 ///
-/// For compound Bash commands (`segmentRules.length > 1`), each command part
-/// (e.g. `curl *`, `jq *`) is a chip the user can toggle. Shell navigation
-/// (`cd *`) and risky commands start unchecked. The Host offers risky
-/// commands such as `rm` only as the exact command (`rm -rf build`), never as
-/// `rm *`, so remembering one never approves a different delete.
+/// Only commands that still need approval are offered. When there are
+/// several, each is a chip the user can toggle; risky ones (`rm`, `mv`...)
+/// start unchecked. Commands saved rules already allow are listed in one
+/// muted line ([alreadyAllowed]) so it is clear what is new.
 class PermissionAlwaysButtons extends StatefulWidget {
   const PermissionAlwaysButtons({
     super.key,
     required this.rule,
     this.segmentRules = const [],
+    this.alreadyAllowed = const [],
     required this.onSelected,
     required this.onDeny,
     required this.onAllowOnce,
@@ -22,6 +23,7 @@ class PermissionAlwaysButtons extends StatefulWidget {
 
   final String rule;
   final List<String> segmentRules;
+  final List<String> alreadyAllowed;
   final void Function(
     bool allow,
     PermissionRemember remember,
@@ -42,6 +44,12 @@ class PermissionAlwaysButtons extends StatefulWidget {
   static bool isExactCommand(String rule) =>
       rule.startsWith('Bash(') && rule.endsWith(')') && !rule.endsWith(' *)');
 
+  /// Whether [rule] is long, multi-line, or compound and should be shown as a
+  /// structured breakdown rather than a single-line truncated chip.
+  static bool isLongExactRule(String rule) =>
+      isExactCommand(rule) &&
+      PermissionExactRuleCard.shouldExpand(describe(rule));
+
   /// The answer buttons: [deny] on the left, [allow] on the right. On a
   /// narrow screen the allow group wraps below the deny group.
   static Widget actionRow({
@@ -52,7 +60,11 @@ class PermissionAlwaysButtons extends StatefulWidget {
     crossAxisAlignment: WrapCrossAlignment.center,
     runSpacing: 8,
     children: [
-      Wrap(spacing: 8, children: deny),
+      Wrap(
+        spacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: deny,
+      ),
       Wrap(spacing: 8, children: allow),
     ],
   );
@@ -63,21 +75,29 @@ class PermissionAlwaysButtons extends StatefulWidget {
 }
 
 class _PermissionAlwaysButtonsState extends State<PermissionAlwaysButtons> {
-  /// Start unchecked: shell navigation (nothing to remember) and commands
-  /// that delete, move or take over things, which are better approved each
-  /// time. Unchecked commands still run now; they are just asked about again.
+  /// Start unchecked: commands that delete, move or take over things, which
+  /// are better approved each time. Unchecked commands still run now; they
+  /// are just asked about again.
   static const _defaultUnchecked = {
     'cd', 'pushd', 'popd', 'export', 'unset', //
     'rm', 'rmdir', 'mv', 'chmod', 'chown', 'sudo', 'kill', 'killall',
     'pkill', 'dd', 'shred', 'truncate',
   };
 
-  late Set<String> _selectedRules;
+  late Set<String> _selected;
+
+  /// Shell prompts list each new command as a chip, even when there is only
+  /// one, so it is always clear what "Always allow" saves and it can be
+  /// unchecked. Other tools (file edits, web fetches) show one line.
+  bool get _isCompound => _rules.any((r) => r.startsWith('Bash('));
+
+  List<String> get _rules =>
+      widget.segmentRules.isNotEmpty ? widget.segmentRules : [widget.rule];
 
   @override
   void initState() {
     super.initState();
-    _selectedRules = _initialSelection();
+    _selected = _initialSelection();
   }
 
   @override
@@ -85,145 +105,201 @@ class _PermissionAlwaysButtonsState extends State<PermissionAlwaysButtons> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.rule != widget.rule ||
         oldWidget.segmentRules.length != widget.segmentRules.length) {
-      _selectedRules = _initialSelection();
+      _selected = _initialSelection();
     }
   }
 
   Set<String> _initialSelection() {
-    if (widget.segmentRules.length <= 1) return {widget.rule};
-    final nonTrivial = widget.segmentRules
-        .where((r) => !_isDefaultUnchecked(r))
-        .toSet();
-    return nonTrivial.isNotEmpty ? nonTrivial : widget.segmentRules.toSet();
+    if (!_isCompound) return {widget.rule};
+    final safe = _rules.where((r) => !_isRisky(r)).toSet();
+    return safe.isNotEmpty ? safe : _rules.toSet();
   }
 
-  bool _isDefaultUnchecked(String rule) {
-    final desc = PermissionAlwaysButtons.describe(rule);
-    final prog = desc.split(RegExp(r'\s+')).first;
-    return _defaultUnchecked.contains(prog);
-  }
+  bool _isRisky(String rule) => _defaultUnchecked.contains(
+    PermissionAlwaysButtons.describe(rule).split(RegExp(r'\s+')).first,
+  );
 
-  String _chipLabel(String rule) {
+  /// The rules "Always allow" / "Always deny" save, in command order.
+  List<String> get _chosen => _isCompound
+      ? [
+          for (final r in _rules)
+            if (_selected.contains(r)) r,
+        ]
+      : [widget.rule];
+
+  String _label(String rule) {
     final desc = PermissionAlwaysButtons.describe(rule);
     return PermissionAlwaysButtons.isExactCommand(rule)
         ? '$desc (only this)'
         : desc;
   }
 
-  Widget _rememberSection(BuildContext context, bool isCompound) {
-    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
-    if (!isCompound) {
+  String _chipTooltip(String rule, bool selected) {
+    final desc = PermissionAlwaysButtons.describe(rule);
+    final what = PermissionAlwaysButtons.isExactCommand(rule)
+        ? 'exactly "$desc"'
+        : '${desc.replaceAll(RegExp(r' \*$'), '')} with any arguments';
+    return selected
+        ? 'Allowed from now on: $what'
+        : 'Not remembered: runs this time, asked again next time';
+  }
+
+  Widget _rememberLine(TextStyle muted) {
+    if (!_isCompound) {
       final exact = PermissionAlwaysButtons.isExactCommand(widget.rule);
       return Tooltip(
         message: 'Saved rule: ${widget.rule}',
-        child: Text(
-          exact
-              ? 'Always for this exact command: '
-                    '${PermissionAlwaysButtons.describe(widget.rule)}'
-              : 'Always for: ${PermissionAlwaysButtons.describe(widget.rule)}',
-          style: TextStyle(fontSize: 11, fontFamily: 'monospace', color: muted),
+        child: Text.rich(
+          TextSpan(
+            text: exact
+                ? 'Always allow remembers this exact command'
+                : 'Always allow remembers ',
+            children: [
+              if (!exact)
+                TextSpan(
+                  text: PermissionAlwaysButtons.describe(widget.rule),
+                  style: const TextStyle(fontFamily: 'monospace'),
+                ),
+            ],
+          ),
+          style: muted,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
       );
     }
+    final shortRules = [
+      for (final r in _rules)
+        if (!PermissionAlwaysButtons.isLongExactRule(r)) r,
+    ];
+    final longRules = [
+      for (final r in _rules)
+        if (PermissionAlwaysButtons.isLongExactRule(r)) r,
+    ];
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Tooltip(
-          message:
-              'Checked commands are allowed from now on. Unchecked ones '
-              'still run this time and are asked about again next time.',
-          child: Text(
-            'Remember next time:',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              color: muted,
-            ),
-          ),
-        ),
-        const SizedBox(height: 6),
         Wrap(
           spacing: 6,
           runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            for (final segRule in widget.segmentRules)
+            Tooltip(
+              message:
+                  'Checked commands are allowed from now on. Unchecked ones still '
+                  'run this time and are asked about again next time.',
+              child: Text(
+                _rules.length == 1
+                    ? 'Always allow will remember:'
+                    : 'Always allow will remember the checked ones:',
+                style: muted,
+              ),
+            ),
+            for (final rule in shortRules)
               FilterChip(
-                label: Text(
-                  _chipLabel(segRule),
-                  style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+                label: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Text(
+                    _label(rule),
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontFamily: 'monospace',
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-                tooltip: !_selectedRules.contains(segRule)
-                    ? 'Runs this time only; asked again next time'
-                    : PermissionAlwaysButtons.isExactCommand(segRule)
-                    ? 'Only this exact command will be allowed from now on'
-                    : 'Will be allowed from now on',
-                selected: _selectedRules.contains(segRule),
+                tooltip: _chipTooltip(rule, _selected.contains(rule)),
+                selected: _selected.contains(rule),
+                showCheckmark: true,
                 visualDensity: VisualDensity.compact,
                 materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                onSelected: (enabled) {
-                  setState(() {
-                    if (enabled) {
-                      _selectedRules.add(segRule);
-                    } else {
-                      _selectedRules.remove(segRule);
-                    }
-                  });
-                },
+                onSelected: (on) => setState(() {
+                  on ? _selected.add(rule) : _selected.remove(rule);
+                }),
               ),
           ],
         ),
+        for (final rule in longRules) ...[
+          const SizedBox(height: 6),
+          PermissionExactRuleCard(
+            command: PermissionAlwaysButtons.describe(rule),
+            alreadyAllowed: widget.alreadyAllowed,
+            selected: _selected.contains(rule),
+            onChanged: (on) => setState(() {
+              on ? _selected.add(rule) : _selected.remove(rule);
+            }),
+          ),
+        ],
       ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final isCompound = widget.segmentRules.length > 1;
-    final orderedSelected = isCompound
-        ? [
-            for (final r in widget.segmentRules)
-              if (_selectedRules.contains(r)) r,
-          ]
-        : [widget.rule];
-    final canSave = orderedSelected.isNotEmpty;
+    final scheme = Theme.of(context).colorScheme;
+    final muted = TextStyle(fontSize: 11, color: scheme.onSurfaceVariant);
+    final chosen = _chosen;
+    final canSave = chosen.isNotEmpty;
+    final denyAlwaysLabel = chosen.length > 1
+        ? 'Always deny the ${chosen.length} checked commands'
+        : 'Always deny ${PermissionAlwaysButtons.describe(chosen.firstOrNull ?? widget.rule)}';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        _rememberSection(context, isCompound),
+        _rememberLine(muted),
+        if (widget.alreadyAllowed.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Icon(Icons.check_circle_outline, size: 13, color: scheme.primary),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  'Already allowed: ${widget.alreadyAllowed.join(', ')}',
+                  style: muted,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 10),
         PermissionAlwaysButtons.actionRow(
           deny: [
             TextButton(onPressed: widget.onDeny, child: const Text('Deny')),
-            Tooltip(
-              message: isCompound && orderedSelected.length > 1
-                  ? 'Denies this exact command only. Select one command to '
-                        'deny that tool everywhere.'
-                  : 'Saved rule: ${orderedSelected.firstOrNull ?? widget.rule}',
-              child: OutlinedButton(
-                onPressed: canSave
-                    ? () => widget.onSelected(
-                        false,
-                        PermissionRemember.broad,
-                        orderedSelected,
-                      )
-                    : null,
-                child: const Text('Always Deny'),
-              ),
+            PopupMenuButton<void>(
+              key: const ValueKey('deny-menu'),
+              tooltip: 'More deny options',
+              enabled: canSave,
+              icon: const Icon(Icons.expand_more, size: 18),
+              padding: EdgeInsets.zero,
+              itemBuilder: (_) => [
+                PopupMenuItem<void>(
+                  onTap: () => widget.onSelected(
+                    false,
+                    PermissionRemember.broad,
+                    chosen,
+                  ),
+                  child: Text(denyAlwaysLabel),
+                ),
+              ],
             ),
           ],
           allow: [
             OutlinedButton(
               onPressed: widget.onAllowOnce,
-              child: const Text('Allow Once'),
+              child: const Text('Allow once'),
             ),
             Tooltip(
-              message: isCompound
-                  ? 'Runs the whole command now and remembers only the '
-                        'checked commands.'
+              message: _isCompound
+                  ? 'Runs the whole command now and remembers the '
+                        '${chosen.length} checked command'
+                        '${chosen.length == 1 ? '' : 's'}.'
                   : 'Runs now and allows '
                         '${PermissionAlwaysButtons.describe(widget.rule)} '
                         'from now on.',
@@ -232,14 +308,10 @@ class _PermissionAlwaysButtonsState extends State<PermissionAlwaysButtons> {
                     ? () => widget.onSelected(
                         true,
                         PermissionRemember.broad,
-                        orderedSelected,
+                        chosen,
                       )
                     : null,
-                child: Text(
-                  isCompound
-                      ? 'Allow & remember ${orderedSelected.length}'
-                      : 'Always Allow',
-                ),
+                child: const Text('Always allow'),
               ),
             ),
           ],

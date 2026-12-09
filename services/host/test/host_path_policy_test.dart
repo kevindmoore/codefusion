@@ -99,4 +99,22 @@ void main() {
       throwsArgumentError,
     );
   });
+
+  test('a picked application must be an installed .app bundle', () {
+    final app = Directory('${root.path}/Editor.app')..createSync();
+    expect(ExternalToolService.applicationPath('app:${app.path}'), app.path);
+    for (final bad in [
+      'app:/bin/sh', // not an app bundle
+      'app:Editor.app', // not absolute
+      'app:${root.path}/Missing.app', // not installed
+      'app:${root.path}/x/../Editor.app', // not a plain path
+      '/Applications/Editor.app', // no app: prefix
+    ]) {
+      expect(ExternalToolService.applicationPath(bad), isNull, reason: bad);
+    }
+    expect(
+      ExternalToolService().open(toolId: 'app:/bin/sh', targetPath: root.path),
+      throwsArgumentError,
+    );
+  });
 }

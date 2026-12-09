@@ -1,16 +1,29 @@
+import 'package:core/src/models/router_backend.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 part 'router_endpoint_config.freezed.dart';
 part 'router_endpoint_config.g.dart';
 
-/// The user's own OpenAI-compatible server that classifies turns for Auto
-/// mode. CodeFusion never assumes a server; it only connects to this one.
+/// How Auto mode classifies turns: Claude Haiku through the signed-in
+/// `claude` CLI (the default), or the user's own OpenAI-compatible server.
+/// CodeFusion never assumes a local server; it only connects to this one.
 @freezed
 abstract class RouterEndpointConfig with _$RouterEndpointConfig {
   const RouterEndpointConfig._();
 
   const factory RouterEndpointConfig({
+    /// Which router classifies turns. A file saved before this field
+    /// existed reads as [RouterBackend.local] when it names a server and
+    /// model; see [RouterEndpointConfig.fromJson].
+    @JsonKey(readValue: RouterEndpointConfig._readBackend)
+    @Default(RouterBackend.claude)
+    RouterBackend backend,
+
+    /// Claude model alias the CLI router uses, e.g. `haiku`.
+    @Default(RouterEndpointConfig.defaultClaudeModel) String claudeModel,
+
     /// For example `http://127.0.0.1:1234/v1`. Empty means not configured.
+    /// Also where the [localModel] is looked up, whatever the [backend].
     @Default('') String baseUrl,
 
     /// Model id as listed by the server's `/v1/models`.
@@ -48,10 +61,32 @@ abstract class RouterEndpointConfig with _$RouterEndpointConfig {
   /// Small questions and one-line mechanical edits.
   static const defaultLocalCells = ['question:1', 'question:2', 'mechanical:1'];
 
+  static const defaultClaudeModel = 'haiku';
+
   factory RouterEndpointConfig.fromJson(Map<String, Object?> json) =>
       _$RouterEndpointConfigFromJson(json);
 
-  bool get isConfigured => baseUrl.trim().isNotEmpty && model.trim().isNotEmpty;
+  /// A config saved without `backend` predates the Claude router: it stays
+  /// on its local server when it names one, otherwise it uses Claude.
+  static Object? _readBackend(Map<dynamic, dynamic> json, String key) {
+    final saved = json[key];
+    if (saved != null) return saved;
+    final legacyLocal =
+        '${json['baseUrl'] ?? ''}'.trim().isNotEmpty &&
+        '${json['model'] ?? ''}'.trim().isNotEmpty;
+    return (legacyLocal ? RouterBackend.local : RouterBackend.claude).name;
+  }
+
+  /// Whether the chosen [backend] has what it needs. The Claude router
+  /// still needs the Claude CLI installed; the Host checks that separately.
+  bool get isConfigured => switch (backend) {
+    RouterBackend.claude => claudeModel.trim().isNotEmpty,
+    RouterBackend.local => baseUrl.trim().isNotEmpty && model.trim().isNotEmpty,
+  };
+
+  /// The model that classifies turns, as shown in the routing line.
+  String get routerModel =>
+      backend == RouterBackend.claude ? claudeModel.trim() : model.trim();
 
   /// Whether a turn classified as [kind]/[tier] should run on [localModel].
   bool runsLocally(String kind, int tier) =>

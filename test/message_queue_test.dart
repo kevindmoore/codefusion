@@ -68,6 +68,26 @@ void main() {
     },
   );
 
+  test('Send now during a turn asks the Host to stop it; queued messages '
+      'never do', () async {
+    final host = FakeHostClient();
+    final store = _store(ConversationStatus.working, host: host);
+
+    await store.sendMessage('c1', 'now please');
+    expect(_userTexts(store), ['now please']);
+    expect(host.interrupts, [true]);
+
+    await store.queueMessage('c1', 'after');
+    store.handleAgentDelta({
+      'conversationId': 'c1',
+      'done': true,
+      'status': 'completed',
+    });
+    await pumpEventQueue();
+    expect(_userTexts(store), ['now please', 'after']);
+    expect(host.interrupts, [true, false]);
+  });
+
   test('queueing with nothing running just sends', () async {
     final store = _store(ConversationStatus.idle);
 
@@ -167,6 +187,50 @@ void main() {
     await store.reconnectIfNeeded();
     await pumpEventQueue();
     expect(host.sent.map((m) => m.text), ['typed offline']);
+    expect(store.queuedMessages('c1'), isEmpty);
+    store.dispose();
+  });
+
+  test('a queued message the Host took before the connection dropped '
+      'is not run twice', () async {
+    final host = FakeHostClient()
+      ..lostAnswerError = StateError('Connection to Host closed');
+    final store = _store(ConversationStatus.working, host: host);
+    await store.queueMessage('c1', 'only once');
+    await store.queueMessage('c1', 'after it');
+
+    store.handleAgentDelta({
+      'conversationId': 'c1',
+      'done': true,
+      'status': 'completed',
+    });
+    await pumpEventQueue();
+    // The answer was lost, so the app still holds it, in order.
+    expect(store.queuedMessages('c1'), ['only once', 'after it']);
+
+    await store.sendNextQueued('c1');
+    // Resent with the same id, so the Host knew it.
+    expect(host.clientIds, hasLength(2));
+    expect(host.clientIds.first, isNotNull);
+    expect(host.clientIds.last, host.clientIds.first);
+    expect(host.sent.map((m) => m.text), ['only once']);
+    expect(store.queuedMessages('c1'), ['after it']);
+  });
+
+  test('a manual connect sends messages queued while offline', () async {
+    final host = FakeHostClient(connected: false)
+      ..projectList = [_project('p1')]
+      ..conversations = {
+        'p1': [_conv(ConversationStatus.idle)],
+      };
+    final store = WorkspaceStore(host);
+    await store.sendMessage('c1', 'typed before connecting');
+    expect(host.sent, isEmpty);
+
+    await store.connect();
+    await pumpEventQueue();
+
+    expect(host.sent.map((m) => m.text), ['typed before connecting']);
     expect(store.queuedMessages('c1'), isEmpty);
     store.dispose();
   });

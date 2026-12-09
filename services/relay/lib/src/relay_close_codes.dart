@@ -6,6 +6,9 @@ abstract final class RelayCloseCodes {
   /// forwarded (no status, dropped connection, 1001).
   static const normal = 1000;
 
+  /// A Host did not prove it holds the private key for its id.
+  static const proofFailed = 4401;
+
   /// The Host is not connected, or the session id is unknown or taken.
   static const hostOffline = 4404;
 

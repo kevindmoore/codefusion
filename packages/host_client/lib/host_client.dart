@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:core/core.dart';
 import 'package:host_client/src/host_channel_opener.dart';
+import 'package:host_client/src/host_heartbeat.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 export 'src/host_channel_opener.dart';
@@ -33,19 +34,27 @@ class HostClient {
     this.discoverUri,
     this.onDiscovered,
     this.heartbeatInterval = const Duration(seconds: 20),
-    this.heartbeatTimeout = const Duration(seconds: 10),
+    this.heartbeatTimeout = const Duration(seconds: 15),
+    this.connectTimeout = const Duration(seconds: 15),
   });
 
   Uri uri;
 
-  /// How often a live connection is pinged; `null` turns the check off.
+  /// How often a quiet connection is pinged; `null` turns the check off.
   /// A socket can stay "open" after the network under it is gone (a phone
-  /// that changed networks, a sleeping Mac); without an answer within
-  /// [heartbeatTimeout] the connection counts as lost, so [connectionLost]
-  /// fires and the app reconnects. The ping is an ordinary request, so it
-  /// works the same over the end-to-end encrypted channel.
+  /// that changed networks, a sleeping Mac); after two pings in a row with
+  /// no answer within [heartbeatTimeout] (and nothing else from the Host)
+  /// the connection counts as lost, so [connectionLost] fires and the app
+  /// reconnects. See [HostHeartbeat]. The ping is an ordinary request, so
+  /// it works the same over the end-to-end encrypted channel.
   final Duration? heartbeatInterval;
   final Duration heartbeatTimeout;
+
+  /// Bounds each request [connect] makes once the socket is open
+  /// (authenticating, the first ping, the event replay), so a Host that
+  /// accepts the socket but never answers fails the attempt instead of
+  /// leaving it hanging.
+  final Duration connectTimeout;
 
   /// Asked for a fresh address when none of [uri] and [alternateUris]
   /// answers, for example a free tunnel that restarted under a new name.
@@ -80,8 +89,7 @@ class HostClient {
   /// The Host process our event numbers came from (`host.ping` `instance`).
   String? _hostInstance;
   Future<void>? _connecting;
-  Timer? _heartbeat;
-  bool _beating = false;
+  HostHeartbeat? _heartbeat;
 
   final Map<String, Completer<Map<String, Object?>>> _pending = {};
   final _eventsController = StreamController<HostEnvelope>.broadcast();
@@ -132,8 +140,15 @@ class HostClient {
     final channel = await _openFirstReachable();
     _channel = channel;
 
+    _heartbeat = HostHeartbeat(
+      ping: () => request(HostMethods.hostPing),
+      onDead: () => _dropDead(channel),
+      interval: heartbeatInterval,
+      timeout: heartbeatTimeout,
+    );
     _sub = channel.stream.listen(
       (raw) {
+        if (identical(_channel, channel)) _heartbeat?.sawTraffic();
         final jsonMap = (jsonDecode(raw as String) as Map)
             .cast<String, Object?>();
         final env = HostEnvelope.fromJson(jsonMap);
@@ -168,66 +183,38 @@ class HostClient {
     try {
       final token = accessToken?.trim();
       if (token != null && token.isNotEmpty) {
-        await request(HostMethods.hostAuthenticate, {'token': token});
+        await request(HostMethods.hostAuthenticate, {
+          'token': token,
+        }).timeout(connectTimeout);
       }
-      final ping = await request(HostMethods.hostPing);
+      final ping = await request(HostMethods.hostPing).timeout(connectTimeout);
       instance = ping['instance'] as String?;
+      // Same Host process as before: replay what was sent while we were
+      // away (a running turn's reply, a permission prompt). Its reply is
+      // saved only when the turn ends, so reloading the chat would miss it.
+      if (resumeAfter > 0 && instance != null && instance == _hostInstance) {
+        await request(HostMethods.eventsResume, {
+          'afterSeq': resumeAfter,
+        }).timeout(connectTimeout);
+      }
     } catch (_) {
       await disconnect();
       rethrow;
     }
-
-    // Same Host process as before: replay what was sent while we were away
-    // (a running turn's reply, a permission prompt). Its reply is saved
-    // only when the turn ends, so reloading the chat alone would miss it.
-    if (resumeAfter > 0 && instance != null && instance == _hostInstance) {
-      await request(HostMethods.eventsResume, {'afterSeq': resumeAfter});
-    }
     _hostInstance = instance;
-    _startHeartbeat(channel);
-  }
-
-  void _startHeartbeat(WebSocketChannel channel) {
-    _heartbeat?.cancel();
-    final every = heartbeatInterval;
-    if (every == null) return;
-    _heartbeat = Timer.periodic(every, (_) => _beat(channel));
-  }
-
-  /// Pings the Host; no answer in time means the socket is dead even if it
-  /// never reported closing.
-  Future<void> _beat(WebSocketChannel channel) async {
-    if (_beating || !identical(_channel, channel)) return;
-    _beating = true;
-    try {
-      await request(HostMethods.hostPing).timeout(heartbeatTimeout);
-    } on TimeoutException {
-      _dropDead(channel);
-    } catch (_) {
-      // Closed meanwhile; the close handler has reported it.
-    } finally {
-      _beating = false;
-    }
+    if (identical(_channel, channel)) _heartbeat?.start();
   }
 
   /// Pings now, e.g. when the app returns from the background: the heartbeat
   /// timer doesn't run while a phone sleeps, so a socket that died meanwhile
   /// still looks connected. A dead one is dropped, which fires
-  /// [connectionLost]. True when the Host answered.
-  Future<bool> checkAlive({
-    Duration timeout = const Duration(seconds: 5),
-  }) async {
-    final channel = _channel;
-    if (channel == null) return false;
-    try {
-      await request(HostMethods.hostPing).timeout(timeout);
-      return true;
-    } on TimeoutException {
-      _dropDead(channel);
-      return false;
-    } catch (_) {
-      return false;
-    }
+  /// [connectionLost]. True when the Host answered (or sent anything else)
+  /// within [timeout]; a phone just woken may need a few seconds for its
+  /// network to come back, so the wait is not short.
+  Future<bool> checkAlive({Duration timeout = const Duration(seconds: 10)}) {
+    final beat = _heartbeat;
+    if (_channel == null || beat == null) return Future.value(false);
+    return beat.check(timeout);
   }
 
   void _dropDead(WebSocketChannel channel) {
@@ -253,6 +240,8 @@ class HostClient {
           targets[i],
           isSecureTransport: isSecureTransport,
           hostKey: hostKey,
+          // The last address: an encrypted connection is bounded by the
+          // opener (15 s); a plain one fails when the system gives up.
           timeout: hasFallback ? const Duration(seconds: 4) : null,
         );
         _connectedUri = targets[i];
@@ -296,7 +285,7 @@ class HostClient {
   void _closed(WebSocketChannel channel) {
     if (!identical(_channel, channel)) return;
     _channel = null;
-    _heartbeat?.cancel();
+    _heartbeat?.stop();
     _heartbeat = null;
     _failPending();
     if (!_lostController.isClosed) _lostController.add(null);
@@ -372,11 +361,15 @@ class HostClient {
     required String projectId,
     required String title,
     ProviderKind provider = ProviderKind.claudeCode,
+    String? model,
+    String? effort,
   }) async {
     final res = await request(HostMethods.conversationCreate, {
       'projectId': projectId,
       'title': title,
       'provider': provider.name,
+      'model': ?model,
+      'effort': ?effort,
     });
     return Conversation.fromJson(
       (res['conversation'] as Map).cast<String, Object?>(),
@@ -434,10 +427,17 @@ class HostClient {
     String? nativeSessionId,
     String? model,
     String? effort,
+    String? clientMessageId,
+    bool interrupt = false,
   }) async {
     await request(HostMethods.conversationSend, {
       'conversationId': conversationId,
       'text': text,
+      // "Send now": stop the running turn and run this message next,
+      // instead of waiting for the turn to finish.
+      if (interrupt) 'interrupt': true,
+      // Lets the Host drop a resend of a message it already took.
+      'clientMessageId': ?clientMessageId,
       'executeProvider': executeProvider,
       if (provider != null) 'provider': provider.name,
       'workingDirectory': ?workingDirectory,
@@ -472,20 +472,24 @@ class HostClient {
   }
 
   /// [remember] saves the answer as a rule (or [rules]) for later requests.
+  /// [answers] (question text to the answer chosen) respond to an agent's
+  /// questions instead of a permission prompt.
   Future<void> respondToPermission(
     String requestId,
     bool approved, {
     PermissionRemember remember = PermissionRemember.none,
     List<String> rules = const [],
+    Map<String, String> answers = const {},
   }) => request(HostMethods.permissionRespond, {
     'requestId': requestId,
     'approved': approved,
     'remember': remember.name,
     if (rules.isNotEmpty) 'rules': rules,
+    if (answers.isNotEmpty) 'answers': answers,
   });
 
   Future<void> disconnect() async {
-    _heartbeat?.cancel();
+    _heartbeat?.stop();
     _heartbeat = null;
     await _sub?.cancel();
     _sub = null;

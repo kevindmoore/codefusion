@@ -1,3 +1,4 @@
+import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/conversation/attachment_resolver.dart';
 import 'package:codefusion/features/conversation/chat_display_items.dart';
 import 'package:codefusion/features/conversation/conversation_alerts_panel.dart';
@@ -6,6 +7,7 @@ import 'package:codefusion/features/conversation/conversation_empty_state.dart';
 import 'package:codefusion/features/conversation/conversation_model_picker.dart';
 import 'package:codefusion/features/conversation/conversation_scroll_buttons.dart';
 import 'package:codefusion/features/conversation/message_bubble.dart';
+import 'package:codefusion/features/conversation/provider_auth_prompt_dialog.dart';
 import 'package:codefusion/features/conversation/read_group_tile.dart';
 import 'package:codefusion/features/conversation/thinking_indicator.dart';
 import 'package:codefusion/features/conversation/tool_run_tile.dart';
@@ -13,7 +15,7 @@ import 'package:codefusion/features/conversation/transcript_grouper.dart';
 import 'package:codefusion/features/conversation/turn_edited_files.dart';
 import 'package:codefusion/features/conversation/turn_changed_files_card.dart';
 import 'package:codefusion/features/conversation/turn_status_chip.dart';
-import 'package:codefusion/features/conversation/usage_chip.dart';
+import 'package:codefusion/features/conversation/conversation_usage_panel.dart';
 import 'package:codefusion/features/home/state/workspace_message_queue.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
@@ -29,7 +31,7 @@ class ConversationPanel extends StatefulWidget {
     required this.onReviewChanges,
     this.onOpenTerminal,
     this.attachments,
-    this.pickFile,
+    this.pickFiles,
   });
 
   final WorkspaceStore store;
@@ -41,7 +43,7 @@ class ConversationPanel extends StatefulWidget {
   /// Overrides for tests; by default phones upload through the Host client
   /// and files come from the platform file picker.
   final AttachmentResolver? attachments;
-  final Future<XFile?> Function()? pickFile;
+  final Future<List<XFile>> Function()? pickFiles;
 
   /// Below this screen width (phones) the header and composer compact.
   static const compactWidth = 760.0;
@@ -54,38 +56,77 @@ class _ConversationPanelState extends State<ConversationPanel> {
   final _scrollController = ScrollController();
   final _grouper = TranscriptGrouper();
 
-  /// Each conversation keeps its own draft and attachments, so switching
-  /// chats never carries text or files into the wrong one.
+  /// Each conversation keeps its own controller while this panel is mounted,
+  /// backed by [WorkspaceStore.drafts] so unsent text survives panel unmounts.
   final _drafts = <String, TextEditingController>{};
-  final _attached = <String, List<String>>{};
   String _lastStructure = '';
   String _lastContent = '';
 
   /// How close to the newest message still counts as "at the bottom".
   static const _nearBottom = 80.0;
 
-  TextEditingController _draft(String cid) =>
-      _drafts.putIfAbsent(cid, TextEditingController.new);
-  List<String> _attachedTo(String cid) => _attached.putIfAbsent(cid, () => []);
+  TextEditingController _draft(String cid) => _drafts.putIfAbsent(cid, () {
+    final controller = TextEditingController(
+      text: widget.store.drafts.textFor(cid),
+    );
+    controller.addListener(
+      () => widget.store.drafts.setText(cid, controller.text),
+    );
+    return controller;
+  });
 
   /// Uploads in progress; sending waits until they finish so a message
   /// never goes out without the file it was meant to carry.
   int _uploading = 0;
+  bool _authPromptOpen = false;
 
   late final AttachmentResolver _attachments =
       widget.attachments ??
       AttachmentResolver(
-        upload: widget.store.client.uploadAttachment,
+        upload: _uploadAttachment,
         hostUri: () =>
             widget.store.client.connectedUri ?? widget.store.client.uri,
       );
 
-  Future<void> _runInTerminal(String command) async {
+  /// Uploads a picked file, waiting for the Host connection to recover if
+  /// opening the mobile file picker backgrounded the app and dropped the
+  /// socket.
+  Future<String> _uploadAttachment({
+    required String conversationId,
+    required String fileName,
+    required List<int> bytes,
+  }) async {
+    final store = widget.store;
+    if (!store.client.isConnected) {
+      await store.reconnectIfNeeded();
+    }
+    try {
+      return await store.client.uploadAttachment(
+        conversationId: conversationId,
+        fileName: fileName,
+        bytes: bytes,
+      );
+    } catch (_) {
+      await store.reconnectIfNeeded();
+      if (!store.client.isConnected) rethrow;
+      return store.client.uploadAttachment(
+        conversationId: conversationId,
+        fileName: fileName,
+        bytes: bytes,
+      );
+    }
+  }
+
+  Future<void> _runInTerminal(String command, {bool execute = false}) async {
     final projectId =
         widget.store.selectedConversation.value?.projectId ??
         widget.store.selectedProjectId.value;
     if (projectId == null) return;
-    final ok = await widget.store.terminals.typeCommand(projectId, command);
+    final ok = await widget.store.terminals.typeCommand(
+      projectId,
+      command,
+      execute: execute,
+    );
     if (!mounted) return;
     if (ok) {
       widget.onOpenTerminal?.call();
@@ -96,25 +137,67 @@ class _ConversationPanelState extends State<ConversationPanel> {
     }
   }
 
-  Future<void> _attachFile() async {
+  void _maybePromptAuth(Conversation conv, List<ConversationError> errors) {
+    if (_authPromptOpen) return;
+    for (final err in errors.reversed) {
+      final command = err.authLoginCommandFor(conv.provider);
+      if (command == null) continue;
+      if (!widget.store.promptedAuthErrorIds.add(err.id)) continue;
+      _authPromptOpen = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        try {
+          if (!mounted) return;
+          final signIn = await showProviderAuthPromptDialog(
+            context,
+            provider: conv.provider,
+            command: command,
+          );
+          if (signIn && mounted) {
+            await _runInTerminal(command, execute: true);
+          }
+        } finally {
+          _authPromptOpen = false;
+        }
+      });
+      return;
+    }
+  }
+
+  /// Picks one or more files (⌘- or Shift-click in the picker) and attaches
+  /// them all. They upload together; one that fails is reported and the
+  /// rest are still attached, in the order they were picked.
+  Future<void> _attachFiles() async {
     final conversationId = widget.store.selectedConversation.value?.id;
-    final file = await (widget.pickFile ?? openFile)();
-    if (file == null || conversationId == null || !mounted) return;
+    final files = await (widget.pickFiles ?? openFiles)();
+    if (files.isEmpty || conversationId == null || !mounted) return;
     setState(() => _uploading++);
     try {
-      final path = await _attachments.hostPath(
-        file,
-        conversationId: conversationId,
-      );
+      final results = await Future.wait([
+        for (final file in files)
+          _attachments
+              .hostPath(file, conversationId: conversationId)
+              .then<({String? path, Object? error})>(
+                (path) => (path: path, error: null),
+                onError: (Object e) => (path: null, error: e),
+              ),
+      ]);
+      if (!mounted) return;
       // Goes to the chat it was picked in, even if another is open now.
-      final attached = _attachedTo(conversationId);
-      if (mounted && !attached.contains(path)) {
-        setState(() => attached.add(path));
-      }
-    } catch (e) {
-      if (mounted) {
+      setState(() {
+        for (final r in results) {
+          final path = r.path;
+          if (path != null) {
+            widget.store.drafts.addAttachment(conversationId, path);
+          }
+        }
+      });
+      final failed = [
+        for (var i = 0; i < files.length; i++)
+          if (results[i].error != null) '${files[i].name}: ${results[i].error}',
+      ];
+      if (failed.isNotEmpty) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text('Could not attach ${file.name}: $e')),
+          SnackBar(content: Text('Could not attach ${failed.join('; ')}')),
         );
       }
     } finally {
@@ -135,9 +218,21 @@ class _ConversationPanelState extends State<ConversationPanel> {
       if (!_scrollController.hasClients) return;
       // The list is reversed, so offset 0 is the newest message.
       if (structural || _scrollController.offset <= _nearBottom) {
-        _scrollController.jumpTo(0);
+        _jumpToNewest();
       }
     });
+  }
+
+  /// Jumps to the newest message. Rows built for the first time are only
+  /// measured during that jump's layout, and the list may then correct its
+  /// offset by a few pixels, so the jump is repeated once after it.
+  void _jumpToNewest() {
+    _scrollController.jumpTo(0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scrollController.hasClients) return;
+      if (_scrollController.offset != 0) _scrollController.jumpTo(0);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   @override
@@ -167,9 +262,11 @@ class _ConversationPanelState extends State<ConversationPanel> {
         final permissions = widget.store.pendingPermissions.value
             .where((p) => p.conversationId == conv.id)
             .toList();
+        final hasQuestion = permissions.any((p) => p.isQuestion);
         final errors =
             widget.store.errorsByConversation.value[conv.id] ??
             const <ConversationError>[];
+        _maybePromptAuth(conv, errors);
         // Null: unknown, e.g. the app restarted since the turn. Empty: the
         // last turn changed no files.
         // Without a record from the Host, rebuild it from the edits the
@@ -199,7 +296,7 @@ class _ConversationPanelState extends State<ConversationPanel> {
           content: '$lastLen:${conv.status.name}',
         );
         final draft = _draft(conv.id);
-        final attached = _attachedTo(conv.id);
+        final attached = widget.store.drafts.attachmentsFor(conv.id);
 
         final scheme = Theme.of(context).colorScheme;
         final screen = MediaQuery.sizeOf(context);
@@ -224,17 +321,19 @@ class _ConversationPanelState extends State<ConversationPanel> {
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 320),
-                    child: Text(
-                      conv.title,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
+                  // On a phone-width screen the top bar names the chat.
+                  if (!compact)
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 320),
+                      child: Text(
+                        conv.title,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -242,30 +341,39 @@ class _ConversationPanelState extends State<ConversationPanel> {
                     children: [
                       if (conv.status != ConversationStatus.idle)
                         TurnStatusChip(status: conv.status),
-                      ConversationUsageChip(
-                        store: widget.store,
-                        conversation: conv,
-                      ),
                       FilterChip(
-                        label: const Text(
-                          'Auto-approve',
-                          style: TextStyle(fontSize: 12),
+                        // No room for the icon on a phone; red says it.
+                        avatar: compact
+                            ? null
+                            : Icon(
+                                Icons.warning_amber_rounded,
+                                size: 16,
+                                color: isAutoApprove
+                                    ? Theme.of(context).colorScheme.onError
+                                    : Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
+                              ),
+                        showCheckmark: false,
+                        label: Text(
+                          'Danger mode',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: isAutoApprove
+                                ? Theme.of(context).colorScheme.onError
+                                : null,
+                          ),
                         ),
-                        tooltip: 'Auto-approve all commands in this chat',
+                        tooltip:
+                            'Approve every command in this chat without '
+                            'asking. rm -rf and questions still ask you; '
+                            'protected commands are still refused.',
                         selected: isAutoApprove,
+                        selectedColor: Theme.of(context).colorScheme.error,
                         visualDensity: VisualDensity.compact,
                         onSelected: (enabled) =>
                             widget.store.setAutoApprove(conv.id, enabled),
                       ),
-                      if (conv.status == ConversationStatus.working)
-                        OutlinedButton.icon(
-                          onPressed: () => widget.store.cancelActiveTurn(conv),
-                          icon: const Icon(
-                            Icons.stop_circle_outlined,
-                            size: 16,
-                          ),
-                          label: const Text('Cancel'),
-                        ),
                       if (compact)
                         IconButton(
                           tooltip: 'Review Changes',
@@ -288,52 +396,72 @@ class _ConversationPanelState extends State<ConversationPanel> {
                 ],
               ),
             ),
+            // A waiting question needs the room for its choices and buttons.
+            if (!hasQuestion)
+              ConversationUsagePanel(
+                store: widget.store,
+                conversation: conv,
+                // Open, it still leaves most of the screen to the chat, even
+                // with the keyboard up.
+                maxOpenHeight: usableHeight * (compact ? 0.25 : 0.35),
+              ),
             Expanded(
               child: Stack(
                 children: [
-                  // Reversed so the newest message sits at offset 0: opening
-                  // a long chat lays out only what is on screen, instead of
-                  // every message to reach the bottom.
-                  ListView.builder(
-                    controller: _scrollController,
-                    reverse: true,
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
-                    itemCount: items.length + (hasFooter ? 1 : 0),
-                    itemBuilder: (context, index) {
-                      final i = hasFooter
-                          ? items.length - index
-                          : items.length - 1 - index;
-                      if (i == items.length) {
-                        if (conv.status == ConversationStatus.working) {
-                          return const ThinkingIndicator();
+                  // One selection for the whole chat: a drag runs across
+                  // paragraphs, lists, code and messages, and ⌘C or the
+                  // right-click menu copies it.
+                  SelectionArea(
+                    // Reversed so the newest message sits at offset 0:
+                    // opening a long chat lays out only what is on screen,
+                    // instead of every message to reach the bottom.
+                    child: ListView.builder(
+                      controller: _scrollController,
+                      reverse: true,
+                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
+                      itemCount: items.length + (hasFooter ? 1 : 0),
+                      itemBuilder: (context, index) {
+                        final i = hasFooter
+                            ? items.length - index
+                            : items.length - 1 - index;
+                        if (i == items.length) {
+                          if (conv.status == ConversationStatus.working) {
+                            return const ThinkingIndicator();
+                          }
+                          return TurnChangedFilesCard(
+                            files: turnFiles,
+                            onReviewAll: () => _review(turnFiles),
+                            onReviewFile: (f) => _review([f]),
+                          );
                         }
-                        return TurnChangedFilesCard(
-                          files: turnFiles,
-                          onReviewAll: () => _review(turnFiles),
-                          onReviewFile: (f) => _review([f]),
-                        );
-                      }
-                      return switch (items[i]) {
-                        ReadGroupItem group => ReadGroupTile(
-                          key: ValueKey('reads-${group.id}'),
-                          group: group,
-                        ),
-                        ToolRunItem run => ToolRunTile(
-                          key: ValueKey('tools-${run.id}'),
-                          run: run,
-                          onOpenFileLink: (path, line) => widget.store
-                              .openInExternalEditor(path, line: line),
-                        ),
-                        MessageItem(:final entry) => MessageBubble(
-                          entry: entry,
-                          onRunCommand: entry.role == 'user'
-                              ? null
-                              : (command) => _runInTerminal(command),
-                          onOpenFileLink: (path, line) => widget.store
-                              .openInExternalEditor(path, line: line),
-                        ),
-                      };
-                    },
+                        return switch (items[i]) {
+                          ReadGroupItem group => ReadGroupTile(
+                            key: ValueKey('reads-${group.id}'),
+                            group: group,
+                          ),
+                          ToolRunItem run => ToolRunTile(
+                            key: ValueKey('tools-${run.id}'),
+                            run: run,
+                            onOpenFileLink: PlatformInfo.isMobile
+                                ? null
+                                : (path, line) => widget.store
+                                      .openInExternalEditor(path, line: line),
+                          ),
+                          MessageItem(:final entry) => MessageBubble(
+                            key: ValueKey('message-${entry.id}'),
+                            entry: entry,
+                            onRunCommand:
+                                entry.role == 'user' || PlatformInfo.isMobile
+                                ? null
+                                : (command) => _runInTerminal(command),
+                            onOpenFileLink: PlatformInfo.isMobile
+                                ? null
+                                : (path, line) => widget.store
+                                      .openInExternalEditor(path, line: line),
+                          ),
+                        };
+                      },
+                    ),
                   ),
                   Positioned(
                     right: 12,
@@ -348,7 +476,11 @@ class _ConversationPanelState extends State<ConversationPanel> {
             ),
             ConstrainedBox(
               constraints: BoxConstraints(
-                maxHeight: usableHeight * (compact ? 0.25 : 0.35),
+                // A question lists choices and its buttons; squeezed into
+                // the usual strip they would scroll out of reach.
+                maxHeight:
+                    usableHeight *
+                    (hasQuestion ? 0.7 : (compact ? 0.25 : 0.35)),
               ),
               child: SingleChildScrollView(
                 child: Column(
@@ -357,7 +489,9 @@ class _ConversationPanelState extends State<ConversationPanel> {
                     ConversationAlertsPanel(
                       permissions: permissions,
                       errors: errors,
-                      maxHeight: usableHeight * (compact ? 0.22 : 0.30),
+                      maxHeight:
+                          usableHeight *
+                          (hasQuestion ? 0.65 : (compact ? 0.22 : 0.30)),
                       onDenyPermission: (perm) => widget.store
                           .respondToPermission(perm.requestId, false),
                       onAllowOncePermission: (perm) => widget.store
@@ -371,6 +505,12 @@ class _ConversationPanelState extends State<ConversationPanel> {
                             remember: remember,
                             rules: rules,
                           ),
+                      onAnswerQuestion: (question, answers) =>
+                          widget.store.respondToPermission(
+                            question.requestId,
+                            answers != null,
+                            answers: answers ?? const {},
+                          ),
                       onDismissError: (err) => widget.store
                           .dismissConversationError(conv.id, err.id),
                       onClearErrors: () =>
@@ -378,6 +518,10 @@ class _ConversationPanelState extends State<ConversationPanel> {
                       onRetryError: conv.status == ConversationStatus.working
                           ? null
                           : (err) => widget.store.retryFailedTurn(err),
+                      onFixAuthError: (err) {
+                        final cmd = err.authLoginCommandFor(conv.provider);
+                        if (cmd != null) _runInTerminal(cmd, execute: true);
+                      },
                     ),
                   ],
                 ),
@@ -391,9 +535,10 @@ class _ConversationPanelState extends State<ConversationPanel> {
                 store: widget.store,
                 conversation: conv,
               ),
-              onAttach: _uploading > 0 ? null : _attachFile,
-              onRemoveAttachment: (path) =>
-                  setState(() => attached.remove(path)),
+              onAttach: _uploading > 0 ? null : _attachFiles,
+              onRemoveAttachment: (path) => setState(
+                () => widget.store.drafts.removeAttachment(conv.id, path),
+              ),
               onSubmit: () => _submit(conv.id),
               // While a turn runs, a message can wait for it to finish
               // instead of going out right away.
@@ -401,6 +546,10 @@ class _ConversationPanelState extends State<ConversationPanel> {
                   ? () => _submit(conv.id, queue: true)
                   : null,
               queued: widget.store.queuedMessages(conv.id),
+              // Also while a permission prompt waits: Stop denies it.
+              onStop: busyConversationStatuses.contains(conv.status)
+                  ? () => widget.store.cancelActiveTurn(conv)
+                  : null,
               onRemoveQueued: (i) =>
                   widget.store.removeQueuedMessage(conv.id, i),
             ),
@@ -438,7 +587,7 @@ class _ConversationPanelState extends State<ConversationPanel> {
 
   Future<void> _submit(String conversationId, {bool queue = false}) async {
     final input = _draft(conversationId);
-    final attached = _attachedTo(conversationId);
+    final attached = widget.store.drafts.attachmentsFor(conversationId);
     final text = input.text.trim();
     if (_uploading > 0) {
       _say('Wait for the attachment to upload');
@@ -449,7 +598,7 @@ class _ConversationPanelState extends State<ConversationPanel> {
         ? ''
         : '${attached.map((p) => '@$p').join(' ')}\n';
     input.clear();
-    setState(attached.clear);
+    setState(() => widget.store.drafts.clearAttachments(conversationId));
     final message = '$prefix$text'.trim();
     final offline = !widget.store.client.isConnected;
     try {

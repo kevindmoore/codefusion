@@ -23,7 +23,12 @@ RouterEndpointConfig _$RouterEndpointConfigFromJson(
 /// @nodoc
 mixin _$RouterEndpointConfig {
 
-/// For example `http://127.0.0.1:1234/v1`. Empty means not configured.
+/// Which router classifies turns. A file saved before this field
+/// existed reads as [RouterBackend.local] when it names a server and
+/// model; see [RouterEndpointConfig.fromJson].
+@JsonKey(readValue: RouterEndpointConfig._readBackend) RouterBackend get backend;/// Claude model alias the CLI router uses, e.g. `haiku`.
+ String get claudeModel;/// For example `http://127.0.0.1:1234/v1`. Empty means not configured.
+/// Also where the [localModel] is looked up, whatever the [backend].
  String get baseUrl;/// Model id as listed by the server's `/v1/models`.
  String get model;/// Optional bearer token for servers that need one.
  String? get apiKey;/// Optional OpenAI `reasoning_effort`, e.g. `none` for thinking models.
@@ -51,20 +56,20 @@ $RouterEndpointConfigCopyWith<RouterEndpointConfig> get copyWith => _$RouterEndp
 @override
 bool operator ==(Object other) {
   final _this = this as RouterEndpointConfig;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is RouterEndpointConfig&&(identical(other.baseUrl, _this.baseUrl) || other.baseUrl == _this.baseUrl)&&(identical(other.model, _this.model) || other.model == _this.model)&&(identical(other.apiKey, _this.apiKey) || other.apiKey == _this.apiKey)&&(identical(other.reasoningEffort, _this.reasoningEffort) || other.reasoningEffort == _this.reasoningEffort)&&(identical(other.timeoutMs, _this.timeoutMs) || other.timeoutMs == _this.timeoutMs)&&(identical(other.allowFable, _this.allowFable) || other.allowFable == _this.allowFable)&&(identical(other.fableDailyCap, _this.fableDailyCap) || other.fableDailyCap == _this.fableDailyCap)&&const DeepCollectionEquality().equals(other.routingTable, _this.routingTable)&&(identical(other.localModel, _this.localModel) || other.localModel == _this.localModel)&&const DeepCollectionEquality().equals(other.localCells, _this.localCells));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is RouterEndpointConfig&&(identical(other.backend, _this.backend) || other.backend == _this.backend)&&(identical(other.claudeModel, _this.claudeModel) || other.claudeModel == _this.claudeModel)&&(identical(other.baseUrl, _this.baseUrl) || other.baseUrl == _this.baseUrl)&&(identical(other.model, _this.model) || other.model == _this.model)&&(identical(other.apiKey, _this.apiKey) || other.apiKey == _this.apiKey)&&(identical(other.reasoningEffort, _this.reasoningEffort) || other.reasoningEffort == _this.reasoningEffort)&&(identical(other.timeoutMs, _this.timeoutMs) || other.timeoutMs == _this.timeoutMs)&&(identical(other.allowFable, _this.allowFable) || other.allowFable == _this.allowFable)&&(identical(other.fableDailyCap, _this.fableDailyCap) || other.fableDailyCap == _this.fableDailyCap)&&const DeepCollectionEquality().equals(other.routingTable, _this.routingTable)&&(identical(other.localModel, _this.localModel) || other.localModel == _this.localModel)&&const DeepCollectionEquality().equals(other.localCells, _this.localCells));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as RouterEndpointConfig;
-  return Object.hash(runtimeType,_this.baseUrl,_this.model,_this.apiKey,_this.reasoningEffort,_this.timeoutMs,_this.allowFable,_this.fableDailyCap,const DeepCollectionEquality().hash(_this.routingTable),_this.localModel,const DeepCollectionEquality().hash(_this.localCells));
+  return Object.hash(runtimeType,_this.backend,_this.claudeModel,_this.baseUrl,_this.model,_this.apiKey,_this.reasoningEffort,_this.timeoutMs,_this.allowFable,_this.fableDailyCap,const DeepCollectionEquality().hash(_this.routingTable),_this.localModel,const DeepCollectionEquality().hash(_this.localCells));
 }
 
 @override
 String toString() {
   final _this = this as RouterEndpointConfig;
-  return 'RouterEndpointConfig(baseUrl: ${_this.baseUrl}, model: ${_this.model}, apiKey: ${_this.apiKey}, reasoningEffort: ${_this.reasoningEffort}, timeoutMs: ${_this.timeoutMs}, allowFable: ${_this.allowFable}, fableDailyCap: ${_this.fableDailyCap}, routingTable: ${_this.routingTable}, localModel: ${_this.localModel}, localCells: ${_this.localCells})';
+  return 'RouterEndpointConfig(backend: ${_this.backend}, claudeModel: ${_this.claudeModel}, baseUrl: ${_this.baseUrl}, model: ${_this.model}, apiKey: ${_this.apiKey}, reasoningEffort: ${_this.reasoningEffort}, timeoutMs: ${_this.timeoutMs}, allowFable: ${_this.allowFable}, fableDailyCap: ${_this.fableDailyCap}, routingTable: ${_this.routingTable}, localModel: ${_this.localModel}, localCells: ${_this.localCells})';
 }
 
 
@@ -75,7 +80,7 @@ abstract mixin class $RouterEndpointConfigCopyWith<$Res>  {
   factory $RouterEndpointConfigCopyWith(RouterEndpointConfig value, $Res Function(RouterEndpointConfig) _then) = _$RouterEndpointConfigCopyWithImpl;
 @useResult
 $Res call({
- String baseUrl, String model, String? apiKey, String? reasoningEffort, int timeoutMs, bool allowFable, int fableDailyCap, Map<String, List<String>> routingTable, String localModel, List<String> localCells
+@JsonKey(readValue: RouterEndpointConfig._readBackend) RouterBackend backend, String claudeModel, String baseUrl, String model, String? apiKey, String? reasoningEffort, int timeoutMs, bool allowFable, int fableDailyCap, Map<String, List<String>> routingTable, String localModel, List<String> localCells
 });
 
 
@@ -92,9 +97,11 @@ class _$RouterEndpointConfigCopyWithImpl<$Res>
 
 /// Create a copy of RouterEndpointConfig
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? baseUrl = null,Object? model = null,Object? apiKey = freezed,Object? reasoningEffort = freezed,Object? timeoutMs = null,Object? allowFable = null,Object? fableDailyCap = null,Object? routingTable = null,Object? localModel = null,Object? localCells = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? backend = null,Object? claudeModel = null,Object? baseUrl = null,Object? model = null,Object? apiKey = freezed,Object? reasoningEffort = freezed,Object? timeoutMs = null,Object? allowFable = null,Object? fableDailyCap = null,Object? routingTable = null,Object? localModel = null,Object? localCells = null,}) {
   return _then(RouterEndpointConfig(
-baseUrl: null == baseUrl ? _self.baseUrl : baseUrl // ignore: cast_nullable_to_non_nullable
+backend: null == backend ? _self.backend : backend // ignore: cast_nullable_to_non_nullable
+as RouterBackend,claudeModel: null == claudeModel ? _self.claudeModel : claudeModel // ignore: cast_nullable_to_non_nullable
+as String,baseUrl: null == baseUrl ? _self.baseUrl : baseUrl // ignore: cast_nullable_to_non_nullable
 as String,model: null == model ? _self.model : model // ignore: cast_nullable_to_non_nullable
 as String,apiKey: freezed == apiKey ? _self.apiKey : apiKey // ignore: cast_nullable_to_non_nullable
 as String?,reasoningEffort: freezed == reasoningEffort ? _self.reasoningEffort : reasoningEffort // ignore: cast_nullable_to_non_nullable
@@ -189,10 +196,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String baseUrl,  String model,  String? apiKey,  String? reasoningEffort,  int timeoutMs,  bool allowFable,  int fableDailyCap,  Map<String, List<String>> routingTable,  String localModel,  List<String> localCells)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function(@JsonKey(readValue: RouterEndpointConfig._readBackend)  RouterBackend backend,  String claudeModel,  String baseUrl,  String model,  String? apiKey,  String? reasoningEffort,  int timeoutMs,  bool allowFable,  int fableDailyCap,  Map<String, List<String>> routingTable,  String localModel,  List<String> localCells)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _RouterConfig() when $default != null:
-return $default(_that.baseUrl,_that.model,_that.apiKey,_that.reasoningEffort,_that.timeoutMs,_that.allowFable,_that.fableDailyCap,_that.routingTable,_that.localModel,_that.localCells);case _:
+return $default(_that.backend,_that.claudeModel,_that.baseUrl,_that.model,_that.apiKey,_that.reasoningEffort,_that.timeoutMs,_that.allowFable,_that.fableDailyCap,_that.routingTable,_that.localModel,_that.localCells);case _:
   return orElse();
 
 }
@@ -210,10 +217,10 @@ return $default(_that.baseUrl,_that.model,_that.apiKey,_that.reasoningEffort,_th
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String baseUrl,  String model,  String? apiKey,  String? reasoningEffort,  int timeoutMs,  bool allowFable,  int fableDailyCap,  Map<String, List<String>> routingTable,  String localModel,  List<String> localCells)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function(@JsonKey(readValue: RouterEndpointConfig._readBackend)  RouterBackend backend,  String claudeModel,  String baseUrl,  String model,  String? apiKey,  String? reasoningEffort,  int timeoutMs,  bool allowFable,  int fableDailyCap,  Map<String, List<String>> routingTable,  String localModel,  List<String> localCells)  $default,) {final _that = this;
 switch (_that) {
 case _RouterConfig():
-return $default(_that.baseUrl,_that.model,_that.apiKey,_that.reasoningEffort,_that.timeoutMs,_that.allowFable,_that.fableDailyCap,_that.routingTable,_that.localModel,_that.localCells);case _:
+return $default(_that.backend,_that.claudeModel,_that.baseUrl,_that.model,_that.apiKey,_that.reasoningEffort,_that.timeoutMs,_that.allowFable,_that.fableDailyCap,_that.routingTable,_that.localModel,_that.localCells);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -230,10 +237,10 @@ return $default(_that.baseUrl,_that.model,_that.apiKey,_that.reasoningEffort,_th
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String baseUrl,  String model,  String? apiKey,  String? reasoningEffort,  int timeoutMs,  bool allowFable,  int fableDailyCap,  Map<String, List<String>> routingTable,  String localModel,  List<String> localCells)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function(@JsonKey(readValue: RouterEndpointConfig._readBackend)  RouterBackend backend,  String claudeModel,  String baseUrl,  String model,  String? apiKey,  String? reasoningEffort,  int timeoutMs,  bool allowFable,  int fableDailyCap,  Map<String, List<String>> routingTable,  String localModel,  List<String> localCells)?  $default,) {final _that = this;
 switch (_that) {
 case _RouterConfig() when $default != null:
-return $default(_that.baseUrl,_that.model,_that.apiKey,_that.reasoningEffort,_that.timeoutMs,_that.allowFable,_that.fableDailyCap,_that.routingTable,_that.localModel,_that.localCells);case _:
+return $default(_that.backend,_that.claudeModel,_that.baseUrl,_that.model,_that.apiKey,_that.reasoningEffort,_that.timeoutMs,_that.allowFable,_that.fableDailyCap,_that.routingTable,_that.localModel,_that.localCells);case _:
   return null;
 
 }
@@ -245,10 +252,17 @@ return $default(_that.baseUrl,_that.model,_that.apiKey,_that.reasoningEffort,_th
 @JsonSerializable()
 
 class _RouterConfig extends RouterEndpointConfig {
-  const _RouterConfig({this.baseUrl = '', this.model = '', this.apiKey, this.reasoningEffort, this.timeoutMs = 8000, this.allowFable = false, this.fableDailyCap = 5,  Map<String, List<String>> routingTable = const <String, List<String>>{}, this.localModel = '',  List<String> localCells = RouterEndpointConfig.defaultLocalCells}): _routingTable = routingTable,_localCells = localCells,super._();
+  const _RouterConfig({@JsonKey(readValue: RouterEndpointConfig._readBackend) this.backend = RouterBackend.claude, this.claudeModel = RouterEndpointConfig.defaultClaudeModel, this.baseUrl = '', this.model = '', this.apiKey, this.reasoningEffort, this.timeoutMs = 8000, this.allowFable = false, this.fableDailyCap = 5,  Map<String, List<String>> routingTable = const <String, List<String>>{}, this.localModel = '',  List<String> localCells = RouterEndpointConfig.defaultLocalCells}): _routingTable = routingTable,_localCells = localCells,super._();
   factory _RouterConfig.fromJson(Map<String, dynamic> json) => _$RouterConfigFromJson(json);
 
+/// Which router classifies turns. A file saved before this field
+/// existed reads as [RouterBackend.local] when it names a server and
+/// model; see [RouterEndpointConfig.fromJson].
+@override@JsonKey(readValue: RouterEndpointConfig._readBackend) final  RouterBackend backend;
+/// Claude model alias the CLI router uses, e.g. `haiku`.
+@override@JsonKey() final  String claudeModel;
 /// For example `http://127.0.0.1:1234/v1`. Empty means not configured.
+/// Also where the [localModel] is looked up, whatever the [backend].
 @override@JsonKey() final  String baseUrl;
 /// Model id as listed by the server's `/v1/models`.
 @override@JsonKey() final  String model;
@@ -302,18 +316,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _RouterConfig&&(identical(other.baseUrl, baseUrl) || other.baseUrl == baseUrl)&&(identical(other.model, model) || other.model == model)&&(identical(other.apiKey, apiKey) || other.apiKey == apiKey)&&(identical(other.reasoningEffort, reasoningEffort) || other.reasoningEffort == reasoningEffort)&&(identical(other.timeoutMs, timeoutMs) || other.timeoutMs == timeoutMs)&&(identical(other.allowFable, allowFable) || other.allowFable == allowFable)&&(identical(other.fableDailyCap, fableDailyCap) || other.fableDailyCap == fableDailyCap)&&const DeepCollectionEquality().equals(other.routingTable, _routingTable)&&(identical(other.localModel, localModel) || other.localModel == localModel)&&const DeepCollectionEquality().equals(other.localCells, _localCells));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _RouterConfig&&(identical(other.backend, backend) || other.backend == backend)&&(identical(other.claudeModel, claudeModel) || other.claudeModel == claudeModel)&&(identical(other.baseUrl, baseUrl) || other.baseUrl == baseUrl)&&(identical(other.model, model) || other.model == model)&&(identical(other.apiKey, apiKey) || other.apiKey == apiKey)&&(identical(other.reasoningEffort, reasoningEffort) || other.reasoningEffort == reasoningEffort)&&(identical(other.timeoutMs, timeoutMs) || other.timeoutMs == timeoutMs)&&(identical(other.allowFable, allowFable) || other.allowFable == allowFable)&&(identical(other.fableDailyCap, fableDailyCap) || other.fableDailyCap == fableDailyCap)&&const DeepCollectionEquality().equals(other.routingTable, _routingTable)&&(identical(other.localModel, localModel) || other.localModel == localModel)&&const DeepCollectionEquality().equals(other.localCells, _localCells));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,baseUrl,model,apiKey,reasoningEffort,timeoutMs,allowFable,fableDailyCap,const DeepCollectionEquality().hash(_routingTable),localModel,const DeepCollectionEquality().hash(_localCells));
+    return Object.hash(runtimeType,backend,claudeModel,baseUrl,model,apiKey,reasoningEffort,timeoutMs,allowFable,fableDailyCap,const DeepCollectionEquality().hash(_routingTable),localModel,const DeepCollectionEquality().hash(_localCells));
 }
 
 @override
 String toString() {
-    return 'RouterEndpointConfig(baseUrl: $baseUrl, model: $model, apiKey: $apiKey, reasoningEffort: $reasoningEffort, timeoutMs: $timeoutMs, allowFable: $allowFable, fableDailyCap: $fableDailyCap, routingTable: $routingTable, localModel: $localModel, localCells: $localCells)';
+    return 'RouterEndpointConfig(backend: $backend, claudeModel: $claudeModel, baseUrl: $baseUrl, model: $model, apiKey: $apiKey, reasoningEffort: $reasoningEffort, timeoutMs: $timeoutMs, allowFable: $allowFable, fableDailyCap: $fableDailyCap, routingTable: $routingTable, localModel: $localModel, localCells: $localCells)';
 }
 
 
@@ -324,7 +338,7 @@ abstract mixin class _$RouterConfigCopyWith<$Res> implements $RouterEndpointConf
   factory _$RouterConfigCopyWith(_RouterConfig value, $Res Function(_RouterConfig) _then) = __$RouterConfigCopyWithImpl;
 @override @useResult
 $Res call({
- String baseUrl, String model, String? apiKey, String? reasoningEffort, int timeoutMs, bool allowFable, int fableDailyCap, Map<String, List<String>> routingTable, String localModel, List<String> localCells
+@JsonKey(readValue: RouterEndpointConfig._readBackend) RouterBackend backend, String claudeModel, String baseUrl, String model, String? apiKey, String? reasoningEffort, int timeoutMs, bool allowFable, int fableDailyCap, Map<String, List<String>> routingTable, String localModel, List<String> localCells
 });
 
 
@@ -341,9 +355,11 @@ class __$RouterConfigCopyWithImpl<$Res>
 
 /// Create a copy of RouterEndpointConfig
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? baseUrl = null,Object? model = null,Object? apiKey = freezed,Object? reasoningEffort = freezed,Object? timeoutMs = null,Object? allowFable = null,Object? fableDailyCap = null,Object? routingTable = null,Object? localModel = null,Object? localCells = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? backend = null,Object? claudeModel = null,Object? baseUrl = null,Object? model = null,Object? apiKey = freezed,Object? reasoningEffort = freezed,Object? timeoutMs = null,Object? allowFable = null,Object? fableDailyCap = null,Object? routingTable = null,Object? localModel = null,Object? localCells = null,}) {
   return _then(_RouterConfig(
-baseUrl: null == baseUrl ? _self.baseUrl : baseUrl // ignore: cast_nullable_to_non_nullable
+backend: null == backend ? _self.backend : backend // ignore: cast_nullable_to_non_nullable
+as RouterBackend,claudeModel: null == claudeModel ? _self.claudeModel : claudeModel // ignore: cast_nullable_to_non_nullable
+as String,baseUrl: null == baseUrl ? _self.baseUrl : baseUrl // ignore: cast_nullable_to_non_nullable
 as String,model: null == model ? _self.model : model // ignore: cast_nullable_to_non_nullable
 as String,apiKey: freezed == apiKey ? _self.apiKey : apiKey // ignore: cast_nullable_to_non_nullable
 as String?,reasoningEffort: freezed == reasoningEffort ? _self.reasoningEffort : reasoningEffort // ignore: cast_nullable_to_non_nullable

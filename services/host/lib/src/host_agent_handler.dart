@@ -35,6 +35,7 @@ class HostAgentHandler {
     HostLog? log,
     ClaudeLimitsStore? claudeLimits,
     ProviderAvailability? availability,
+    this.interruptTurn,
   }) : turnQueue = turnQueue ?? ConversationTurnQueue(),
        turnFiles = turnFiles ?? TurnFilesStore(null),
        folderTurns = folderTurns ?? FolderTurns(),
@@ -63,6 +64,11 @@ class HostAgentHandler {
 
   /// Every error a turn reports is written here as well as sent to the app.
   final HostLog log;
+
+  /// Stops [conversationId]'s running turn but keeps the messages waiting
+  /// behind it. Used for "Send now" (`interrupt: true`); without it such a
+  /// message just waits like any other.
+  final Future<void> Function(String conversationId)? interruptTurn;
 
   late final _auto = AutoTurnSupport(db: db, emitEvent: emitEvent, log: log);
   late final _reporter = AgentTurnReporter(
@@ -109,16 +115,27 @@ class HostAgentHandler {
     final text = payload['text'] as String;
     final execute = payload['executeProvider'] == true;
     final now = DateTime.now().toUtc();
+    final clientId = payload['clientMessageId'] as String?;
+    if (clientId != null && !turnQueue.firstDelivery(convId, clientId)) {
+      // Already taken; the app resent it after a dropped connection.
+      return {'accepted': true, 'duplicate': true};
+    }
 
-    await db.appendMessage(
-      ConversationMessage(
-        id: 'user-${now.microsecondsSinceEpoch}',
-        conversationId: convId,
-        role: 'user',
-        text: text,
-        createdAt: now,
-      ),
+    final userMessage = ConversationMessage(
+      id: 'user-${now.microsecondsSinceEpoch}',
+      conversationId: convId,
+      role: 'user',
+      text: text,
+      createdAt: now,
     );
+    await db.appendMessage(userMessage);
+    emitEvent(HostMethods.eventAgentDelta, {
+      'conversationId': convId,
+      'id': userMessage.id,
+      'role': 'user',
+      'text': text,
+      'done': false,
+    });
 
     if (!execute) {
       final reply = 'Received instruction: $text';
@@ -143,6 +160,23 @@ class HostAgentHandler {
     // One turn per conversation. A message sent mid-turn waits; running both
     // at once shares one session and folder, and the first to finish would
     // mark the conversation done while the other is still working.
+    // "Send now" (`interrupt`) goes first in line and stops the running
+    // turn, so it starts as soon as that turn has ended.
+    final stop = interruptTurn;
+    if (turnQueue.isBusy(convId) &&
+        payload['interrupt'] == true &&
+        stop != null) {
+      turnQueue.enqueueFirst(convId, payload);
+      // Stop before any other await, so the running turn can't end on its
+      // own first and hand this message a turn that is then stopped.
+      final stopped = stop(convId);
+      await _reporter.note(
+        convId,
+        'Stopped the current turn to send your new message now.',
+      );
+      await stopped;
+      return {'accepted': true, 'streaming': true, 'interrupted': true};
+    }
     if (turnQueue.isBusy(convId)) {
       final waiting = turnQueue.enqueue(convId, payload);
       await _reporter.note(
@@ -160,9 +194,12 @@ class HostAgentHandler {
     } catch (e, st) {
       // Setup failed after the turn was marked working: record the failure
       // so the conversation is not left `working`, and run whatever was
-      // queued meanwhile.
-      await _reporter.failTurn(convId, e, st);
-      _startNext(convId);
+      // queued meanwhile, even if recording the failure fails too.
+      try {
+        await _reporter.failTurn(convId, e, st);
+      } finally {
+        _startNext(convId);
+      }
       rethrow;
     }
     unawaited(finished.future.whenComplete(() => _startNext(convId)));
@@ -191,7 +228,18 @@ class HostAgentHandler {
       );
       await finished.future;
     } catch (e, st) {
-      await _reporter.failTurn(convId, e, st);
+      try {
+        await _reporter.failTurn(convId, e, st);
+      } catch (recordError, recordStack) {
+        // Nobody awaits this turn; an escaping error would be unhandled.
+        log.error(
+          'turn',
+          'could not record a failed turn',
+          conversationId: convId,
+          error: recordError.toString(),
+          stack: recordStack,
+        );
+      }
     } finally {
       _startNext(convId);
     }
@@ -250,32 +298,49 @@ class HostAgentHandler {
           takesOverConversation:
               earlier != null && kind != ProviderKind.openCode,
         );
-        if (decision.provider != kind && !installed(decision.provider)) {
-          // Fail before moving the conversation, which would drop its session.
-          throw StateError(
-            'Auto chose ${decision.provider.name}, which is not installed on '
-            'this Host',
-          );
+        // Stop pressed while the router ran: the turn never starts (see
+        // AgentTurnStream.run), so the conversation must stay where it is,
+        // on its provider, with its session and no routing note.
+        if (!turnQueue.isCancelled(convId)) {
+          if (decision.provider != kind && !installed(decision.provider)) {
+            // Fail before moving the conversation, which would drop its
+            // session.
+            throw StateError(
+              'Auto chose ${decision.provider.name}, which is not installed '
+              'on this Host',
+            );
+          }
+          model = decision.model;
+          effort = decision.effort;
+          if (decision.provider != kind) {
+            // The other provider can't resume this session; it starts a new
+            // one with a summary of the conversation so far.
+            handoff = await _auto.moveToProvider(
+              convId,
+              from: kind,
+              to: decision.provider,
+            );
+            nativeSessionId = null;
+            kind = decision.provider;
+          }
+          await _auto.announce(convId, decision);
         }
-        model = decision.model;
-        effort = decision.effort;
-        if (decision.provider != kind) {
-          // The other provider can't resume this session; it starts a new
-          // one with a summary of the conversation so far.
-          handoff = await _auto.moveToProvider(
-            convId,
-            from: kind,
-            to: decision.provider,
-          );
-          nativeSessionId = null;
-          kind = decision.provider;
-        }
-        await _auto.announce(convId, decision);
       }
     }
     final adapter = providerRegistry.get(kind)!;
     // Stop goes to the provider the Host chose, not the one the app sent.
     turnQueue.setProvider(convId, kind);
+
+    // Whenever a turn starts without a provider session (e.g. after a manual
+    // provider switch, or on a stateless provider like LM Studio), carry the
+    // recent transcript forward so the model knows what was discussed.
+    if (handoff == null && nativeSessionId == null) {
+      handoff = await _auto.buildTranscriptHandoff(
+        convId,
+        to: kind,
+        currentPrompt: text,
+      );
+    }
 
     final baseContext = await buildTurnContext?.call(
       conversationId: convId,

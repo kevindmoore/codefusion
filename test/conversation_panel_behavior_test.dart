@@ -50,11 +50,13 @@ Future<void> _pump(
           store: store,
           onReviewChanges: () {},
           attachments: attachments,
-          pickFile: () async => XFile.fromData(
-            Uint8List(3),
-            name: 'notes.txt',
-            path: '/tmp/notes.txt',
-          ),
+          pickFiles: () async => [
+            XFile.fromData(
+              Uint8List(3),
+              name: 'notes.txt',
+              path: '/tmp/notes.txt',
+            ),
+          ],
         ),
       ),
     ),
@@ -108,7 +110,7 @@ void main() {
     );
 
     await tester.enterText(find.byType(TextField), 'draft for one');
-    await tester.tap(find.byTooltip('Attach File'));
+    await tester.tap(find.byTooltip('Attach Files'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(InputChip, 'notes.txt'), findsOneWidget);
 
@@ -122,6 +124,56 @@ void main() {
     expect(find.text('draft for one'), findsOneWidget);
     expect(find.widgetWithText(InputChip, 'notes.txt'), findsOneWidget);
   });
+
+  testWidgets(
+    'drafts and attachments survive panel unmount across chat switches',
+    (tester) async {
+      final store = _store(FakeHostClient());
+      final attachments = AttachmentResolver(
+        uploadFiles: false,
+        upload: ({
+          required conversationId,
+          required fileName,
+          required bytes,
+        }) => fail('no upload'),
+      );
+      await _pump(tester, store, attachments: attachments);
+
+      await tester.enterText(find.byType(TextField), 'unsent work in progress');
+      await tester.tap(find.byTooltip('Attach Files'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(InputChip, 'notes.txt'), findsOneWidget);
+
+      // Simulate leaving the conversation panel (e.g. mobile tab switch or
+      // docked layout rebuild) while selecting another chat.
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: Text('Projects'))),
+      );
+      store.selectedConversationId.value = 'c2';
+      await _pump(tester, store, attachments: attachments);
+      expect(find.text('unsent work in progress'), findsNothing);
+      expect(find.widgetWithText(InputChip, 'notes.txt'), findsNothing);
+
+      await tester.enterText(find.byType(TextField), 'draft for two');
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: Text('Projects'))),
+      );
+
+      // Return to the first chat with a freshly mounted ConversationPanel.
+      store.selectedConversationId.value = 'c1';
+      await _pump(tester, store, attachments: attachments);
+      expect(
+        find.widgetWithText(TextField, 'unsent work in progress'),
+        findsOneWidget,
+      );
+      expect(find.widgetWithText(InputChip, 'notes.txt'), findsOneWidget);
+
+      // Deleting a conversation clears its saved draft.
+      await store.deleteConversation('p1', 'c2');
+      expect(store.drafts.textFor('c2'), isEmpty);
+      expect(store.drafts.attachmentsFor('c2'), isEmpty);
+    },
+  );
 
   testWidgets('a streaming reply does not pull a reader back down', (
     tester,
@@ -164,4 +216,50 @@ void main() {
     await tester.pumpAndSettle();
     expect(list.position.pixels, 0);
   });
+
+  testWidgets(
+    'sent command prints right away above Thinking and dedupes Host echo',
+    (tester) async {
+      final host = FakeHostClient();
+      final store = _store(host);
+      await _pump(tester, store);
+
+      await tester.enterText(find.byType(TextField), 'run diagnostics');
+      await tester.tap(find.text('Send'));
+      await tester.pump();
+
+      // The user bubble appears immediately above the thinking indicator.
+      expect(find.text('run diagnostics'), findsOneWidget);
+      expect(find.text('Agent is thinking and working...'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('run diagnostics')).dy,
+        lessThan(
+          tester.getTopLeft(find.text('Agent is thinking and working...')).dy,
+        ),
+      );
+
+      // Host echoing the same user message does not duplicate it.
+      store.handleAgentDelta({
+        'conversationId': 'c1',
+        'id': 'user-host-1',
+        'role': 'user',
+        'text': 'run diagnostics',
+        'done': false,
+      });
+      await tester.pump();
+      expect(find.text('run diagnostics'), findsOneWidget);
+
+      // A user message sent from another client appears right away before
+      // status=working arrives.
+      store.handleAgentDelta({
+        'conversationId': 'c1',
+        'id': 'user-remote-2',
+        'role': 'user',
+        'text': 'from phone',
+        'done': false,
+      });
+      await tester.pump();
+      expect(find.text('from phone'), findsOneWidget);
+    },
+  );
 }

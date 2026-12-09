@@ -97,6 +97,37 @@ DockNode? _rebuildSplit(DockSplit split, DockNode? Function(DockNode) walk) {
   return DockSplit(axis: split.axis, weights: weights, children: children);
 }
 
+/// Returns [root] with every panel in [minimized] hidden, collapsing any
+/// empty docks or single-child splits while keeping the underlying layout
+/// intact for when panels are restored. Returns `null` if every panel is
+/// minimized.
+DockNode? visibleDockLayout(DockNode root, Set<String> minimized) {
+  if (minimized.isEmpty) return root;
+  DockNode? walk(DockNode node) {
+    switch (node) {
+      case DockTabs(:final panelIds, :final activeIndex):
+        final visible = panelIds
+            .where((id) => !minimized.contains(id))
+            .toList();
+        if (visible.isEmpty) return null;
+        final activeId = panelIds.isEmpty
+            ? null
+            : panelIds[activeIndex.clamp(0, panelIds.length - 1)];
+        final nextIdx = activeId != null ? visible.indexOf(activeId) : -1;
+        return DockTabs(
+          panelIds: visible,
+          activeIndex: nextIdx >= 0
+              ? nextIdx
+              : activeIndex.clamp(0, visible.length - 1),
+        );
+      case DockSplit():
+        return _rebuildSplit(node, walk);
+    }
+  }
+
+  return walk(root);
+}
+
 DockSplit? _parentOf(DockNode current, DockNode child) {
   if (current is! DockSplit) return null;
   for (final c in current.children) {

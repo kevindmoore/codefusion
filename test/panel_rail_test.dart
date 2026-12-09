@@ -1,5 +1,6 @@
 import 'package:codefusion/app/app.dart';
 import 'package:codefusion/app/di.dart';
+import 'package:codefusion/features/memory/memory_panel.dart';
 import 'package:codefusion/features/settings/settings_panel.dart';
 import 'package:codefusion/features/terminals/terminal_panel.dart';
 import 'package:codefusion/features/workspace/docking_workspace.dart';
@@ -28,7 +29,8 @@ void main() {
       'Projects',
       'AI Conversation',
       'Terminal',
-      'Settings',
+      'Memory',
+      'Settings (⌘,)',
     ]) {
       expect(
         find.descendant(of: rail, matching: find.byTooltip(title)),
@@ -36,16 +38,47 @@ void main() {
         reason: '$title is in the rail',
       );
     }
+    // Each view is named, not only an icon.
+    for (final label in ['Chat', 'Changes', 'Terminal', 'Settings']) {
+      expect(
+        find.descendant(of: rail, matching: find.text(label)),
+        findsOneWidget,
+        reason: '$label is labeled',
+      );
+    }
 
-    expect(find.byType(TerminalPanel), findsNothing);
-    await tester.tap(
-      find.descendant(of: rail, matching: find.byTooltip('Terminal')),
-    );
-    await tester.pumpAndSettle();
+    // The Terminal shows from the start, under the conversation.
     expect(find.byType(TerminalPanel), findsOneWidget);
 
+    expect(find.byType(MemoryPanel), findsNothing);
     await tester.tap(
-      find.descendant(of: rail, matching: find.byTooltip('Settings')),
+      find.descendant(of: rail, matching: find.byTooltip('Memory')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(MemoryPanel), findsOneWidget);
+
+    // Settings opens in its own window, not as a docked tab.
+    await tester.tap(
+      find.descendant(of: rail, matching: find.byTooltip('Settings (⌘,)')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byType(SettingsPanel),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('Close Settings'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPanel), findsNothing);
+
+    // The top bar has its own Settings button too.
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byTooltip('Settings (⌘,)'),
+      ),
     );
     await tester.pumpAndSettle();
     expect(find.byType(SettingsPanel), findsOneWidget);

@@ -43,8 +43,11 @@ class _SlowGitHost extends HostClient {
     turnFiles: null,
   );
 
+  final runnersByProject = <String, List<RunnerConfig>>{};
+
   @override
-  Future<List<RunnerConfig>> listRunners(String projectId) async => const [];
+  Future<List<RunnerConfig>> listRunners(String projectId) async =>
+      runnersByProject[projectId] ?? const [];
 
   @override
   Future<Map<String, Object?>> request(
@@ -105,6 +108,54 @@ void main() {
       host.baselines['/nonexistent/b']!.complete(_baseline('/nonexistent/b'));
       await pumpEventQueue();
       expect(store.activeBaseline.value?.repositoryDir, '/nonexistent/b');
+    },
+  );
+
+  test(
+    'opening a conversation in another project loads that project\'s runners',
+    () async {
+      final host = _SlowGitHost()
+        ..runnersByProject['b'] = [
+          const RunnerConfig(
+            id: 'run-b',
+            projectId: 'b',
+            name: 'Flutter Runner',
+            executable: 'flutter',
+          ),
+        ];
+      final store = WorkspaceStore(host)
+        ..projects.value = [_project('a'), _project('b')]
+        ..conversationsByProject.value = {
+          'a': [
+            Conversation(
+              id: 'conv-a',
+              projectId: 'a',
+              title: 'A',
+              createdAt: DateTime.utc(2026),
+              updatedAt: DateTime.utc(2026),
+            ),
+          ],
+          'b': [
+            Conversation(
+              id: 'conv-b',
+              projectId: 'b',
+              title: 'B',
+              createdAt: DateTime.utc(2026),
+              updatedAt: DateTime.utc(2026),
+            ),
+          ],
+        };
+
+      await store.selectProject('a');
+      await pumpEventQueue();
+      expect(store.runnersByProject.value['b'], isNull);
+
+      await store.openConversation('conv-b');
+      await pumpEventQueue();
+      expect(store.selectedProjectId.value, 'b');
+      expect(store.runnersByProject.value['b']?.map((r) => r.id).toList(), [
+        'run-b',
+      ]);
     },
   );
 }

@@ -24,6 +24,7 @@ void main() {
     final store = RouterConfigStore(null);
     await store.save(
       RouterEndpointConfig(
+        backend: RouterBackend.local,
         baseUrl: url!,
         model: model!,
         reasoningEffort: env['CODEFUSION_LIVE_ROUTER_REASONING'],

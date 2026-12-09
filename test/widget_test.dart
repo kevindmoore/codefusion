@@ -2,6 +2,7 @@ import 'package:codefusion/app/app.dart';
 import 'package:codefusion/app/di.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/projects/projects_panel.dart';
+import 'package:codefusion/features/workspace/docking_workspace.dart';
 import 'package:core/core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -63,11 +64,24 @@ void main() {
       await tester.pumpWidget(const App());
       await tester.pumpAndSettle();
 
-      // Docking panels visible
-      expect(find.text('Projects'), findsOneWidget);
-      expect(find.text('AI Conversation'), findsOneWidget);
-      expect(find.text('Changed Files'), findsOneWidget);
-      expect(find.text('Runner Logs'), findsOneWidget);
+      // Docking panels visible (the side bar names them too, so look only
+      // in the docks), with the Terminal in its own area.
+      for (final tab in [
+        'Projects',
+        'AI Conversation',
+        'Changed Files',
+        'Terminal',
+        'Runner Logs',
+      ]) {
+        expect(
+          find.descendant(
+            of: find.byType(DockingWorkspace),
+            matching: find.text(tab),
+          ),
+          findsOneWidget,
+          reason: '$tab tab',
+        );
+      }
 
       // Hidden conversation is hidden by default; visible when toggled
       expect(find.text('Build Phase 2'), findsNWidgets(2));
@@ -78,7 +92,7 @@ void main() {
 
       // Permission prompt can be approved
       expect(find.textContaining('Run flutter test'), findsOneWidget);
-      await tester.tap(find.text('Allow Once'));
+      await tester.tap(find.text('Allow once'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Run flutter test'), findsNothing);
 
@@ -192,17 +206,18 @@ void main() {
       ];
       await tester.pumpAndSettle();
 
+      // The Terminal is the bottom area's first tab; switch to App Runner.
       expect(find.text('App Runner'), findsOneWidget);
+      await tester.tap(find.text('App Runner'));
+      await tester.pumpAndSettle();
       expect(find.text('Flutter macOS'), findsOneWidget);
       expect(find.byTooltip('Hot Reload'), findsOneWidget);
       expect(find.byTooltip('Hot Restart'), findsOneWidget);
 
       await tester.tap(find.text('Runner Logs'));
       await tester.pumpAndSettle();
-      expect(
-        find.text('[r-flutter] Flutter run key commands.'),
-        findsOneWidget,
-      );
+      // Shown under its runner's name in the picker, without an id prefix.
+      expect(find.text('Flutter run key commands.'), findsOneWidget);
 
       // Phase 6: Memory & Context + Optional LifeOS panel
       store.memoryEntries.value = [

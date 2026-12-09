@@ -363,51 +363,53 @@ void main() {
     }
   });
 
-  test('a reconnect replays missed events only from the same Host process',
-      () async {
-    final db = CodeFusionDatabase(NativeDatabase.memory());
-    final first = CodeFusionHostService(db: db);
-    await first.start();
-    final port = first.port;
+  test(
+    'a reconnect replays missed events only from the same Host process',
+    () async {
+      final db = CodeFusionDatabase(NativeDatabase.memory());
+      final first = CodeFusionHostService(db: db);
+      await first.start();
+      final port = first.port;
 
-    final client = HostClient(Uri.parse('ws://127.0.0.1:$port'));
-    final events = <HostEnvelope>[];
-    client.events.listen(events.add);
-    await client.connect();
-    final project = await client.addProject('/tmp/replay_repo');
+      final client = HostClient(Uri.parse('ws://127.0.0.1:$port'));
+      final events = <HostEnvelope>[];
+      client.events.listen(events.add);
+      await client.connect();
+      final project = await client.addProject('/tmp/replay_repo');
 
-    // Missed while away from the same Host: replayed on reconnect.
-    await client.disconnect();
-    final other = HostClient(Uri.parse('ws://127.0.0.1:$port'));
-    await other.connect();
-    await other.createConversation(projectId: project.id, title: 'Missed');
-    await other.dispose();
-    events.clear();
-    await client.connect(resumeEvents: true);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    expect(
-      events.where((e) => e.method == HostMethods.eventConversationUpdated),
-      isNotEmpty,
-    );
+      // Missed while away from the same Host: replayed on reconnect.
+      await client.disconnect();
+      final other = HostClient(Uri.parse('ws://127.0.0.1:$port'));
+      await other.connect();
+      await other.createConversation(projectId: project.id, title: 'Missed');
+      await other.dispose();
+      events.clear();
+      await client.connect(resumeEvents: true);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(
+        events.where((e) => e.method == HostMethods.eventConversationUpdated),
+        isNotEmpty,
+      );
 
-    // The Host restarts and numbers its events from 1 again. Its new events
-    // must still arrive, though their numbers are below what we last saw.
-    await client.disconnect();
-    await first.stop();
-    final second = CodeFusionHostService(db: db);
-    await second.start(port: port);
-    expect(second.instanceId, isNot(first.instanceId));
-    events.clear();
-    await client.connect(resumeEvents: true);
-    await client.createConversation(projectId: project.id, title: 'After');
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    expect(
-      events.where((e) => e.method == HostMethods.eventConversationUpdated),
-      isNotEmpty,
-    );
+      // The Host restarts and numbers its events from 1 again. Its new events
+      // must still arrive, though their numbers are below what we last saw.
+      await client.disconnect();
+      await first.stop();
+      final second = CodeFusionHostService(db: db);
+      await second.start(port: port);
+      expect(second.instanceId, isNot(first.instanceId));
+      events.clear();
+      await client.connect(resumeEvents: true);
+      await client.createConversation(projectId: project.id, title: 'After');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(
+        events.where((e) => e.method == HostMethods.eventConversationUpdated),
+        isNotEmpty,
+      );
 
-    await client.dispose();
-    await second.stop();
-    await db.close();
-  });
+      await client.dispose();
+      await second.stop();
+      await db.close();
+    },
+  );
 }

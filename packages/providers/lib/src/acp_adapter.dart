@@ -127,6 +127,12 @@ class AcpProviderAdapter implements AiProviderAdapter {
         return completer.future;
       }
 
+      // Output belongs to this turn only once its prompt is sent. Before
+      // that, `session/load` replays the whole earlier session as
+      // `session/update`s (during the call or just after it returns); passed
+      // on, old replies are appended under the new question and saved again.
+      var promptSent = false;
+
       process.stdout
           .transform(utf8.decoder)
           .transform(const LineSplitter())
@@ -209,9 +215,11 @@ class AcpProviderAdapter implements AiProviderAdapter {
                 return;
               }
 
-              final event = parseAcpNotification(request.conversationId, msg);
-              if (event != null && !controller.isClosed) {
-                controller.add(event);
+              if (promptSent) {
+                final event = parseAcpNotification(request.conversationId, msg);
+                if (event != null && !controller.isClosed) {
+                  controller.add(event);
+                }
               }
             } catch (_) {}
           });
@@ -237,7 +245,6 @@ class AcpProviderAdapter implements AiProviderAdapter {
           });
           sessionId = request.nativeSessionId;
         } catch (_) {
-          // Fall back to a fresh session if the previous ACP session cannot be loaded.
           sessionId = null;
         }
       }
@@ -261,6 +268,7 @@ class AcpProviderAdapter implements AiProviderAdapter {
 
         await _configureSession(callRpc, sessionId, request);
 
+        promptSent = true;
         await callRpc('session/prompt', {
           'sessionId': sessionId,
           'prompt': [
@@ -294,7 +302,9 @@ class AcpProviderAdapter implements AiProviderAdapter {
           AgentEvent(
             conversationId: request.conversationId,
             kind: cancelled ? AgentEventKind.cancelled : AgentEventKind.failed,
-            errorMessage: cancelled ? null : describeFailure(e),
+            errorMessage: cancelled
+                ? null
+                : describeFailure(e, executablePath, environment),
           ),
         );
         await controller.close();
@@ -366,7 +376,19 @@ class AcpProviderAdapter implements AiProviderAdapter {
   }
 
   /// Turns known agent errors into something the user can act on.
-  static String describeFailure(Object error) {
+  static String describeFailure(
+    Object error, [
+    String? executable,
+    Map<String, String>? environment,
+  ]) {
+    if (executable != null) {
+      final start = ProviderEnvironment.startFailure(
+        error,
+        executable,
+        environment,
+      );
+      if (start != error.toString()) return start;
+    }
     final text = error.toString();
     if (text.contains('compaction.failed') ||
         text.contains('cannot be reduced further')) {

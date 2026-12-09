@@ -66,7 +66,7 @@ packages:
     source: hosted
     version: "1.19.1"
   connectivity:
-    dependency: "direct dev"
+    dependency: "direct main"
     description:
       path: "../../packages/connectivity"
       relative: true
@@ -264,7 +264,7 @@ packages:
     source: hosted
     version: "2.2.1"
   shelf:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: shelf
       sha256: e75e9cf311d7fd712048038cc17c25199c38536c20330d53e7db058b543d5a48
@@ -288,7 +288,7 @@ packages:
     source: hosted
     version: "1.2.1"
   shelf_web_socket:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: shelf_web_socket
       sha256: "3632775c8e90d6c9712f883e633716432a27758216dfb61bd86a8321c0580925"

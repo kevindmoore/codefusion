@@ -79,9 +79,14 @@ class RelayConnector {
     queryParameters: {'id': hostId},
   );
 
+  /// The relay checks [hostId] against this key, then challenges the Host
+  /// to prove it holds the private half.
   Uri get _controlUri => relayBase.replace(
     path: '${relayBase.path}/v1/host',
-    queryParameters: {'id': hostId},
+    queryParameters: {
+      'id': hostId,
+      'key': RelayHostProof.encode(hostKey.publicKey),
+    },
   );
 
   Uri _sessionUri(String sid) => relayBase.replace(
@@ -126,12 +131,9 @@ class RelayConnector {
       await control.sink.close(1000);
       return;
     }
-    status = 'connected';
-    lastError = null;
-    _connectedAt = DateTime.now();
-    log.info('remote', 'connected to relay ${relayBase.host}');
+    // Stays `connecting` until the relay accepts the key proof.
     control.stream.listen(
-      _onNotice,
+      (raw) => _onNotice(control, raw),
       onError: (Object e) => _dropped(control, 'relay error: $e'),
       onDone: () => _dropped(
         control,
@@ -141,16 +143,45 @@ class RelayConnector {
     );
   }
 
-  void _onNotice(dynamic raw) {
+  void _onNotice(WebSocketChannel control, dynamic raw) {
     try {
       final msg = (jsonDecode(raw as String) as Map).cast<String, Object?>();
-      final sid = msg['sid'];
-      if (msg['type'] == 'session' && sid is String) {
-        unawaited(_openSession(sid));
+      switch (msg['type']) {
+        case 'challenge':
+          _answerChallenge(control, msg);
+        case 'registered':
+          status = 'connected';
+          lastError = null;
+          _connectedAt = DateTime.now();
+          log.info('remote', 'connected to relay ${relayBase.host}');
+        case 'session':
+          final sid = msg['sid'];
+          if (sid is String) unawaited(_openSession(sid));
       }
     } catch (_) {
-      // Unknown notices from a newer relay are ignored.
+      // Unknown or malformed notices from a newer relay are ignored.
     }
+  }
+
+  /// Proves to the relay that this Host holds the key its id comes from.
+  void _answerChallenge(WebSocketChannel control, Map<String, Object?> msg) {
+    final relayKey = RelayHostProof.decode(msg['key'] as String?);
+    final nonce = RelayHostProof.decode(
+      msg['nonce'] as String?,
+      length: RelayHostProof.nonceLength,
+    );
+    if (relayKey == null || nonce == null) return;
+    control.sink.add(
+      jsonEncode({
+        'type': 'proof',
+        'mac': RelayHostProof.respond(
+          hostKey: hostKey,
+          hostId: hostId,
+          relayPublicKey: relayKey,
+          nonce: nonce,
+        ),
+      }),
+    );
   }
 
   Future<void> _openSession(String sid) async {

@@ -1,10 +1,16 @@
+import 'package:codefusion/features/conversation/code_block_bubble.dart';
+import 'package:codefusion/features/conversation/file_reference.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'paragraph_breaker.dart';
 
 /// Renders message prose with lightweight Markdown formatting (headings,
-/// bullet/numbered lists, **bold**, *italic*, and `inline code`) using
-/// selectable rich text.
+/// bullet/numbered lists, **bold**, *italic*, and `inline code`).
+///
+/// The text is plain [Text]: the conversation wraps all its messages in one
+/// [SelectionArea], so a drag can run across paragraphs, list items, code
+/// and messages. A [SelectableText] per paragraph would stop it at the
+/// paragraph's edge.
 class FormattedMessageText extends StatelessWidget {
   const FormattedMessageText({super.key, required this.text});
 
@@ -43,7 +49,7 @@ class FormattedMessageText extends StatelessWidget {
         blocks.add(
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: SelectableText.rich(
+            child: Text.rich(
               TextSpan(
                 style: baseStyle,
                 children: _parseInline(part, baseStyle, codeBg, codeColor),
@@ -72,7 +78,7 @@ class FormattedMessageText extends StatelessWidget {
         blocks.add(
           Padding(
             padding: const EdgeInsets.only(top: 6, bottom: 4),
-            child: SelectableText.rich(
+            child: Text.rich(
               TextSpan(
                 style: headingStyle,
                 children: _parseInline(
@@ -103,7 +109,7 @@ class FormattedMessageText extends StatelessWidget {
                   style: baseStyle.copyWith(color: scheme.onSurfaceVariant),
                 ),
                 Expanded(
-                  child: SelectableText.rich(
+                  child: Text.rich(
                     TextSpan(
                       style: baseStyle,
                       children: _parseInline(
@@ -140,7 +146,7 @@ class FormattedMessageText extends StatelessWidget {
                   ),
                 ),
                 Expanded(
-                  child: SelectableText.rich(
+                  child: Text.rich(
                     TextSpan(
                       style: baseStyle,
                       children: _parseInline(
@@ -184,9 +190,10 @@ class FormattedMessageText extends StatelessWidget {
       }
       final token = match.group(0)!;
       if (token.startsWith('`') && token.endsWith('`')) {
+        final code = token.substring(1, token.length - 1);
         spans.add(
           TextSpan(
-            text: token.substring(1, token.length - 1),
+            text: code,
             style: base.copyWith(
               fontFamily: 'monospace',
               fontSize: (base.fontSize ?? 13.5) - 1,
@@ -195,6 +202,25 @@ class FormattedMessageText extends StatelessWidget {
             ),
           ),
         );
+        // A file name in code style gets a copy button right after it.
+        final file = FileReference.tryParse(code);
+        if (file != null) {
+          spans.add(
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: SelectionContainer.disabled(
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 2),
+                  child: CopyIconButton(
+                    text: file.path,
+                    tooltip: FileReference.copyTooltip,
+                    dense: true,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
       } else if (token.startsWith('**') && token.endsWith('**')) {
         spans.add(
           TextSpan(

@@ -117,10 +117,11 @@ class RunnerPanel extends StatelessWidget {
               padding: const EdgeInsets.all(8),
               child: Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Run Configurations',
-                      style: TextStyle(
+                      'Run Configurations · ${project.name}',
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
                         fontWeight: FontWeight.w600,
                         fontSize: 13,
                       ),

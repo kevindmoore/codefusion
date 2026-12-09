@@ -6,6 +6,8 @@ class MainFlutterWindow: NSWindow {
   private var activeSecurityScopedUrls: [String: URL] = [:]
 
   override func awakeFromNib() {
+    // Before anything reads UserDefaults (window frame, SharedPreferences).
+    SandboxPreferencesMigration.runOnce()
     let flutterViewController = FlutterViewController()
     self.contentViewController = flutterViewController
     self.titleVisibility = .hidden
@@ -37,6 +39,8 @@ class MainFlutterWindow: NSWindow {
     RegisterGeneratedPlugins(registry: flutterViewController)
     registerBookmarkChannel(controller: flutterViewController)
     registerSplashChannel(controller: flutterViewController, splash: splash)
+    HostServiceChannel.shared.register(controller: flutterViewController)
+    ModifierFlagsRepair.install()
 
     super.awakeFromNib()
   }
@@ -135,6 +139,48 @@ class MainFlutterWindow: NSWindow {
         result(FlutterMethodNotImplemented)
       }
     }
+  }
+}
+
+/// Gives synthesized key events the left/right modifier bit a real keyboard
+/// sets.
+///
+/// Macro tools such as BetterTouchTool post ⌘↩ with only the generic
+/// Command flag (0x100000) and no left/right Command bit (0x8 / 0x10).
+/// Flutter decides which modifiers are held from those left/right bits, so
+/// it saw a plain Return, the ⌘↩ shortcut never matched, and AppKit beeped.
+enum ModifierFlagsRepair {
+  /// (generic flag, left bit, right bit, left key code, right key code)
+  private static let families: [(UInt, UInt, UInt, UInt16, UInt16)] = [
+    (0x100000, 0x8, 0x10, 55, 54),     // Command
+    (0x40000, 0x1, 0x2000, 59, 62),    // Control
+    (0x20000, 0x2, 0x4, 56, 60),       // Shift
+    (0x80000, 0x20, 0x40, 58, 61),     // Option
+  ]
+
+  static func install() {
+    NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) {
+      repaired($0)
+    }
+  }
+
+  /// [raw] with a side bit added for every modifier held without one: the
+  /// right side when [keyCode] is that family's right key, else the left.
+  static func repairedFlags(_ raw: UInt, keyCode: UInt16) -> UInt {
+    var flags = raw
+    for (generic, left, right, _, rightKey) in families
+    where raw & generic != 0 && raw & (left | right) == 0 {
+      flags |= keyCode == rightKey ? right : left
+    }
+    return flags
+  }
+
+  static func repaired(_ event: NSEvent) -> NSEvent {
+    let raw = event.modifierFlags.rawValue
+    let fixed = repairedFlags(raw, keyCode: event.keyCode)
+    guard fixed != raw, let copy = event.cgEvent?.copy() else { return event }
+    copy.flags = CGEventFlags(rawValue: UInt64(fixed))
+    return NSEvent(cgEvent: copy) ?? event
   }
 }
 

@@ -9,6 +9,7 @@ import 'package:test/test.dart';
 const _local = 'lmstudio/google/gemma-4-31b-qat';
 
 const _config = RouterEndpointConfig(
+  backend: RouterBackend.local,
   baseUrl: 'http://127.0.0.1:1234/v1',
   model: 'google/gemma-4-e2b',
   localModel: _local,

@@ -1,6 +1,4 @@
-import 'dart:io';
-
-import 'package:codefusion/app/di.dart';
+import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/settings/connect_scan_screen.dart';
 import 'package:codefusion/services/connect_link.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
@@ -52,7 +50,7 @@ class _HostConnectionDialogState extends State<_HostConnectionDialog> {
   }
 
   /// Phones and tablets can scan the Host's QR code; the desktop shows it.
-  bool get _canScan => Platform.isIOS || Platform.isAndroid;
+  bool get _canScan => PlatformInfo.isMobile;
 
   Future<void> _scan() async {
     final link = await Navigator.of(context).push<ConnectLink>(
@@ -69,11 +67,22 @@ class _HostConnectionDialogState extends State<_HostConnectionDialog> {
   }
 
   void _addressEdited(String _) {
-    if (_hostKey == null) return;
+    // Also rebuilds for the TLS-only notice, which depends on the address.
     setState(() {
       _hostKey = null;
       _alternates = const [];
     });
+  }
+
+  /// A typed remote address without a Host key is protected by TLS only:
+  /// whoever ends the TLS (Cloudflare, a reverse proxy) can read the
+  /// traffic. Scanning the QR code encrypts it end to end to the Mac.
+  bool get _tlsOnly {
+    if (_hostKey != null) return false;
+    final uri = Uri.tryParse(_urlController.text.trim());
+    return uri != null &&
+        uri.host.isNotEmpty &&
+        !HostEndpointService.isLoopback(uri);
   }
 
   Future<void> _connect() async {
@@ -96,24 +105,12 @@ class _HostConnectionDialogState extends State<_HostConnectionDialog> {
       _connecting = true;
     });
 
-    final token = _tokenController.text.trim();
-    if (getIt.isRegistered<HostEndpointService>()) {
-      final endpoints = getIt<HostEndpointService>();
-      await endpoints.saveEndpoint(
-        uri: parsed,
-        hostKey: _hostKey,
-        alternates: _alternates,
-      );
-      await endpoints.saveAccessToken(token);
-    }
-    final client = widget.store.client;
-    client.accessToken = token.isEmpty ? null : token;
-    client.hostKey = _hostKey;
-    client.alternateUris = _alternates;
-    // Always reconnect so a changed token is presented to the Host.
-    await client.disconnect();
-    await client.setUri(parsed);
-    await widget.store.connect();
+    await widget.store.pairWith(
+      uri: parsed,
+      token: _tokenController.text,
+      hostKey: _hostKey,
+      alternates: _alternates,
+    );
 
     if (!mounted) return;
     if (widget.store.isConnected.value) {
@@ -158,7 +155,7 @@ class _HostConnectionDialogState extends State<_HostConnectionDialog> {
               const SizedBox(height: 10),
               TextField(
                 controller: _urlController,
-                autofocus: true,
+                autofocus: !_canScan,
                 enabled: !_connecting,
                 keyboardType: TextInputType.url,
                 autocorrect: false,
@@ -196,6 +193,30 @@ class _HostConnectionDialogState extends State<_HostConnectionDialog> {
                   ],
                 ),
               ],
+              if (_tlsOnly) ...[
+                const SizedBox(height: 6),
+                Row(
+                  key: const Key('host-connection-tls-only'),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.lock_open, size: 14, color: scheme.tertiary),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Protected by TLS only: the server that handles '
+                        'TLS for this address (such as Cloudflare) can read '
+                        'the connection. '
+                        '${_canScan ? 'Scan the QR code' : 'Use the QR code'} '
+                        'for end-to-end encryption to your Mac.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 12),
               TextField(
                 controller: _tokenController,
@@ -218,19 +239,22 @@ class _HostConnectionDialogState extends State<_HostConnectionDialog> {
                 ),
                 onSubmitted: (_) => _connect(),
               ),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: _connecting
-                      ? null
-                      : () {
-                          _urlController.text = HostEndpointService.defaultUrl;
-                          _addressEdited('');
-                        },
-                  child: const Text('Use Localhost (127.0.0.1:7420)'),
+              if (!_canScan) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: _connecting
+                        ? null
+                        : () {
+                            _urlController.text =
+                                HostEndpointService.defaultUrl;
+                            _addressEdited('');
+                          },
+                    child: const Text('Use Localhost (127.0.0.1:7420)'),
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ),

@@ -159,11 +159,15 @@ void main() {
       return store;
     }
 
-    testWidgets('a Claude chat shows the chip once usage arrives', (
+    String summary(WidgetTester tester) => tester
+        .widget<Text>(find.byKey(const ValueKey('usage-panel-summary')))
+        .data!;
+
+    testWidgets('a Claude chat shows its usage once it arrives', (
       tester,
     ) async {
       final store = await pump(tester, ProviderKind.claudeCode);
-      expect(find.byType(UsageChip), findsNothing);
+      expect(summary(tester), 'Claude · default model');
       store.usage.apply(
         _event(
           'c1',
@@ -175,7 +179,7 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.text('ctx 3% · 5h 50%'), findsOneWidget);
+      expect(summary(tester), 'Claude · default model · context 3% · 5h 50%');
     });
 
     testWidgets('a Codex chat shows its context, never Claude limits', (
@@ -192,7 +196,7 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.text('ctx 8%'), findsOneWidget);
+      expect(summary(tester), 'Codex · default model · context 8%');
     });
 
     testWidgets('a Gemini chat without a window shows the token count', (
@@ -203,7 +207,7 @@ void main() {
         _event('c1', const UsageSnapshot(contextTokens: 53000)),
       );
       await tester.pump();
-      expect(find.text('53k tokens'), findsOneWidget);
+      expect(summary(tester), 'Antigravity · default model · 53k tokens');
     });
 
     testWidgets('an LM Studio chat shows no usage chip', (tester) async {
@@ -213,7 +217,7 @@ void main() {
         fiveHour: UsageWindow(utilization: 0.9),
       );
       await tester.pump();
-      expect(find.byType(UsageChip), findsNothing);
+      expect(summary(tester), 'LM Studio · default model');
     });
   });
 }

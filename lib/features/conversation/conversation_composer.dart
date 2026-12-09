@@ -1,9 +1,14 @@
-import 'package:flutter/services.dart';
+import 'package:codefusion/features/conversation/composer_action_buttons.dart';
+import 'package:codefusion/features/conversation/send_shortcuts.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// The raised input box at the bottom of a conversation: attachments on
 /// top, the text field, then a bar with the model pickers and actions.
-class ConversationComposer extends StatelessWidget {
+///
+/// The text box keeps keyboard focus: clicking Send, Queue or Attach does
+/// not move it to the button, so typing carries on and ⌘↩ keeps working.
+class ConversationComposer extends StatefulWidget {
   const ConversationComposer({
     super.key,
     required this.controller,
@@ -15,8 +20,12 @@ class ConversationComposer extends StatelessWidget {
     this.onQueue,
     this.queued = const [],
     this.onRemoveQueued,
+    this.onStop,
     this.compact = false,
   });
+
+  /// Stops the running turn. Null when nothing is running.
+  final VoidCallback? onStop;
 
   /// Sends the message after the running turn finishes. Null when nothing
   /// is running, since Send already does that.
@@ -39,8 +48,79 @@ class ConversationComposer extends StatelessWidget {
   final VoidCallback onSubmit;
 
   @override
+  State<ConversationComposer> createState() => _ConversationComposerState();
+}
+
+class _ConversationComposerState extends State<ConversationComposer> {
+  /// Bar widths below this show Stop, Queue and Send now as icons.
+  static const _iconOnlyBelow = 440.0;
+
+  final _field = FocusNode(debugLabel: 'composer text');
+
+  /// Desktop puts the cursor in the box on its own; phones would pop up the
+  /// keyboard, so they wait to be tapped.
+  bool get _autoFocus => switch (defaultTargetPlatform) {
+    TargetPlatform.macOS ||
+    TargetPlatform.windows ||
+    TargetPlatform.linux => true,
+    _ => false,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _focusSoon();
+  }
+
+  @override
+  void didUpdateWidget(ConversationComposer old) {
+    super.didUpdateWidget(old);
+    // A different conversation has its own draft; start typing in it.
+    if (old.controller != widget.controller) _focusSoon();
+  }
+
+  void _focusSoon() {
+    if (!_autoFocus) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _field.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  /// Runs [action], keeping focus in the text box on desktop and unfocusing
+  /// on mobile so Android/iOS IME composing (e.g. voice dictation) closes
+  /// cleanly instead of re-injecting just-sent text into the cleared field.
+  VoidCallback? _keepingFocus(VoidCallback? action) {
+    if (action == null) return null;
+    return () {
+      action();
+      if (!mounted) return;
+      if (_autoFocus) {
+        _field.requestFocus();
+      } else {
+        _field.unfocus();
+      }
+    };
+  }
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final controller = widget.controller;
+    final compact = widget.compact;
+    final attachedPaths = widget.attachedPaths;
+    final queued = widget.queued;
+    final onRemoveAttachment = widget.onRemoveAttachment;
+    final onRemoveQueued = widget.onRemoveQueued;
+    final onAttach = widget.onAttach;
+    final onQueue = _keepingFocus(widget.onQueue);
+    final onSubmit = _keepingFocus(widget.onSubmit)!;
+    final pickers = widget.pickers;
     return Container(
       margin: compact
           ? const EdgeInsets.fromLTRB(8, 4, 8, 8)
@@ -51,83 +131,65 @@ class ConversationComposer extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: scheme.outlineVariant),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (attachedPaths.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: [
-                  for (final path in attachedPaths)
-                    InputChip(
-                      avatar: const Icon(Icons.attach_file, size: 12),
-                      label: Text(
-                        path.split('/').last,
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                      visualDensity: VisualDensity.compact,
-                      onDeleted: () => onRemoveAttachment(path),
-                    ),
-                ],
-              ),
-            ),
-          if (queued.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: [
-                  for (var i = 0; i < queued.length; i++)
-                    InputChip(
-                      avatar: const Icon(Icons.schedule, size: 12),
-                      label: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 220),
-                        child: Text(
-                          'Queued: ${queued[i]}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+      // ⌘↩ sends from anywhere in the composer, not only the text box.
+      child: SendShortcuts(
+        controller: controller,
+        onSubmit: onSubmit,
+        onQueue: onQueue,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (attachedPaths.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final path in attachedPaths)
+                      InputChip(
+                        avatar: const Icon(Icons.attach_file, size: 12),
+                        label: Text(
+                          path.split('/').last,
                           style: const TextStyle(fontSize: 11),
                         ),
+                        visualDensity: VisualDensity.compact,
+                        onDeleted: () => onRemoveAttachment(path),
                       ),
-                      tooltip: queued[i],
-                      visualDensity: VisualDensity.compact,
-                      onDeleted: onRemoveQueued == null
-                          ? null
-                          : () => onRemoveQueued!(i),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          CallbackShortcuts(
-            bindings: {
-              // Enter alone adds a line; these send. Ctrl works on every
-              // platform, and the numpad Enter counts too.
-              for (final key in [
-                LogicalKeyboardKey.enter,
-                LogicalKeyboardKey.numpadEnter,
-              ])
-                for (final send in [
-                  SingleActivator(key, meta: true),
-                  SingleActivator(key, control: true),
-                ])
-                  send: onSubmit,
-              if (onQueue != null)
-                for (final key in [
-                  LogicalKeyboardKey.enter,
-                  LogicalKeyboardKey.numpadEnter,
-                ])
-                  for (final queue in [
-                    SingleActivator(key, meta: true, shift: true),
-                    SingleActivator(key, control: true, shift: true),
-                  ])
-                    queue: onQueue!,
-            },
-            child: TextField(
+            if (queued.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (var i = 0; i < queued.length; i++)
+                      InputChip(
+                        avatar: const Icon(Icons.schedule, size: 12),
+                        label: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 220),
+                          child: Text(
+                            'Queued: ${queued[i]}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ),
+                        tooltip: queued[i],
+                        visualDensity: VisualDensity.compact,
+                        onDeleted: onRemoveQueued == null
+                            ? null
+                            : () => onRemoveQueued(i),
+                      ),
+                  ],
+                ),
+              ),
+            TextField(
               controller: controller,
+              focusNode: _field,
               minLines: 1,
               maxLines: compact ? 4 : 8,
               style: const TextStyle(fontSize: 13, height: 1.5),
@@ -143,60 +205,29 @@ class ConversationComposer extends StatelessWidget {
               ),
               onSubmitted: (_) => onSubmit(),
             ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(child: pickers),
-              IconButton(
-                tooltip: onAttach == null ? 'Uploading…' : 'Attach File',
-                icon: onAttach == null
-                    ? const SizedBox.square(
-                        dimension: 15,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Icon(
-                        Icons.attach_file,
-                        size: 17,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                visualDensity: VisualDensity.compact,
-                onPressed: onAttach,
-              ),
-              const SizedBox(width: 4),
-              if (onQueue != null) ...[
-                Tooltip(
-                  message: 'Send after this task finishes (⇧⌘↩)',
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
+            const SizedBox(height: 8),
+            LayoutBuilder(
+              builder: (context, box) => Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(child: pickers),
+                  // The action buttons never take focus from the text box.
+                  ExcludeFocus(
+                    child: ComposerActionButtons(
+                      onAttach: onAttach,
+                      onStop: _keepingFocus(widget.onStop),
+                      onQueue: onQueue,
+                      onSubmit: onSubmit,
+                      // A phone while a turn runs: labels would squeeze
+                      // the model pickers down to nothing.
+                      iconOnly: box.maxWidth < _iconOnlyBelow,
                     ),
-                    onPressed: onQueue,
-                    icon: const Icon(Icons.schedule, size: 15),
-                    label: const Text('Queue'),
                   ),
-                ),
-                const SizedBox(width: 6),
-              ],
-              Tooltip(
-                message: onQueue == null
-                    ? 'Send (⌘↩)'
-                    : 'Send now, without waiting (⌘↩)',
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                  ),
-                  onPressed: onSubmit,
-                  icon: const Icon(Icons.arrow_upward, size: 15),
-                  label: Text(onQueue == null ? 'Send' : 'Send now'),
-                ),
+                ],
               ),
-            ],
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }

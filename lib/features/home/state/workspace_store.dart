@@ -1,25 +1,36 @@
 import 'dart:async';
 
+import 'package:codefusion/app/platform_info.dart';
+import 'package:codefusion/features/home/state/chat_default.dart';
 import 'package:codefusion/features/home/state/chat_entry.dart';
+import 'package:codefusion/features/home/state/conversation_drafts.dart';
 import 'package:codefusion/features/home/state/conversation_error.dart';
 import 'package:codefusion/features/home/state/git_comparison_mode.dart';
 import 'package:codefusion/features/home/state/host_reconnector.dart';
 import 'package:codefusion/features/home/state/pending_permission.dart';
 import 'package:codefusion/features/home/state/project_dir_watcher.dart';
+import 'package:codefusion/features/home/state/queued_message.dart';
 import 'package:codefusion/features/home/state/review_comment.dart';
 import 'package:codefusion/features/home/state/runner_start_tracker.dart';
 import 'package:codefusion/features/home/state/usage_tracker.dart';
+import 'package:codefusion/features/home/state/viewed_conversations.dart';
 import 'package:codefusion/features/home/state/workspace_agent_events.dart';
 import 'package:codefusion/features/home/state/workspace_conversation_actions.dart';
 import 'package:codefusion/features/home/state/workspace_message_queue.dart';
 import 'package:codefusion/features/home/state/workspace_sync_events.dart';
+import 'package:codefusion/features/home/state/workspace_transcript_cache.dart';
 import 'package:codefusion/features/home/state/workspace_git_actions.dart';
 import 'package:codefusion/features/home/state/workspace_runner_actions.dart';
 import 'package:codefusion/features/terminals/terminal_store.dart';
+import 'package:codefusion/services/host_endpoint_service.dart';
+import 'package:codefusion/services/notification_service.dart';
 import 'package:core/core.dart';
+import 'package:flutter/services.dart' show SystemSound, SystemSoundType;
 import 'package:host_client/host_client.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:signals/signals_flutter.dart';
 
+export 'chat_default.dart';
 export 'chat_entry.dart';
 export 'conversation_error.dart';
 export 'git_comparison_mode.dart';
@@ -28,12 +39,16 @@ export 'review_comment.dart';
 export 'workspace_agent_events.dart';
 export 'workspace_conversation_actions.dart';
 export 'workspace_git_actions.dart';
+export 'workspace_project_actions.dart';
+export 'workspace_pairing_actions.dart';
 export 'workspace_runner_actions.dart';
+export 'workspace_transcript_cache.dart';
 
 class WorkspaceStore {
-  WorkspaceStore(this.client);
+  WorkspaceStore(this.client, {this.notifications});
 
   final HostClient client;
+  final NotificationService? notifications;
   StreamSubscription<HostEnvelope>? _eventSub;
   late final _dirWatcher = ProjectDirWatcher(
     onChange: ({required gitChanged}) =>
@@ -42,12 +57,30 @@ class WorkspaceStore {
 
   late final _reconnector = HostReconnector(
     client: client,
-    onLost: () => isConnected.value = false,
+    onLost: () {
+      isConnected.value = false;
+      connectionError.value = 'The connection to the Host was lost.';
+    },
     onRestored: _afterReconnect,
+    onAttempting: (attempting) => isConnecting.value = attempting,
+    onFailed: (e) => connectionError.value = e.toString(),
   );
 
   final isConnected = signal<bool>(false);
   final connectionError = signal<String?>(null);
+
+  /// A connect or reconnect attempt is running.
+  final isConnecting = signal<bool>(false);
+
+  /// None of the saved addresses answered, so the app is looking up where
+  /// the Host's tunnel moved to (see `TunnelRediscovery`).
+  final isRediscovering = signal<bool>(false);
+
+  /// The address the client connects to; changes when pairing or unpairing.
+  late final hostUri = signal<Uri>(client.uri);
+
+  /// An access token is saved (set by pairing, cleared by unpairing).
+  late final hasAccessToken = signal<bool>(client.accessToken != null);
   final projects = signal<List<Project>>([]);
   final selectedProjectId = signal<String?>(null);
   final projectSearchQuery = signal<String>('');
@@ -63,11 +96,15 @@ class WorkspaceStore {
   final showArchivedConversations = signal<bool>(false);
   final providerFilter = signal<ProviderKind?>(null);
 
+  /// Transcripts in memory; bounded by [WorkspaceTranscriptCache].
   final messagesByConversation = signal<Map<String, List<ChatEntry>>>({});
+  final viewedConversations = ViewedConversations();
+  final drafts = ConversationDrafts();
 
-  /// Messages waiting for the conversation's current turn to finish; each is
-  /// sent in order once it does. See `WorkspaceMessageQueue`.
-  final queuedMessagesByConversation = signal<Map<String, List<String>>>({});
+  /// Messages waiting for the running turn, sent in order after it.
+  final queuedMessagesByConversation = signal<Map<String, List<QueuedMessage>>>(
+    {},
+  );
 
   /// Conversations whose next queued message is on its way to the Host.
   final sendingQueued = <String>{};
@@ -75,9 +112,56 @@ class WorkspaceStore {
   /// Projects have loaded at least once on some connection.
   bool _loadedOnce = false;
   final errorsByConversation = signal<Map<String, List<ConversationError>>>({});
+  final promptedAuthErrorIds = <String>{};
   final pendingPermissions = signal<List<PendingPermission>>([]);
   final autoApproveConversations = signal<Set<String>>({});
   final isDarkTheme = signal<bool>(true);
+
+  /// Whether a beep tells the user the agent is totally finished.
+  final beepWhenDone = signal<bool>(true);
+
+  /// Plays the beep. Replaced in tests.
+  void Function() playDoneSound = () =>
+      unawaited(SystemSound.play(SystemSoundType.alert));
+
+  static const _beepPreference = 'beepWhenDone';
+
+  /// The provider, model and effort every new chat starts on. Null keeps
+  /// the old behavior: the current chat's provider and its default model.
+  final defaultChat = signal<ChatDefault?>(null);
+
+  static const _defaultChatPreference = 'defaultChat';
+
+  /// Reads the saved settings. A missing store (tests) keeps the defaults.
+  Future<void> loadPreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      beepWhenDone.value = prefs.getBool(_beepPreference) ?? true;
+      defaultChat.value = ChatDefault.decode(
+        prefs.getString(_defaultChatPreference),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setDefaultChat(ChatDefault? pick) async {
+    defaultChat.value = pick;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (pick == null) {
+        await prefs.remove(_defaultChatPreference);
+      } else {
+        await prefs.setString(_defaultChatPreference, pick.encode());
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setBeepWhenDone(bool enabled) async {
+    beepWhenDone.value = enabled;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_beepPreference, enabled);
+    } catch (_) {}
+  }
 
   final comparisonMode = signal<GitComparisonMode>(
     GitComparisonMode.allAssignment,
@@ -106,6 +190,10 @@ class WorkspaceStore {
   final runnerStatuses = signal<Map<String, ProcessStatus>>({});
   final runnerStart = RunnerStartTracker();
   final runnerLogs = signal<List<ProcessLogEvent>>([]);
+
+  /// The runner whose output the Runner Output panel shows. Follows the
+  /// most recently started runner; the panel's picker can change it.
+  final logRunnerId = signal<String?>(null);
   static const maxRunnerLogLines = 5000;
 
   late final terminals = TerminalStore(client);
@@ -167,15 +255,21 @@ class WorkspaceStore {
   }
 
   Future<void> connect() async {
+    unawaited(loadPreferences());
+    hostUri.value = client.uri;
+    isConnecting.value = true;
     try {
       connectionError.value = null;
       await client.connect();
       isConnected.value = true;
       _listenToHost();
+      unawaited(notifications?.requestPermission());
     } catch (e) {
       isConnected.value = false;
       connectionError.value = e.toString();
       return;
+    } finally {
+      isConnecting.value = false;
     }
     await _initialLoad();
   }
@@ -189,6 +283,7 @@ class WorkspaceStore {
   }
 
   Future<void> _initialLoad() async {
+    unawaited(loadPreferences());
     // An older Host without terminals simply has none to show.
     unawaited(terminals.reattach().catchError((Object _) {}));
     try {
@@ -199,11 +294,36 @@ class WorkspaceStore {
     } catch (e) {
       connectionError.value = e.toString();
     }
+    drainIdleQueues(); // Typed while offline, or before a manual connect.
   }
 
   /// Tries to reconnect right away if the connection dropped, e.g. when the
-  /// app returns to the foreground.
-  Future<void> reconnectIfNeeded() => _reconnector.reconnectNow();
+  /// app returns to the foreground or the network changes. [aliveTimeout]
+  /// bounds the check of a socket that still looks connected. An unpaired
+  /// phone still tries: with `adb reverse` its own address reaches the Mac.
+  Future<void> reconnectIfNeeded({
+    Duration aliveTimeout = const Duration(seconds: 10),
+  }) => _reconnector.reconnectNow(aliveTimeout: aliveTimeout);
+
+  /// Stops scheduled retries (after unpairing).
+  void stopReconnecting() => _reconnector.cancel();
+
+  /// A phone still on the default this-device address with no token: it
+  /// was never paired with a Mac (or was unpaired), so it shows the pairing
+  /// screen rather than failing to connect in silence. A token on a
+  /// this-device address (simulator, `adb reverse`) counts as paired.
+  /// Always false on the desktop.
+  late final needsPairing = computed(
+    () =>
+        PlatformInfo.isMobile &&
+        !isConnected.value &&
+        !hasAccessToken.value &&
+        HostEndpointService.isLoopback(hostUri.value),
+  );
+
+  /// Paired with a Mac: a Mac's address, or a saved token.
+  bool get isPaired =>
+      !HostEndpointService.isLoopback(hostUri.value) || hasAccessToken.value;
 
   /// Back after a drop: reload the lists, since the events sent while the
   /// connection was down are gone (and a restarted Host has none of them).
@@ -213,9 +333,7 @@ class WorkspaceStore {
     _listenToHost();
     if (!_loadedOnce) {
       // The first connect failed, so nothing was ever loaded.
-      await _initialLoad();
-      drainIdleQueues();
-      return;
+      return _initialLoad();
     }
     try {
       projects.value = await client.listProjects();
@@ -228,6 +346,10 @@ class WorkspaceStore {
       }
       final selected = selectedConversationId.value;
       if (selected != null) await selectConversation(selected);
+      final selectedProj = selectedProjectId.value;
+      if (selectedProj != null) {
+        unawaited(_loadProjectPanels(selectedProj));
+      }
       unawaited(terminals.reattach().catchError((Object _) {}));
     } catch (e) {
       connectionError.value = e.toString();
@@ -274,16 +396,28 @@ class WorkspaceStore {
     } else if (env.method == HostMethods.eventPermissionRequested) {
       final reqId = env.payload['requestId'] as String;
       final cid = env.payload['conversationId'] as String;
-      if (autoApproveConversations.value.contains(cid)) {
+      final permission = PendingPermission.fromPayload(env.payload);
+      // Auto-approve answers permission prompts, never an agent's questions
+      // or an `rm -rf`.
+      if (autoApproveConversations.value.contains(cid) &&
+          !permission.needsUser) {
         if (client.isConnected) {
           unawaited(client.respondToPermission(reqId, true));
         }
         return;
       }
-      pendingPermissions.value = [
-        ...pendingPermissions.value,
-        PendingPermission.fromPayload(env.payload),
-      ];
+      pendingPermissions.value = [...pendingPermissions.value, permission];
+      final notif = notifications;
+      if (notif != null) {
+        unawaited(
+          notif.notifyPermissionRequired(
+            conversationId: cid,
+            toolName: permission.toolName,
+            description: permission.description,
+            isQuestion: permission.isQuestion,
+          ),
+        );
+      }
     } else if (!terminals.applyEvent(env)) {
       applyRunnerEvent(env);
     }
@@ -295,11 +429,44 @@ class WorkspaceStore {
     if (selectedProjectId.value == null && list.isNotEmpty) {
       await selectProject(list.first.id);
     }
+    await loadExpandedConversations();
+  }
+
+  /// Loads the chats of every expanded project whose chats are not loaded
+  /// yet. Only the selected project's chats used to load, so after a
+  /// restart every other project in the list looked empty.
+  Future<void> loadExpandedConversations() async {
+    if (!client.isConnected) return;
+    final missing = [
+      for (final p in projects.value)
+        if (!p.isCollapsed && !conversationsByProject.value.containsKey(p.id))
+          p.id,
+    ];
+    if (missing.isEmpty) return;
+    final loaded = await Future.wait(
+      missing.map((id) async {
+        try {
+          return (id, await client.listConversations(id));
+        } catch (_) {
+          // One unreadable project must not keep the others from showing.
+          return (id, null);
+        }
+      }),
+    );
+    conversationsByProject.value = {
+      ...conversationsByProject.value,
+      for (final (id, convs) in loaded)
+        // Chats loaded meanwhile (by selecting the project) are newer.
+        if (convs != null && !conversationsByProject.value.containsKey(id))
+          id: convs,
+    };
   }
 
   Future<void> addProject(String rootPath, {String? name}) async {
     final proj = await client.addProject(rootPath, name: name);
-    projects.value = [...projects.value, proj];
+    // The Host's "project added" event can arrive before this reply and add
+    // the project already; adding by id keeps it from being listed twice.
+    upsertProject(proj);
     await selectProject(proj.id);
   }
 
@@ -323,9 +490,11 @@ class WorkspaceStore {
   void removeProjectLocal(String projectId) {
     projects.value = projects.value.where((p) => p.id != projectId).toList();
     if (selectedProjectId.value == projectId) {
-      selectedProjectId.value = projects.value.isNotEmpty
-          ? projects.value.first.id
-          : null;
+      final nextId = projects.value.isNotEmpty ? projects.value.first.id : null;
+      selectedProjectId.value = nextId;
+      if (nextId != null && client.isConnected) {
+        unawaited(_loadProjectPanels(nextId));
+      }
     }
   }
 
@@ -368,7 +537,14 @@ class WorkspaceStore {
         break;
       }
     }
-    if (projectId == null || projectId == selectedProjectId.value) return;
+    if (projectId == null) return;
+    if (projectId == selectedProjectId.value) {
+      if (client.isConnected &&
+          !runnersByProject.value.containsKey(projectId)) {
+        unawaited(_loadProjectPanels(projectId));
+      }
+      return;
+    }
     selectedProjectId.value = projectId;
     activeBaseline.value = null;
     changedFiles.value = const [];
@@ -379,31 +555,45 @@ class WorkspaceStore {
   /// has already left are dropped.
   Future<void> _loadProjectPanels(String projectId) async {
     bool stale() => selectedProjectId.value != projectId;
-    try {
-      final (runners, memory) = await (
-        client.listRunners(projectId),
-        client.listMemory(projectId: projectId),
-      ).wait;
-      if (stale()) return;
-      runnersByProject.value = {...runnersByProject.value, projectId: runners};
-      memoryEntries.value = memory;
-      unawaited(refreshRunnerStatuses().catchError((_) {}));
-      final proj = selectedProject.value;
-      _dirWatcher.watch(proj?.rootPath);
-      if (proj == null) return;
-      final baseline = await client.captureBaseline(
-        assignmentId: 'proj-${proj.id}',
-        repositoryDir: proj.rootPath,
-        executionDir: proj.rootPath,
-      );
-      if (stale()) return;
-      activeBaseline.value = baseline;
-      await refreshChangedFiles();
-    } catch (_) {
-      if (stale()) return;
-      activeBaseline.value = null;
-      changedFiles.value = const [];
-    }
+    await Future.wait([
+      () async {
+        try {
+          final runners = await client.listRunners(projectId);
+          if (stale()) return;
+          runnersByProject.value = {
+            ...runnersByProject.value,
+            projectId: runners,
+          };
+          unawaited(refreshRunnerStatuses().catchError((Object _) {}));
+        } catch (_) {}
+      }(),
+      () async {
+        try {
+          final memory = await client.listMemory(projectId: projectId);
+          if (stale()) return;
+          memoryEntries.value = memory;
+        } catch (_) {}
+      }(),
+      () async {
+        try {
+          final proj = selectedProject.value;
+          _dirWatcher.watch(proj?.rootPath);
+          if (proj == null) return;
+          final baseline = await client.captureBaseline(
+            assignmentId: 'proj-${proj.id}',
+            repositoryDir: proj.rootPath,
+            executionDir: proj.rootPath,
+          );
+          if (stale()) return;
+          activeBaseline.value = baseline;
+          await refreshChangedFiles();
+        } catch (_) {
+          if (stale()) return;
+          activeBaseline.value = null;
+          changedFiles.value = const [];
+        }
+      }(),
+    ]);
   }
 
   /// The user picked [conversationId]: select it and show it.
@@ -415,6 +605,7 @@ class WorkspaceStore {
   Future<void> selectConversation(String conversationId) async {
     selectedConversationId.value = conversationId;
     _followProjectOf(conversationId);
+    noteConversationViewed(conversationId);
     if (!client.isConnected) return;
     final history = await client.conversationHistory(conversationId);
     final persisted = history.messages;
@@ -449,40 +640,44 @@ class WorkspaceStore {
     }
   }
 
-  void toggleProjectCollapsed(String projectId) {
-    projects.value = [
-      for (final p in projects.value)
-        if (p.id == projectId) p.copyWith(isCollapsed: !p.isCollapsed) else p,
-    ];
-  }
-
-  void toggleProjectFavorite(String projectId) {
-    projects.value = [
-      for (final p in projects.value)
-        if (p.id == projectId) p.copyWith(isFavorite: !p.isFavorite) else p,
-    ];
-  }
-
+  /// Starts a chat on the default model from Settings when one is set;
+  /// otherwise on [provider] with its own default model.
   Future<Conversation> createConversation({
     required String projectId,
     required String title,
     ProviderKind provider = ProviderKind.claudeCode,
   }) async {
+    final pick = defaultChat.value;
+    final useProvider = pick?.provider ?? provider;
     final now = DateTime.now().toUtc();
-    final conv = client.isConnected
+    var conv = client.isConnected
         ? await client.createConversation(
             projectId: projectId,
             title: title,
-            provider: provider,
+            provider: useProvider,
+            model: pick?.model,
+            effort: pick?.effort,
           )
         : Conversation(
             id: 'conv-${now.microsecondsSinceEpoch}',
             projectId: projectId,
             title: title,
-            provider: provider,
+            provider: useProvider,
+            model: pick?.model,
+            effort: pick?.effort,
             createdAt: now,
             updatedAt: now,
           );
+    // A Host from before default models ignores them; set them after.
+    if (pick != null &&
+        (conv.model != pick.model || conv.effort != pick.effort)) {
+      final wanted = conv.copyWith(model: pick.model, effort: pick.effort);
+      try {
+        conv = await client.updateConversation(wanted);
+      } catch (_) {
+        // The chat exists; it keeps the provider's own default model.
+      }
+    }
     upsertConversation(conv);
     selectedConversationId.value = conv.id;
     _followProjectOf(conv.id);

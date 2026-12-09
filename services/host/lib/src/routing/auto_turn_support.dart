@@ -29,6 +29,39 @@ class AutoTurnSupport {
     return text.length > 400 ? '${text.substring(0, 400)}…' : text;
   }
 
+  /// Builds a context handoff from prior messages before [currentPrompt] when
+  /// a turn starts without a provider session (e.g. after a manual provider
+  /// switch or on a stateless provider). Returns `null` when there are no
+  /// earlier messages.
+  Future<String?> buildTranscriptHandoff(
+    String convId, {
+    required ProviderKind to,
+    ProviderKind? from,
+    String? currentPrompt,
+  }) async {
+    final messages = await db.listMessages(convId);
+    final cut = currentPrompt != null
+        ? messages.lastIndexWhere(
+            (m) => m.role == 'user' && m.text == currentPrompt,
+          )
+        : messages.length - 1;
+    final earlier = cut <= 0
+        ? const <ConversationMessage>[]
+        : messages.sublist(0, cut);
+    final recent = [
+      for (final m in earlier.reversed)
+        if (m.role == 'user' || m.role == 'assistant') '${m.role}: ${m.text}',
+    ].take(8).toList().reversed.toList();
+    if (recent.isEmpty) return null;
+    final conv = await db.getConversation(convId);
+    return ContextHandoffBuilder.buildHandoffPrompt(
+      fromProvider: from ?? to,
+      toProvider: to,
+      conversationTitle: conv?.title ?? '',
+      recentMessages: recent,
+    );
+  }
+
   /// Moves an Auto conversation to [to] (keeping the model on Auto) and
   /// returns a handoff summary of the conversation for the new provider.
   Future<String> moveToProvider(
@@ -36,15 +69,7 @@ class AutoTurnSupport {
     required ProviderKind from,
     required ProviderKind to,
   }) async {
-    final messages = await db.listMessages(convId);
-    // The newest message is the prompt this turn is about to send.
-    final earlier = messages.isEmpty
-        ? messages
-        : messages.sublist(0, messages.length - 1);
-    final recent = [
-      for (final m in earlier.reversed)
-        if (m.role == 'user' || m.role == 'assistant') '${m.role}: ${m.text}',
-    ].take(8).toList().reversed.toList();
+    final handoff = await buildTranscriptHandoff(convId, from: from, to: to);
     final conv = await db.getConversation(convId);
     if (conv != null) {
       final updated = conv.copyWith(
@@ -59,12 +84,13 @@ class AutoTurnSupport {
         'conversation': updated.toJson(),
       });
     }
-    return ContextHandoffBuilder.buildHandoffPrompt(
-      fromProvider: from,
-      toProvider: to,
-      conversationTitle: conv?.title ?? '',
-      recentMessages: recent,
-    );
+    return handoff ??
+        ContextHandoffBuilder.buildHandoffPrompt(
+          fromProvider: from,
+          toProvider: to,
+          conversationTitle: conv?.title ?? '',
+          recentMessages: const [],
+        );
   }
 
   /// Records and shows the Auto decision before the provider starts, so the

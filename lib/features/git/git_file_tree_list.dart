@@ -1,5 +1,7 @@
 import 'package:codefusion/app/app_theme.dart';
 import 'package:codefusion/app/hover_reveal.dart';
+import 'package:codefusion/features/conversation/code_block_bubble.dart';
+import 'package:codefusion/features/conversation/file_reference.dart';
 import 'package:codefusion/features/git/git_status_badge.dart';
 import 'package:core/core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,6 +20,9 @@ class GitFileTreeList extends StatelessWidget {
     required this.onSelectFile,
     required this.onToggleStage,
     this.onStageWithComment,
+    this.onEditFile,
+    this.onOpenExternal,
+    this.externalEditorName = 'External Editor',
   });
 
   final List<GitChangedFile> files;
@@ -32,11 +37,28 @@ class GitFileTreeList extends StatelessWidget {
   final ValueChanged<List<String>> onToggleStage;
   final ValueChanged<List<String>>? onStageWithComment;
 
+  /// Opens the file in CodeFusion's own text editor. Not offered for
+  /// deleted files.
+  final ValueChanged<String>? onEditFile;
+
+  /// Opens the file in the user's chosen editor ([externalEditorName]).
+  /// Not offered for deleted files.
+  final ValueChanged<String>? onOpenExternal;
+  final String externalEditorName;
+
   @override
   Widget build(BuildContext context) {
     if (files.isEmpty) {
-      return Center(
-        child: Text(emptyText, style: const TextStyle(fontSize: 12)),
+      return LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          child: SizedBox(
+            height: constraints.maxHeight,
+            child: Center(
+              child: Text(emptyText, style: const TextStyle(fontSize: 12)),
+            ),
+          ),
+        ),
       );
     }
 
@@ -226,11 +248,30 @@ class GitFileTreeList extends StatelessWidget {
   }
 
   List<Widget> _fileActions(GitChangedFile file) {
-    return _stageActions(
-      paths: [file.path],
-      stageTooltip: isStagedSection ? 'Unstage staged file' : 'Stage',
-      commentTooltip: 'Stage with Comment',
-    );
+    return [
+      CopyIconButton(
+        text: file.path,
+        tooltip: FileReference.copyTooltip,
+        dense: true,
+      ),
+      if (onOpenExternal != null && file.status != 'D')
+        _RowAction(
+          tooltip: 'Open in $externalEditorName',
+          icon: Icons.open_in_new,
+          onPressed: () => onOpenExternal!(file.path),
+        ),
+      if (onEditFile != null && file.status != 'D')
+        _RowAction(
+          tooltip: 'Quick Edit in CodeFusion',
+          icon: Icons.edit_outlined,
+          onPressed: () => onEditFile!(file.path),
+        ),
+      ..._stageActions(
+        paths: [file.path],
+        stageTooltip: isStagedSection ? 'Unstage staged file' : 'Stage',
+        commentTooltip: 'Stage with Comment',
+      ),
+    ];
   }
 
   List<Widget> _stageActions({
@@ -309,6 +350,7 @@ class _ScrollbarListState extends State<_ScrollbarList> {
       trackVisibility: true,
       child: ListView.builder(
         controller: _controller,
+        physics: const AlwaysScrollableScrollPhysics(),
         itemCount: widget.itemCount,
         itemBuilder: widget.itemBuilder,
       ),

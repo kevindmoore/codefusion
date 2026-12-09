@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:core/core.dart';
+import 'package:providers/src/claude_input_lifetime.dart';
 import 'package:providers/src/claude_settings_composer.dart';
 import 'package:providers/src/claude_stream_parser.dart';
 import 'package:providers/src/provider_adapter.dart';
@@ -12,11 +13,17 @@ import 'package:providers/src/turn_process_registry.dart';
 class ClaudeCodeAdapter implements AiProviderAdapter {
   /// [environment] replaces the Host's environment as the base the child's
   /// is built from (tests); paid API keys are removed either way.
-  ClaudeCodeAdapter({String? executablePath, this.environment})
-    : executablePath = executablePath ?? _resolveDefaultExecutable();
+  ClaudeCodeAdapter({
+    String? executablePath,
+    this.environment,
+    this.inputIdleTimeout = const Duration(seconds: 60),
+  }) : executablePath = executablePath ?? _resolveDefaultExecutable();
 
   final String executablePath;
   final Map<String, String>? environment;
+
+  /// See [ClaudeInputLifetime.idleTimeout].
+  final Duration inputIdleTimeout;
   final _processes = TurnProcessRegistry();
 
   static String _resolveDefaultExecutable() {
@@ -219,6 +226,15 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
       final pendingControls = <Future<void>>[];
       final toolNamesByUseId = <String, String>{};
       final toolInputsByUseId = <String, String>{};
+      final lifetime = ClaudeInputLifetime(idleTimeout: inputIdleTimeout);
+      Timer? idleTimer;
+      void armIdleClose() {
+        idleTimer?.cancel();
+        if (!interactive || stdinClosed || !lifetime.sawResult) return;
+        idleTimer = Timer(lifetime.idleTimeout, () {
+          if (lifetime.idleCloseAllowed) unawaited(closeStdin());
+        });
+      }
 
       final stdoutDone = process.stdout
           .transform(utf8.decoder)
@@ -240,16 +256,26 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
 
             final type = decoded['type'] as String?;
             if (interactive && type == 'control_request') {
-              final task = _handleControlRequest(
-                decoded,
-                request,
-                process,
-                controller,
-                () => stdinClosed,
-              );
+              lifetime.promptOpened();
+              final task =
+                  _handleControlRequest(
+                    decoded,
+                    request,
+                    process,
+                    controller,
+                    () => stdinClosed,
+                  ).whenComplete(() {
+                    lifetime.promptClosed();
+                    armIdleClose();
+                  });
               pendingControls.add(task);
               return;
             }
+            if (interactive && lifetime.onMessage(decoded)) {
+              // After the events below are forwarded.
+              scheduleMicrotask(() => unawaited(closeStdin()));
+            }
+            armIdleClose();
 
             for (final event in parseStreamJsonMap(
               request.conversationId,
@@ -260,10 +286,6 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
               if (!controller.isClosed) {
                 controller.add(event);
               }
-            }
-
-            if (interactive && type == 'result') {
-              unawaited(closeStdin());
             }
           })
           .asFuture<void>();
@@ -276,6 +298,7 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
           .asFuture<void>();
 
       final code = await process.exitCode;
+      idleTimer?.cancel();
       // The last lines (often the `result`) may still be in the pipe.
       // A background child that inherited the pipe can hold it open, so the
       // wait is bounded.
@@ -283,8 +306,13 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
           .timeout(const Duration(seconds: 5))
           .catchError((_) => const <void>[]);
       await closeStdin();
-      if (pendingControls.isNotEmpty) {
-        await Future.wait(pendingControls).catchError((_) => const <void>[]);
+      // After a Stop, a prompt may never be answered (the user is gone, or
+      // the Host denies it late); waiting for it would hang the turn.
+      if (pendingControls.isNotEmpty &&
+          !_processes.wasCancelled(request.conversationId)) {
+        await Future.wait(pendingControls)
+            .timeout(const Duration(seconds: 5))
+            .catchError((_) => const <void>[]);
       }
       _processes.detach(request.conversationId, process);
 
@@ -324,7 +352,13 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
           AgentEvent(
             conversationId: request.conversationId,
             kind: cancelled ? AgentEventKind.cancelled : AgentEventKind.failed,
-            errorMessage: cancelled ? null : e.toString(),
+            errorMessage: cancelled
+                ? null
+                : ProviderEnvironment.startFailure(
+                    e,
+                    executablePath,
+                    environment,
+                  ),
           ),
         );
         await controller.close();
@@ -352,6 +386,22 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
     final rawInput = (body['input'] as Map?)?.cast<String, Object?>();
     final detail = rawInput != null ? jsonEncode(rawInput) : toolName;
 
+    final onQuestion = request.onQuestion;
+    if (toolName == askUserQuestionTool &&
+        rawInput != null &&
+        onQuestion != null) {
+      await _handleQuestion(
+        reqId,
+        rawInput,
+        detail,
+        request,
+        process,
+        controller,
+        isStdinClosed,
+      );
+      return;
+    }
+
     if (!controller.isClosed) {
       controller.add(
         AgentEvent(
@@ -376,6 +426,59 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
             requestId: reqId,
             approved: approved,
             updatedInput: rawInput,
+          ),
+        ),
+      );
+      await process.stdin.flush();
+    } catch (_) {}
+  }
+
+  /// Claude's tool for putting questions to the user. Its answers go back
+  /// in the `answers` field of the allowed input.
+  static const askUserQuestionTool = 'AskUserQuestion';
+
+  /// The allow reply to an `AskUserQuestion` request: the tool's own input
+  /// plus [answers] (question text to the chosen answer), or a denial when
+  /// the user gave none.
+  static Map<String, Object?> buildQuestionResponse({
+    required String requestId,
+    required Map<String, Object?> input,
+    required Map<String, String>? answers,
+  }) => buildControlResponse(
+    requestId: requestId,
+    approved: answers != null && answers.isNotEmpty,
+    updatedInput: {...input, 'answers': answers ?? const <String, String>{}},
+  );
+
+  Future<void> _handleQuestion(
+    String reqId,
+    Map<String, Object?> rawInput,
+    String detail,
+    ProviderTurnRequest request,
+    Process process,
+    StreamController<AgentEvent> controller,
+    bool Function() isStdinClosed,
+  ) async {
+    if (!controller.isClosed) {
+      controller.add(
+        AgentEvent(
+          conversationId: request.conversationId,
+          kind: AgentEventKind.permissionRequest,
+          requestId: reqId,
+          toolName: askUserQuestionTool,
+          toolInput: detail,
+        ),
+      );
+    }
+    final answers = await request.onQuestion!(reqId, rawInput);
+    if (isStdinClosed()) return;
+    try {
+      process.stdin.writeln(
+        jsonEncode(
+          buildQuestionResponse(
+            requestId: reqId,
+            input: rawInput,
+            answers: answers,
           ),
         ),
       );

@@ -152,7 +152,7 @@ void main() {
           body: ConversationPanel(
             store: store,
             onReviewChanges: () {},
-            pickFile: () async => _picked(),
+            pickFiles: () async => [_picked()],
             attachments: AttachmentResolver(
               uploadFiles: true,
               upload: ({
@@ -166,7 +166,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.byTooltip('Attach File'));
+    await tester.tap(find.byTooltip('Attach Files'));
     await tester.pump();
     // While uploading, the button spins and sending is held back.
     expect(find.byTooltip('Uploading…'), findsOneWidget);
@@ -178,7 +178,7 @@ void main() {
 
     upload.complete(_hostPath);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Attach File'), findsOneWidget);
+    expect(find.byTooltip('Attach Files'), findsOneWidget);
     expect(find.text('Screenshot.jpg'), findsOneWidget);
 
     // The "wait" snackbar sits over the Send button; clear it first.
@@ -201,7 +201,7 @@ void main() {
           body: ConversationPanel(
             store: store,
             onReviewChanges: () {},
-            pickFile: () async => _picked(),
+            pickFiles: () async => [_picked()],
             attachments: AttachmentResolver(
               uploadFiles: true,
               upload: ({
@@ -214,7 +214,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.byTooltip('Attach File'));
+    await tester.tap(find.byTooltip('Attach Files'));
     await tester.pumpAndSettle();
     expect(
       find.textContaining('Could not attach Screenshot.jpg'),
@@ -222,4 +222,132 @@ void main() {
     );
     expect(find.byType(InputChip), findsNothing);
   });
+
+  testWidgets('several files attach at once; one failing keeps the others', (
+    tester,
+  ) async {
+    final store = _store();
+    XFile named(String name) =>
+        XFile.fromData(Uint8List(3), name: name, path: '/phone/$name');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ConversationPanel(
+            store: store,
+            onReviewChanges: () {},
+            pickFiles: () async => [
+              named('a.txt'),
+              named('broken.txt'),
+              named('c.png'),
+            ],
+            attachments: AttachmentResolver(
+              uploadFiles: true,
+              upload:
+                  ({
+                    required conversationId,
+                    required fileName,
+                    required bytes,
+                  }) async {
+                    if (fileName == 'broken.txt') {
+                      throw StateError('Host offline');
+                    }
+                    return '/host/$conversationId/$fileName';
+                  },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('Attach Files'));
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(InputChip, 'a.txt'), findsOneWidget);
+    expect(find.widgetWithText(InputChip, 'c.png'), findsOneWidget);
+    expect(find.byType(InputChip), findsNWidgets(2));
+    expect(find.textContaining('Could not attach broken.txt'), findsOneWidget);
+
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+        .removeCurrentSnackBar();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send'));
+    await tester.pump();
+    final sent = store.messagesByConversation.value['c1']!.single.text;
+    // Both files go out with the message, in the order they were picked.
+    expect(sent, startsWith('@/host/c1/a.txt @/host/c1/c.png'));
+  });
+
+  testWidgets(
+    'mobile attach reconnects if socket dropped while picker was open',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      final host = _UploadFakeHostClient();
+      final store = WorkspaceStore(host);
+      addTearDown(store.dispose);
+      final now = DateTime.now().toUtc();
+      store.projects.value = [
+        Project(
+          id: 'p1',
+          name: 'Demo',
+          rootPath: '/tmp/demo',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      ];
+      store.selectedProjectId.value = 'p1';
+      store.conversationsByProject.value = {
+        'p1': [
+          Conversation(
+            id: 'c1',
+            projectId: 'p1',
+            title: 'Test Conv',
+            createdAt: now,
+            updatedAt: now,
+          ),
+        ],
+      };
+      store.selectedConversationId.value = 'c1';
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ConversationPanel(
+              store: store,
+              onReviewChanges: () {},
+              pickFiles: () async {
+                // Simulate Android dropping the socket while the picker is open.
+                host.drop();
+                return [_picked()];
+              },
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byTooltip('Attach Files'));
+      await tester.pumpAndSettle();
+
+      expect(host.isConnected, isTrue);
+      expect(find.widgetWithText(InputChip, 'Screenshot.jpg'), findsOneWidget);
+      expect(find.textContaining('Could not attach'), findsNothing);
+    },
+  );
+}
+
+class _UploadFakeHostClient extends FakeHostClient {
+  @override
+  Future<Map<String, Object?>> request(
+    String method, [
+    Map<String, Object?> payload = const {},
+  ]) async {
+    if (!isConnected) {
+      throw StateError('HostClient is not connected');
+    }
+    if (method == HostMethods.attachmentUpload) {
+      return {'path': _hostPath};
+    }
+    return super.request(method, payload);
+  }
 }

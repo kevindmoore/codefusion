@@ -70,4 +70,48 @@ void main() {
     skip: enabled ? false : 'set CODEFUSION_LIVE_CLAUDE=1',
     timeout: const Timeout(Duration(minutes: 2)),
   );
+
+  test(
+    'a prompt after background work finishes is answered, not "Stream closed"',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('cf-live-bg-');
+      addTearDown(() => dir.delete(recursive: true));
+      final asked = <String>[];
+      final events = await ClaudeCodeAdapter()
+          .runTurn(
+            ProviderTurnRequest(
+              conversationId: 'live-bg',
+              workingDirectory: dir.path,
+              model: 'haiku',
+              // As in the app: settings deny rules become prompts.
+              protectedRules: const [],
+              prompt:
+                  'Step 1: start `sleep 5 && echo bg-finished` with the Bash '
+                  'tool and run_in_background set to true. Then reply '
+                  '"started" and end your turn without waiting. When you are '
+                  'later told the background command finished, run '
+                  '`python3 -c "print(41+1)"` with Bash.',
+              onPermissionRequest: (_, _, desc) async {
+                asked.add(desc);
+                return true;
+              },
+            ),
+          )
+          .toList()
+          .timeout(const Duration(minutes: 2));
+      final errors = [
+        for (final e in events)
+          if (e.kind == AgentEventKind.toolError) e.text ?? e.errorMessage,
+      ];
+      expect(
+        errors.where((e) => '$e'.contains('Stream closed')),
+        isEmpty,
+        reason: '$errors',
+      );
+      expect(asked.any((d) => d.contains("python3")), isTrue, reason: "$asked");
+      expect(errors, isEmpty);
+    },
+    skip: enabled ? false : 'set CODEFUSION_LIVE_CLAUDE=1',
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
 }

@@ -60,6 +60,15 @@ extension WorkspaceRunnerAndMemoryActions on WorkspaceStore {
             !l.processId.startsWith('${runner.id}:'))
           l,
     ];
+    if (logRunnerId.value == runner.id) logRunnerId.value = null;
+  }
+
+  /// Removes the output of [runnerId] (and its tasks) from the logs.
+  void clearRunnerLogs(String runnerId) {
+    runnerLogs.value = [
+      for (final l in runnerLogs.value)
+        if (l.processId != runnerId && !l.processId.startsWith('$runnerId:')) l,
+    ];
   }
 
   /// Picks up runners still running on the Host, e.g. after reconnecting.
@@ -105,6 +114,8 @@ extension WorkspaceRunnerAndMemoryActions on WorkspaceStore {
         for (final l in runnerLogs.value)
           if (l.processId != id) l,
       ];
+      // Show the run that just started (tasks like `r1:analyze` belong to r1).
+      logRunnerId.value = id.split(':').first;
     }
     runnerStatuses.value = {...runnerStatuses.value, id: status};
     runnerStart.onStatus(id, status);

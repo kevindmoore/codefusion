@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:codefusion_host/src/routing/local_model_check.dart';
 import 'package:codefusion_host/src/routing/openai_compat_classifier.dart';
+import 'package:codefusion_host/src/routing/provider_limit_checker.dart';
+import 'package:codefusion_host/src/routing/router_classifier.dart';
 import 'package:codefusion_host/src/routing/router_config_store.dart';
 import 'package:codefusion_host/src/routing/router_unavailable.dart';
 import 'package:codefusion_host/src/routing/routing_table.dart';
@@ -31,7 +33,11 @@ class TurnRouter {
     /// Whether the local server has the local model; see [LocalModelCheck].
     Future<bool> Function(RouterEndpointConfig config, String model)?
     localModelServed,
-  }) : _classify = classify ?? OpenAiCompatClassifier().classify,
+
+    /// Optional account-limit checker so Auto switches to another model when
+    /// the chosen one is nearly out of quota.
+    this._limitChecker,
+  }) : _classify = classify ?? RouterClassifier().classify,
        _countTrackedFiles = countTrackedFiles ?? gitTrackedFileCount,
        _now = now ?? DateTime.now,
        _localServed =
@@ -47,6 +53,7 @@ class TurnRouter {
   final ClassifyFn _classify;
   final Future<int?> Function(String) _countTrackedFiles;
   final DateTime Function() _now;
+  final ProviderLimitChecker? _limitChecker;
   final Future<bool> Function(RouterEndpointConfig, String) _localServed;
 
   final Map<String, ({String kind, int tier})> _lastByConversation = {};
@@ -100,6 +107,11 @@ class TurnRouter {
     if (!config.isConfigured) {
       fallback = true;
       notes.add('router not set up (Settings → Router model)');
+    } else if (config.backend == RouterBackend.claude &&
+        providerAvailable != null &&
+        !providerAvailable(ProviderKind.claudeCode)) {
+      fallback = true;
+      notes.add('router needs the Claude CLI, which is not installed');
     }
     Classification? c;
     if (!fallback) {
@@ -163,8 +175,21 @@ class TurnRouter {
             notes: notes,
           )
         : null;
-    final target =
+    var target =
         local ?? _tableTarget(config, kind, tier, providerAvailable, notes);
+    if (local == null && _limitChecker != null) {
+      target = await _applyLimitFallback(
+        config: config,
+        tier: tier,
+        target: target,
+        providerAvailable: providerAvailable,
+        notes: notes,
+      );
+    }
+    if (target.provider == ProviderKind.claudeCode && target.model == 'fable') {
+      _fableUsedToday();
+      _fableCount++;
+    }
     return RoutingDecision(
       kind: kind,
       tier: tier,
@@ -175,7 +200,7 @@ class TurnRouter {
       confidence: confidence,
       fallback: fallback,
       note: notes.isEmpty ? null : notes.join('; '),
-      routerModel: fallback ? null : config.model,
+      routerModel: fallback ? null : config.routerModel,
       latencyMs: fallback ? null : sw.elapsedMilliseconds,
     );
   }
@@ -241,12 +266,98 @@ class TurnRouter {
       notes.add('${picked.name} not available, using default');
     }
     if (cell.note != null) notes.add(cell.note!);
-    final target = cell.target;
-    if (target.provider == ProviderKind.claudeCode && target.model == 'fable') {
-      _fableUsedToday();
-      _fableCount++;
+    return cell.target;
+  }
+
+  /// When [target] is low on account limits, picks the first available
+  /// alternative with headroom (preferring other providers in the user's
+  /// routing table at the same [tier], then built-in tier-matched fallbacks).
+  Future<RoutingTarget> _applyLimitFallback({
+    required RouterEndpointConfig config,
+    required int tier,
+    required RoutingTarget target,
+    required bool Function(ProviderKind)? providerAvailable,
+    required List<String> notes,
+  }) async {
+    final used = await _limitChecker!.lowLimitUsed(target);
+    if (used == null) return target;
+
+    final pct = (used * 100).round();
+    final candidates = _fallbackCandidates(config, tier, target);
+    for (final candidate in candidates) {
+      if (providerAvailable != null && !providerAvailable(candidate.provider)) {
+        continue;
+      }
+      final candidateUsed = await _limitChecker.lowLimitUsed(candidate);
+      if (candidateUsed == null) {
+        notes.add(
+          '${target.provider.name}/${target.model} low on limits '
+          '($pct% used), switched to '
+          '${candidate.provider.name}/${candidate.model}',
+        );
+        return candidate;
+      }
     }
+
+    notes.add(
+      '${target.provider.name}/${target.model} low on limits '
+      '($pct% used), no alternative with headroom available',
+    );
     return target;
+  }
+
+  List<RoutingTarget> _fallbackCandidates(
+    RouterEndpointConfig config,
+    int tier,
+    RoutingTarget current,
+  ) {
+    final table = RoutingTable(config.routingTable);
+    final tierIdx = tier.clamp(1, 4) - 1;
+    final defaultEffort = current.effort ?? (tier <= 2 ? 'medium' : 'high');
+    final raw = <RoutingTarget>[
+      for (final kind in RoutingTable.kinds)
+        if (RoutingCells.parse(table.cells[kind]![tierIdx]) case final t?)
+          RoutingTable.fitEffort(t),
+      RoutingTable.fitEffort((
+        provider: ProviderKind.codex,
+        model: 'gpt-6.2-sol',
+        effort: defaultEffort,
+      )),
+      RoutingTable.fitEffort((
+        provider: ProviderKind.antigravity,
+        model: tier <= 2 ? 'gemini-4-neon' : 'gemini-4-hydrogen',
+        effort: defaultEffort,
+      )),
+      RoutingTable.fitEffort((
+        provider: ProviderKind.antigravity,
+        model: tier <= 2 ? 'claude-sonnet-5-5' : 'claude-opus-5-5',
+        effort: defaultEffort,
+      )),
+      RoutingTable.fitEffort((
+        provider: ProviderKind.claudeCode,
+        model: tier <= 2 ? 'sonnet' : 'opus',
+        effort: defaultEffort,
+      )),
+    ];
+
+    final seen = <String>{'${current.provider.name}/${current.model}'};
+    final result = <RoutingTarget>[];
+    for (final c in raw) {
+      // All Claude Code models share the same account limits, so switching
+      // between Claude Code models won't relieve a Claude limit.
+      if (current.provider == ProviderKind.claudeCode &&
+          c.provider == ProviderKind.claudeCode) {
+        continue;
+      }
+      if (c.provider == ProviderKind.claudeCode &&
+          c.model == 'fable' &&
+          !config.allowFable) {
+        continue;
+      }
+      final key = '${c.provider.name}/${c.model}';
+      if (seen.add(key)) result.add(c);
+    }
+    return result;
   }
 
   /// Called when an Auto turn ends; a failure raises the next turn's tier.

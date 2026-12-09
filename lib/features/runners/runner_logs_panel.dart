@@ -1,4 +1,5 @@
 import 'package:codefusion/features/home/state/workspace_store.dart';
+import 'package:core/core.dart';
 import 'package:host_client/host_client.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
@@ -99,9 +100,18 @@ class _RunnerLogsPanelState extends State<RunnerLogsPanel> {
                 },
               ),
               if (_source == _LogSource.runner)
-                TextButton(
-                  onPressed: () => widget.store.runnerLogs.value = const [],
-                  child: const Text('Clear', style: TextStyle(fontSize: 11)),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _runnerPicker(),
+                    TextButton(
+                      onPressed: _clearRunnerLogs,
+                      child: const Text(
+                        'Clear',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                    ),
+                  ],
                 )
               else
                 IconButton(
@@ -121,22 +131,120 @@ class _RunnerLogsPanelState extends State<RunnerLogsPanel> {
     );
   }
 
+  static bool _owns(String processId, String runnerId) =>
+      processId == runnerId || processId.startsWith('$runnerId:');
+
+  /// The selected project's runners, plus the runner being shown if it
+  /// belongs to another project (e.g. still running after switching).
+  List<RunnerConfig> _runners() {
+    final store = widget.store;
+    final byProject = store.runnersByProject.value;
+    final list = [...?byProject[store.selectedProjectId.value]];
+    final shown = store.logRunnerId.value;
+    if (shown != null && !list.any((r) => r.id == shown)) {
+      final other = byProject.values
+          .expand((l) => l)
+          .where((r) => r.id == shown)
+          .firstOrNull;
+      if (other != null) list.add(other);
+    }
+    return list;
+  }
+
+  /// The runner to show: the picked/most recently started one, else the
+  /// one with the newest output, else the first. Null shows all output.
+  String? _shownRunnerId(List<RunnerConfig> runners) {
+    if (runners.isEmpty) return null;
+    final picked = widget.store.logRunnerId.value;
+    if (runners.any((r) => r.id == picked)) return picked;
+    for (final l in widget.store.runnerLogs.value.reversed) {
+      for (final r in runners) {
+        if (_owns(l.processId, r.id)) return r.id;
+      }
+    }
+    return runners.first.id;
+  }
+
+  Widget _runnerPicker() {
+    return SignalBuilder(
+      builder: (context) {
+        final runners = _runners();
+        final shown = _shownRunnerId(runners);
+        if (shown == null) return const SizedBox.shrink();
+        final statuses = widget.store.runnerStatuses.value;
+        return DropdownButton<String>(
+          key: const ValueKey('runner-log-picker'),
+          value: shown,
+          isDense: true,
+          underline: const SizedBox.shrink(),
+          style: TextStyle(
+            fontSize: 11,
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
+          items: [
+            for (final r in runners)
+              DropdownMenuItem(
+                value: r.id,
+                child: Text(
+                  statuses[r.id] == ProcessStatus.running
+                      ? '${r.name} (running)'
+                      : r.name,
+                ),
+              ),
+          ],
+          onChanged: (id) => widget.store.logRunnerId.value = id,
+        );
+      },
+    );
+  }
+
+  void _clearRunnerLogs() {
+    final shown = _shownRunnerId(_runners());
+    if (shown == null) {
+      widget.store.runnerLogs.value = const [];
+    } else {
+      widget.store.clearRunnerLogs(shown);
+    }
+  }
+
   Widget _buildRunnerLogs(BuildContext context) {
     return SignalBuilder(
       builder: (context) {
-        final logs = widget.store.runnerLogs.value;
+        final runners = _runners();
+        final shown = _shownRunnerId(runners);
+        final all = widget.store.runnerLogs.value;
+        final logs = shown == null
+            ? all
+            : [
+                for (final l in all)
+                  if (_owns(l.processId, shown)) l,
+              ];
         if (logs.isEmpty) {
-          return const Center(
-            child: Text('No runner logs yet.', style: TextStyle(fontSize: 12)),
+          final name = runners.where((r) => r.id == shown).firstOrNull?.name;
+          return Center(
+            child: Text(
+              name == null
+                  ? 'No runner logs yet.'
+                  : 'No output from $name yet.',
+              style: const TextStyle(fontSize: 12),
+            ),
           );
         }
+        // Reversed so the list starts at, and stays on, the newest line.
         return ListView.builder(
+          reverse: true,
           padding: const EdgeInsets.all(8),
           itemCount: logs.length,
           itemBuilder: (context, i) {
-            final entry = logs[i];
+            final entry = logs[logs.length - 1 - i];
+            // Task output (e.g. `r1:analyze`) is labeled with its task.
+            final label = shown == null
+                ? '[${entry.processId}] '
+                : entry.processId == shown
+                ? ''
+                : '[${entry.processId.substring(shown.length + 1)}] ';
             return SelectableText(
-              '[${entry.processId}] ${entry.line}',
+              '$label${entry.line}',
               style: TextStyle(
                 fontFamily: 'monospace',
                 fontSize: 11,

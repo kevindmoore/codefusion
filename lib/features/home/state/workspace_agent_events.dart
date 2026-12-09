@@ -72,8 +72,47 @@ extension WorkspaceAgentEvents on WorkspaceStore {
       // Next queued message goes out now that this turn is over. A failed
       // or cancelled turn leaves the queue for the user to sort out.
       unawaited(sendNextQueued(cid));
+      // The Host says `completed` only when it has nothing else waiting; a
+      // message typed here and still queued is the next turn, so the agent
+      // is not finished yet.
+      if (queuedMessages(cid).isEmpty) {
+        if (beepWhenDone.value) playDoneSound();
+        final notif = notifications;
+        if (notif != null) {
+          final title = _conversationTitle(cid);
+          unawaited(
+            notif.notifyTurnCompleted(conversationId: cid, title: title),
+          );
+        }
+      }
     }
     if (nativeSessionId != null) return;
+
+    if (payload['role'] == 'user') {
+      final text = payload['text'] as String? ?? '';
+      if (text.isEmpty) return;
+      final current = messagesByConversation.value[cid] ?? const <ChatEntry>[];
+      // The sending client already appended this bubble optimistically; skip
+      // duplicates while still showing messages sent from another client.
+      final alreadyShown = current.reversed
+          .take(3)
+          .any((e) => e.role == 'user' && e.text == text);
+      if (alreadyShown) return;
+      messagesByConversation.value = {
+        ...messagesByConversation.value,
+        cid: [
+          ...current,
+          ChatEntry(
+            id:
+                (payload['id'] as String?) ??
+                'user-${DateTime.now().microsecondsSinceEpoch}',
+            role: 'user',
+            text: text,
+          ),
+        ],
+      };
+      return;
+    }
 
     if (payload['role'] == 'routing') {
       final current = messagesByConversation.value[cid] ?? const <ChatEntry>[];
@@ -247,6 +286,7 @@ extension WorkspaceAgentEvents on WorkspaceStore {
     bool approved, {
     PermissionRemember remember = PermissionRemember.none,
     List<String> rules = const [],
+    Map<String, String> answers = const {},
   }) async {
     pendingPermissions.value = pendingPermissions.value
         .where((p) => p.requestId != requestId)
@@ -257,6 +297,7 @@ extension WorkspaceAgentEvents on WorkspaceStore {
         approved,
         remember: remember,
         rules: rules,
+        answers: answers,
       );
     }
   }
@@ -270,12 +311,23 @@ extension WorkspaceAgentEvents on WorkspaceStore {
     }
     autoApproveConversations.value = next;
     if (enabled) {
+      // Questions and `rm -rf` stay with the user when auto-approve is
+      // turned on.
       final matching = pendingPermissions.value
-          .where((p) => p.conversationId == conversationId)
+          .where((p) => p.conversationId == conversationId && !p.needsUser)
           .toList();
       for (final perm in matching) {
         await respondToPermission(perm.requestId, true);
       }
     }
+  }
+
+  String _conversationTitle(String conversationId) {
+    for (final list in conversationsByProject.value.values) {
+      for (final c in list) {
+        if (c.id == conversationId) return c.title;
+      }
+    }
+    return '';
   }
 }

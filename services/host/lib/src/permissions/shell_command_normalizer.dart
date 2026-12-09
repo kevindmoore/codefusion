@@ -58,6 +58,12 @@ class ShellCommandNormalizer {
   );
   static final _identifier = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
   static final _validName = RegExp(r'^[A-Za-z0-9_./~][A-Za-z0-9_./~+-]*$');
+  static final _standaloneRedirect = RegExp(
+    r'^(\d*&?>[>|&]?|\d*<>?|\d*<<-?|<<<)$',
+  );
+  static final _attachedRedirect = RegExp(
+    r'^(?:\d*&?>[>|&]?|\d*<>?)(?!\()\S+$',
+  );
 
   /// Whether [word] is `NAME=value` for a variable outside the allowlist.
   /// Used for `NAME=value cmd`, `env NAME=value` and `export NAME=value`,
@@ -70,6 +76,21 @@ class ShellCommandNormalizer {
   static bool _riskyDeclaration(String word) =>
       _riskyAssignment(word) ||
       (_identifier.hasMatch(word) && !_harmlessVar.hasMatch('$word='));
+
+  /// Whether git [args] write to a file the arguments name: `--output=f`
+  /// and `--output f` (`diff`, `log`, `show`...; git also takes any
+  /// unambiguous abbreviation, so every `--out...` counts) and
+  /// `format-patch -o dir` / `--output-directory`. `Bash(git diff *)` must
+  /// not approve writing an arbitrary file, so these need an exact rule.
+  static bool _gitWritesFile(Iterable<({String value, int start})> args) {
+    final values = [for (final a in args) a.value];
+    final formatPatch = values.contains('format-patch');
+    bool shortO(String v) =>
+        v.startsWith('-') && !v.startsWith('--') && v.contains('o');
+    return values.any(
+      (v) => v.startsWith('--out') || (formatPatch && shortO(v)),
+    );
+  }
 
   /// `null` when the segment runs nothing (keywords only, a loop header).
   static NormalizedShellCommand? normalize(String raw) {
@@ -108,6 +129,16 @@ class ShellCommandNormalizer {
         k++;
         continue;
       }
+      if (_standaloneRedirect.hasMatch(w)) {
+        // Skip the redirect operator and its target word (already recorded in
+        // `redirects` by ShellCommandParser).
+        k += 2;
+        continue;
+      }
+      if (_attachedRedirect.hasMatch(w)) {
+        k++;
+        continue;
+      }
       break;
     }
     if (k >= words.length) {
@@ -124,6 +155,7 @@ class ShellCommandNormalizer {
         words.skip(k + 1).any((w) => _riskyDeclaration(w.value))) {
       unsafe = true;
     }
+    if (name == 'git' && _gitWritesFile(words.skip(k + 1))) unsafe = true;
     if (name == '[') {
       return (text: text, name: name, unsafe: unsafe, opaque: false);
     }

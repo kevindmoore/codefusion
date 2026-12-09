@@ -17,7 +17,8 @@ class _GitCommitBarState extends State<GitCommitBar> {
   EffectCleanup? _draftEffect;
   String? _statusMessage;
   bool _isError = false;
-  bool _isCommitting = false;
+  bool _isBusy = false;
+  bool _isPushing = false;
 
   @override
   void initState() {
@@ -50,7 +51,7 @@ class _GitCommitBarState extends State<GitCommitBar> {
       return;
     }
     setState(() {
-      _isCommitting = true;
+      _isBusy = true;
       _statusMessage = null;
     });
     try {
@@ -75,7 +76,50 @@ class _GitCommitBarState extends State<GitCommitBar> {
         });
       }
     } finally {
-      if (mounted) setState(() => _isCommitting = false);
+      if (mounted) setState(() => _isBusy = false);
+    }
+  }
+
+  Future<void> _push() async {
+    setState(() {
+      _isBusy = true;
+      _isPushing = true;
+      _statusMessage = null;
+    });
+    try {
+      final output = await widget.store.pushChanges();
+      if (mounted) {
+        if (output == null) {
+          setState(() {
+            _isError = true;
+            _statusMessage = 'Connect to Host and select a project first.';
+          });
+        } else {
+          final firstLine = output
+              .split('\n')
+              .map((l) => l.trim())
+              .where((l) => l.isNotEmpty)
+              .lastOrNull;
+          setState(() {
+            _isError = false;
+            _statusMessage = firstLine ?? 'Pushed';
+          });
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isError = true;
+          _statusMessage = e.toString();
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isBusy = false;
+          _isPushing = false;
+        });
+      }
     }
   }
 
@@ -113,7 +157,7 @@ class _GitCommitBarState extends State<GitCommitBar> {
                         visualDensity: VisualDensity.compact,
                         padding: const EdgeInsets.symmetric(horizontal: 6),
                       ),
-                      onPressed: _isCommitting
+                      onPressed: _isBusy
                           ? null
                           : () => widget.store.unstageFiles(const []),
                       child: const Text(
@@ -157,19 +201,27 @@ class _GitCommitBarState extends State<GitCommitBar> {
                 runSpacing: 4,
                 children: [
                   FilledButton.icon(
-                    onPressed: _isCommitting || stagedCount == 0
+                    onPressed: _isBusy || stagedCount == 0
                         ? null
                         : () => _commit(stageAllFirst: false),
                     icon: const Icon(Icons.check, size: 15),
                     label: const Text('Commit', style: TextStyle(fontSize: 12)),
                   ),
                   OutlinedButton(
-                    onPressed: _isCommitting
+                    onPressed: _isBusy
                         ? null
                         : () => _commit(stageAllFirst: true),
                     child: const Text(
                       'Stage All & Commit',
                       style: TextStyle(fontSize: 11),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _isBusy ? null : _push,
+                    icon: const Icon(Icons.cloud_upload_outlined, size: 15),
+                    label: Text(
+                      _isPushing ? 'Pushing...' : 'Push',
+                      style: const TextStyle(fontSize: 11),
                     ),
                   ),
                 ],

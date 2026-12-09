@@ -1,0 +1,264 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:codefusion_control/control_script.dart';
+import 'package:codefusion_control/dart_control_runner.dart';
+import 'package:codefusion_control/main.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// Stands in for codefusion_ctl.sh: records commands, never starts or stops
+/// anything.
+class FakeScript {
+  final commands = <String>[];
+  var server = 'up';
+  var app = 'down';
+  Completer<void>? gate;
+  var failNext = false;
+
+  Future<ScriptResult> call(String command) async {
+    if (command == 'status') {
+      return (exitCode: 0, output: 'server=$server app=$app');
+    }
+    commands.add(command);
+    await gate?.future;
+    if (failNext) {
+      failNext = false;
+      return (
+        exitCode: 1,
+        output: 'Starting the Host...\nThe Host did not start.',
+      );
+    }
+    switch (command) {
+      case 'start':
+        server = 'up';
+        app = 'up';
+      case 'stop':
+        server = 'down';
+        app = 'down';
+      case 'server-start':
+      case 'server-restart':
+        server = 'up';
+      case 'server-stop':
+        server = 'down';
+      case 'app-start':
+      case 'app-restart':
+        app = 'up';
+      case 'app-stop':
+        app = 'down';
+    }
+    return (exitCode: 0, output: 'Working...\nDone: $command');
+  }
+}
+
+void main() {
+  late FakeScript script;
+  late ControlPanelController controller;
+
+  Future<void> pump(
+    WidgetTester tester, {
+    Size size = const Size(420, 390),
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    controller = ControlPanelController(script.call);
+    await tester.pumpWidget(ControlPanelApp(controller: controller));
+    await controller.refresh();
+    await tester.pump();
+  }
+
+  setUp(() => script = FakeScript());
+
+  testWidgets(
+    'shows separate Server and App cards without overflow at min size',
+    (tester) async {
+      await pump(tester, size: const Size(400, 360));
+      expect(find.text('Server (Host)'), findsOneWidget);
+      expect(find.text('Desktop App'), findsOneWidget);
+      expect(find.text('Running'), findsOneWidget);
+      expect(find.text('Stopped'), findsOneWidget);
+      expect(find.text('Start All'), findsOneWidget);
+      expect(find.text('Stop All'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('enables only valid actions for each service state', (
+    tester,
+  ) async {
+    await pump(tester);
+
+    ButtonStyleButton buttonFor(ControlAction action) =>
+        tester.widget<ButtonStyleButton>(
+          find.byKey(ValueKey('action-${action.name}')),
+        );
+
+    // Server is up, App is down.
+    expect(buttonFor(ControlAction.serverStart).onPressed, isNull);
+    expect(buttonFor(ControlAction.serverRestart).onPressed, isNotNull);
+    expect(buttonFor(ControlAction.serverStop).onPressed, isNotNull);
+    expect(buttonFor(ControlAction.appStart).onPressed, isNotNull);
+    expect(buttonFor(ControlAction.appRestart).onPressed, isNull);
+    expect(buttonFor(ControlAction.appStop).onPressed, isNull);
+    expect(buttonFor(ControlAction.startAll).onPressed, isNotNull);
+    expect(buttonFor(ControlAction.stopAll).onPressed, isNotNull);
+
+    // Start the app -> both running -> Start All becomes disabled.
+    await tester.tap(find.byKey(const ValueKey('action-appStart')));
+    await tester.pumpAndSettle();
+    expect(buttonFor(ControlAction.startAll).onPressed, isNull);
+    expect(buttonFor(ControlAction.stopAll).onPressed, isNotNull);
+  });
+
+  testWidgets('app start, restart, and stop run straight away', (tester) async {
+    await pump(tester);
+
+    await tester.tap(find.byKey(const ValueKey('action-appStart')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('action-appRestart')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('action-appStop')));
+    await tester.pumpAndSettle();
+
+    expect(script.commands, ['app-start', 'app-restart', 'app-stop']);
+    expect(find.text('Done: app-stop'), findsOneWidget);
+  });
+
+  testWidgets(
+    'server stop, server restart, and stop all ask first while Host is up',
+    (tester) async {
+      await pump(tester);
+
+      await tester.tap(find.byKey(const ValueKey('action-serverRestart')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('agent that is working'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(script.commands, isEmpty);
+
+      await tester.tap(find.byKey(const ValueKey('action-serverStop')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Stop Server'));
+      await tester.pumpAndSettle();
+      expect(script.commands, ['server-stop']);
+      expect(find.text('Stopped'), findsNWidgets(2));
+
+      // Starting the server when down needs no confirmation.
+      await tester.tap(find.byKey(const ValueKey('action-serverStart')));
+      await tester.pumpAndSettle();
+      expect(script.commands, ['server-stop', 'server-start']);
+
+      // Stop All asks while Host is up.
+      await tester.tap(find.byKey(const ValueKey('action-stopAll')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Stop All'));
+      await tester.pumpAndSettle();
+      expect(script.commands, ['server-stop', 'server-start', 'stop']);
+    },
+  );
+
+  testWidgets('buttons are disabled while an action runs', (tester) async {
+    await pump(tester);
+    script.gate = Completer<void>();
+    await tester.tap(find.byKey(const ValueKey('action-appStart')));
+    await tester.pump();
+    expect(find.text('Starting the app…'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('action-startAll')));
+    await tester.pump();
+    expect(script.commands, [
+      'app-start',
+    ], reason: 'Start All was ignored while busy');
+    script.gate!.complete();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('app Start, Restart, and Stop stay disabled while starting', (
+    tester,
+  ) async {
+    script.app = 'starting';
+    await pump(tester);
+
+    ButtonStyleButton buttonFor(ControlAction action) =>
+        tester.widget<ButtonStyleButton>(
+          find.byKey(ValueKey('action-${action.name}')),
+        );
+
+    expect(find.text('Starting…'), findsOneWidget);
+    expect(buttonFor(ControlAction.appStart).onPressed, isNull);
+    expect(buttonFor(ControlAction.appRestart).onPressed, isNull);
+    expect(buttonFor(ControlAction.appStop).onPressed, isNull);
+    expect(buttonFor(ControlAction.startAll).onPressed, isNull);
+  });
+
+  testWidgets('a failure shows the script\'s last line', (tester) async {
+    await pump(tester);
+    script.failNext = true;
+    await tester.tap(find.byKey(const ValueKey('action-startAll')));
+    await tester.pumpAndSettle();
+    expect(find.text('The Host did not start.'), findsOneWidget);
+    expect(controller.failed, isTrue);
+  });
+
+  test('finds the checkout from a path inside it', () {
+    final root = Directory.systemTemp.createTempSync('cf-root');
+    addTearDown(() => root.deleteSync(recursive: true));
+    File('${root.path}/services/host/bin/codefusion_host.dart')
+        .createSync(recursive: true);
+    final inside = Directory(
+      '${root.path}/apps/control_panel/build/x.app/Contents/MacOS',
+    )..createSync(recursive: true);
+    expect(
+      findCheckout(environment: const {}, startPaths: [inside.path]),
+      root.path,
+    );
+    expect(
+      findCheckout(
+        environment: const {},
+        startPaths: [Directory.systemTemp.path],
+      ),
+      isNull,
+    );
+  });
+
+  test('DartControlRunner parses .env files', () {
+    final parsed = DartControlRunner.parseDotEnv('''
+# Comment
+CODEFUSION_HOST_PORT=7500
+export CODEFUSION_VPS_HOST="user@example.com"
+SINGLE='value'
+''');
+    expect(parsed, {
+      'CODEFUSION_HOST_PORT': '7500',
+      'CODEFUSION_VPS_HOST': 'user@example.com',
+      'SINGLE': 'value',
+    });
+  });
+
+  test('DartControlRunner rotates oversized logs', () {
+    final dir = Directory.systemTemp.createTempSync('cf-log-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final log = File('${dir.path}/host.log')..writeAsStringSync('1234567890');
+    DartControlRunner.rotateLogIfNeeded(log, maxBytes: 5);
+    expect(log.existsSync(), isFalse);
+    expect(File('${dir.path}/host.log.1').readAsStringSync(), '1234567890');
+  });
+
+  test('DartControlRunner checks Host /health over HTTP', () async {
+    final prev = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() => HttpOverrides.global = prev);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) {
+      req.response.statusCode = req.uri.path == '/health' ? 200 : 404;
+      req.response.close();
+    });
+    final port = server.port;
+    expect(await DartControlRunner.checkHostHealth(port), isTrue);
+    await server.close(force: true);
+    expect(await DartControlRunner.checkHostHealth(port), isFalse);
+  });
+}

@@ -80,9 +80,7 @@ class _Parser {
       } else if (ch == r'$' && next == '[') {
         _readOldArithmetic(buf);
       } else if (ch == r'$' && next == '{') {
-        _checkBraceExpansion(i);
-        buf.write(ch);
-        i++;
+        _readBrace(buf);
       } else if (ch == '"') {
         _readDoubleQuoted(buf);
       } else if (ch == '`') {
@@ -236,6 +234,32 @@ class _Parser {
     if (!_simpleBrace(src, at)) opaque = true;
   }
 
+  /// `${...}`: read to its closing `}` as one unit, so text inside it (a
+  /// ` #`, a `<<`, a `;`) is never read as a comment, heredoc or separator
+  /// of the outer line. A body that could run something (`$`, a backtick),
+  /// holds quotes or nested braces, or never closes is not trusted.
+  void _readBrace(StringBuffer buf) {
+    _checkBraceExpansion(i);
+    final start = i;
+    var j = i + 2;
+    while (j < src.length && src[j] != '}') {
+      final c = src[j];
+      if (r'${`'
+              "'\"\n\\"
+          .contains(c)) {
+        opaque = true;
+      }
+      j++;
+    }
+    if (j >= src.length) {
+      opaque = true;
+      i = src.length;
+    } else {
+      i = j + 1;
+    }
+    buf.write(src.substring(start, i));
+  }
+
   static bool _simpleBrace(String s, int at) {
     var j = at + 2;
     if (j < s.length && s[j] == '#') j++;
@@ -359,7 +383,7 @@ class _Parser {
     final word = StringBuffer();
     while (i < src.length) {
       final c = src[i];
-      if (c == ' ' || c == '\t' || _separators.contains(c)) break;
+      if (c == ' ' || c == '\t' || c == '\r' || _separators.contains(c)) break;
       if (c == "'" || c == '"') {
         final end = src.indexOf(c, i + 1);
         if (end < 0) {
@@ -414,6 +438,7 @@ class _Parser {
       if (end < 0) end = src.length;
       var line = src.substring(i, end);
       i = end < src.length ? end + 1 : end;
+      if (line.endsWith('\r')) line = line.substring(0, line.length - 1);
       if (doc.stripTabs) line = line.replaceFirst(RegExp(r'^\t+'), '');
       if (line == doc.delimiter) break;
       body.writeln(line);

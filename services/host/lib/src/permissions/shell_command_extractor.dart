@@ -10,10 +10,7 @@ class ShellCommandExtractor {
   /// Programs that delete, move, change ownership or take over things. A
   /// prompt never offers to allow every use of these (`rm *`); it offers
   /// only the exact command, so each new use is asked about again.
-  static const exactOnlyCommands = {
-    'rm', 'rmdir', 'mv', 'chmod', 'chown', 'sudo', 'kill', 'killall', //
-    'pkill', 'dd', 'shred', 'truncate',
-  };
+  static const exactOnlyCommands = PermissionRuleMatcher.exactOnlyCommands;
 
   /// Deduplicated `(command, segment)` pairs in the order they run. Programs
   /// in [PermissionRuleMatcher.harmlessCommands] (such as `cd`) need no rule

@@ -190,4 +190,21 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.containsKey('host_access_token_v1'), isFalse);
   });
+
+  test('clearEndpoint forgets the address, key, fallbacks and token', () async {
+    final service = HostEndpointService(secureStorage: secure);
+    await service.saveEndpoint(
+      uri: Uri.parse('ws://192.168.1.4:7420'),
+      hostKey: 'host-key',
+      alternates: [Uri.parse('wss://a.trycloudflare.com')],
+    );
+    await service.saveAccessToken('tok');
+
+    await service.clearEndpoint();
+
+    expect(await service.loadUri(), Uri.parse(HostEndpointService.defaultUrl));
+    expect(await service.loadHostKey(), isNull);
+    expect(await service.loadAlternateUris(), isEmpty);
+    expect(await service.loadAccessToken(), isNull);
+  });
 }

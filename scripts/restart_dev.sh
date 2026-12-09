@@ -3,10 +3,12 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 LOG_DIR="$HOME/.codefusion"
+DART="$(dirname "$(realpath "$(command -v flutter)")")/cache/dart-sdk/bin/dart"
 mkdir -p "$LOG_DIR"
 
 echo "Stopping existing CodeFusion Desktop and Host..."
-pkill -f "codefusion.app/Contents/MacOS/codefusion" 2>/dev/null || true
+# pkill -f is case-sensitive: the built app is CodeFusion.app/.../CodeFusion.
+pkill -f "CodeFusion.app/Contents/MacOS/CodeFusion" 2>/dev/null || true
 pkill -f "flutter_tools.*-d macos" 2>/dev/null || true
 pkill -f "bin/codefusion_host.dart" 2>/dev/null || true
 
@@ -27,7 +29,7 @@ echo "Starting CodeFusion Host..."
   cd "$ROOT_DIR/services/host"
   # Append, so errors from before a restart are kept (the Host rotates the
   # file to host.log.1 at 5 MB).
-  nohup dart run bin/codefusion_host.dart >>"$LOG_DIR/host.log" 2>&1 &
+  nohup "$DART" run bin/codefusion_host.dart >>"$LOG_DIR/host.log" 2>&1 &
 )
 
 echo "Waiting for Host health check on http://127.0.0.1:7420/health..."

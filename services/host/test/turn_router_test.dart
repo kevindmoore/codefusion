@@ -8,6 +8,7 @@ import 'package:core/core.dart';
 import 'package:test/test.dart';
 
 const _configured = RouterEndpointConfig(
+  backend: RouterBackend.local,
   baseUrl: 'http://127.0.0.1:1234/v1',
   model: 'router-model',
 );
@@ -112,7 +113,10 @@ void main() {
 
     test('not configured falls back without calling a server', () async {
       final d = await _decide(
-        _router([], config: const RouterEndpointConfig()),
+        _router(
+          [],
+          config: const RouterEndpointConfig(backend: RouterBackend.local),
+        ),
       );
       expect(d.fallback, isTrue);
       expect(d.model, 'sonnet');

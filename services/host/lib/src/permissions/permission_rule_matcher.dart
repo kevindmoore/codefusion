@@ -1,5 +1,6 @@
 import 'package:codefusion_host/src/permissions/redirect_policy.dart';
 import 'package:codefusion_host/src/permissions/shell_command_parser.dart';
+import 'package:codefusion_host/src/permissions/symlink_resolver.dart';
 import 'package:core/core.dart';
 
 /// Decides whether saved [PermissionRule]s already answer a tool request, so
@@ -39,6 +40,46 @@ class PermissionRuleMatcher {
     'command', // only `command -v` keeps this name: a lookup
   };
 
+  /// Programs that delete, move, change ownership or take over things. An
+  /// allow rule for one of these covers only its exact text: `Bash(rm -f *)`
+  /// allows the literal `rm -f *`, never `rm -f ~/.zshrc`. (Deny rules still
+  /// use `*` as a wildcard.)
+  static const exactOnlyCommands = {
+    'rm', 'rmdir', 'mv', 'chmod', 'chown', 'sudo', 'kill', 'killall', //
+    'pkill', 'dd', 'shred', 'truncate',
+  };
+
+  /// Whether [rule] is an exact `Bash(<command>)` rule for [command] (no
+  /// wildcard expansion). Used for `unsafe` segments like `export PATH=...`
+  /// so approving one specific export never approves arbitrary exports.
+  static bool matchesExactCommand(String rule, String command) =>
+      command.isNotEmpty && _parse(rule) == ('Bash', command);
+
+  /// Whether the allow [rule] covers [command]. Like [matchesCommand], but
+  /// rules for [exactOnlyCommands] must equal the command exactly.
+  static bool allowsCommand(String rule, String command) {
+    final (tool, spec) = _parse(rule);
+    if (tool == 'Bash' && spec != null) {
+      final program = spec.trimLeft().split(RegExp(r'\s+')).first;
+      if (exactOnlyCommands.contains(program)) return spec == command;
+    }
+    return matchesCommand(rule, command);
+  }
+
+  /// `[` and `test` run nothing themselves, but `-v 'a[$(cmd)]'` (and
+  /// numeric tests in some shells) evaluate an array subscript, which can
+  /// run a command. Any `[` or `]` in their arguments needs a rule.
+  static bool _harmless(ShellSimpleCommand c) {
+    if (!harmlessCommands.contains(c.name)) return false;
+    if (c.name != '[' && c.name != 'test') return true;
+    var args = c.text.trim().substring(c.name.length);
+    if (c.name == '[' && args.trimRight().endsWith(']')) {
+      args = args.trimRight();
+      args = args.substring(0, args.length - 1);
+    }
+    return !args.contains('[') && !args.contains(']');
+  }
+
   /// `true` to allow, `false` to deny, `null` when the user must be asked.
   /// Deny wins: a deny rule matching the whole command or any command in it
   /// refuses the request. A Bash command is allowed when its whole text
@@ -59,7 +100,7 @@ class PermissionRuleMatcher {
 
     if (toolName != 'Bash') {
       if (denies.any(
-        (p) => matches(p, toolName, input, home: home, deny: true),
+        (p) => matches(p, toolName, input, home: home, deny: true, root: root),
       )) {
         return false;
       }
@@ -76,7 +117,14 @@ class PermissionRuleMatcher {
       }
       final allCovered = paths.every(
         (path) => allows.any(
-          (p) => _matchesPath(p, toolName, path, home: home, deny: false),
+          (p) => _matchesPath(
+            p,
+            toolName,
+            path,
+            home: home,
+            deny: false,
+            root: root,
+          ),
         ),
       );
       return allCovered ? true : null;
@@ -101,9 +149,9 @@ class PermissionRuleMatcher {
     }
     final everyCommandAllowed = parsed.commands.every(
       (c) =>
-          !c.unsafe &&
-          (harmlessCommands.contains(c.name) ||
-              allows.any((p) => matchesCommand(p, c.text))),
+          (!c.unsafe &&
+              (_harmless(c) || allows.any((p) => allowsCommand(p, c.text)))) ||
+          (c.unsafe && allows.any((p) => matchesExactCommand(p, c.raw))),
     );
     return everyCommandAllowed ? true : null;
   }
@@ -122,6 +170,7 @@ class PermissionRuleMatcher {
     Map<String, Object?> input, {
     String? home,
     bool deny = false,
+    String? root,
   }) {
     final (tool, spec) = _parse(rule);
     if (tool != toolName) return false;
@@ -131,8 +180,14 @@ class PermissionRuleMatcher {
     }
     if (_fileTools.contains(toolName)) {
       final paths = _paths(input);
-      bool hit(String path) =>
-          _matchesPath(rule, toolName, path, home: home, deny: deny);
+      bool hit(String path) => _matchesPath(
+        rule,
+        toolName,
+        path,
+        home: home,
+        deny: deny,
+        root: root,
+      );
       if (paths.isEmpty) return false;
       return deny ? paths.any(hit) : paths.every(hit);
     }
@@ -178,24 +233,68 @@ class PermissionRuleMatcher {
 
   /// One path against one file rule. `..` segments are resolved by the
   /// filesystem after symlinks, so a path holding one never satisfies an
-  /// allow rule; a deny rule is tried on the path as written and normalized.
+  /// allow rule. An allow rule must also match where the path really leads
+  /// once symlinks are followed ([SymlinkResolver]): `Edit(/proj/**)` does
+  /// not cover `/proj/keys/id_rsa` when `/proj/keys` links to `~/.ssh`. A
+  /// deny rule matches the path as written, normalized, or resolved.
+  ///
+  /// A relative path (and a relative rule) is taken against the project at
+  /// [root]; without a [root] it is matched as written.
   static bool _matchesPath(
     String rule,
     String toolName,
     String path, {
     required String? home,
     required bool deny,
+    String? root,
   }) {
     final (tool, spec) = _parse(rule);
     if (tool != toolName) return false;
     if (spec == null) return true;
     final glob = _pathGlob(spec, home);
     if (deny) {
-      return glob.hasMatch(path) || glob.hasMatch(_normalize(path, home));
+      if (glob.hasMatch(path) || glob.hasMatch(_normalize(path, home))) {
+        return true;
+      }
+    } else {
+      if (path.split('/').contains('..')) return false;
+      if (!glob.hasMatch(path)) return false;
     }
-    if (path.split('/').contains('..')) return false;
-    return glob.hasMatch(path);
+    var absolutePath = _expandHome(path, home);
+    var absoluteSpec = _expandHome(spec, home);
+    if (!absolutePath.startsWith('/')) {
+      if (root == null) return !deny;
+      absolutePath = '${_withSlash(root)}$absolutePath';
+      if (!absoluteSpec.startsWith('/')) {
+        absoluteSpec = '${_withSlash(root)}$absoluteSpec';
+      }
+    }
+    final resolved = SymlinkResolver.resolve(_normalize(absolutePath, home));
+    if (resolved == null) return false; // Unknown: allow fails closed.
+    return _pathGlob(absoluteSpec, home).hasMatch(resolved) ||
+        _resolvedGlob(absoluteSpec).hasMatch(resolved);
   }
+
+  /// [spec] with the folder before its first wildcard (or, for a plain
+  /// path, its parent folder) replaced by where that folder really is, so
+  /// a rule for `/tmp/**` still covers files under `/private/tmp`.
+  static RegExp _resolvedGlob(String spec) {
+    final segments = spec.split('/');
+    var literal = segments.indexWhere((s) => s.contains('*'));
+    if (literal < 0) literal = segments.length - 1;
+    final prefix = segments.take(literal).join('/');
+    final resolved = prefix.isEmpty ? null : SymlinkResolver.resolve(prefix);
+    if (resolved == null) return _pathGlob(spec, null);
+    final rest = segments.skip(literal).join('/');
+    return _pathGlob('${_withSlash(resolved)}$rest', null);
+  }
+
+  static String _expandHome(String path, String? home) =>
+      path.startsWith('~/') && home != null
+      ? '$home${path.substring(1)}'
+      : path;
+
+  static String _withSlash(String p) => p.endsWith('/') ? p : '$p/';
 
   /// Collapses `.`, `..` and repeated slashes (and expands `~/`).
   static String _normalize(String path, String? home) {

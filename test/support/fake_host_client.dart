@@ -24,10 +24,24 @@ class FakeHostClient extends HostClient {
   final eventsController = StreamController<HostEnvelope>.broadcast();
   final lostController = StreamController<void>.broadcast();
   final sent = <SentMessage>[];
+  final createdConversations = <Conversation>[];
   final renamed = <Conversation>[];
+
+  /// When true, [createConversation] mimics an older Host that ignores
+  /// `model` and `effort` on creation.
+  bool ignoreCreateModel = false;
 
   /// Thrown by the next [sendMessage] calls while set.
   Object? sendError;
+
+  /// Thrown by the next [sendMessage] call after the message was taken, as
+  /// when the connection drops before the Host's answer arrives.
+  Object? lostAnswerError;
+  final seenClientIds = <String>{};
+  final clientIds = <String?>[];
+
+  /// Whether each send asked to stop the running turn ("Send now").
+  final interrupts = <bool>[];
   List<Project> projectList = const [];
   Map<String, List<Conversation>> conversations = const {};
   Map<String, List<ConversationMessage>> history = const {};
@@ -69,9 +83,42 @@ class FakeHostClient extends HostClient {
   @override
   Future<List<Project>> listProjects() async => projectList;
 
+  /// The project [addProject] answers with, as the Host does: its "project
+  /// updated" event is delivered before the reply when [eventFirst] is set.
+  Project? addedProject;
+  bool eventFirst = true;
+
   @override
-  Future<List<Conversation>> listConversations(String projectId) async =>
-      conversations[projectId] ?? const [];
+  Future<Project> addProject(String rootPath, {String? name}) async {
+    final project = addedProject!;
+    if (eventFirst) {
+      emit(HostMethods.eventProjectUpdated, {'project': project.toJson()});
+      await Future<void>.delayed(Duration.zero);
+    }
+    return project;
+  }
+
+  /// Projects the app saved, in order.
+  final updatedProjects = <Project>[];
+
+  @override
+  Future<Project> updateProject(Project project) async {
+    updatedProjects.add(project);
+    projectList = [
+      for (final p in projectList)
+        if (p.id == project.id) project else p,
+    ];
+    return project;
+  }
+
+  /// Which projects' chats the app asked for, in order.
+  final conversationRequests = <String>[];
+
+  @override
+  Future<List<Conversation>> listConversations(String projectId) async {
+    conversationRequests.add(projectId);
+    return conversations[projectId] ?? const [];
+  }
 
   @override
   Future<
@@ -79,6 +126,29 @@ class FakeHostClient extends HostClient {
   >
   conversationHistory(String conversationId) async =>
       (messages: history[conversationId] ?? const [], turnFiles: null);
+
+  @override
+  Future<Conversation> createConversation({
+    required String projectId,
+    required String title,
+    ProviderKind provider = ProviderKind.claudeCode,
+    String? model,
+    String? effort,
+  }) async {
+    final now = DateTime.now().toUtc();
+    final conv = Conversation(
+      id: 'conv-${createdConversations.length + 1}',
+      projectId: projectId,
+      title: title,
+      provider: provider,
+      model: ignoreCreateModel ? null : model,
+      effort: ignoreCreateModel ? null : effort,
+      createdAt: now,
+      updatedAt: now,
+    );
+    createdConversations.add(conv);
+    return conv;
+  }
 
   @override
   Future<Conversation> updateConversation(Conversation conversation) async {
@@ -96,16 +166,45 @@ class FakeHostClient extends HostClient {
     String? nativeSessionId,
     String? model,
     String? effort,
+    String? clientMessageId,
+    bool interrupt = false,
   }) async {
     final error = sendError;
     if (error != null) throw error;
-    sent.add((
-      conversationId: conversationId,
-      text: text,
-      provider: provider,
-      workingDirectory: workingDirectory,
-      nativeSessionId: nativeSessionId,
-      model: model,
+    clientIds.add(clientMessageId);
+    interrupts.add(interrupt);
+    // Like the Host: a message it already took is not taken again.
+    if (clientMessageId == null || seenClientIds.add(clientMessageId)) {
+      sent.add((
+        conversationId: conversationId,
+        text: text,
+        provider: provider,
+        workingDirectory: workingDirectory,
+        nativeSessionId: nativeSessionId,
+        model: model,
+      ));
+    }
+    final lost = lostAnswerError;
+    lostAnswerError = null;
+    if (lost != null) throw lost;
+  }
+
+  /// What the app answered to permission prompts and questions.
+  final permissionResponses =
+      <({String requestId, bool approved, Map<String, String> answers})>[];
+
+  @override
+  Future<void> respondToPermission(
+    String requestId,
+    bool approved, {
+    PermissionRemember remember = PermissionRemember.none,
+    List<String> rules = const [],
+    Map<String, String> answers = const {},
+  }) async {
+    permissionResponses.add((
+      requestId: requestId,
+      approved: approved,
+      answers: answers,
     ));
   }
 

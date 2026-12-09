@@ -55,9 +55,16 @@ abstract final class HostMethods {
   static const gitStageHunk = 'git.stageHunk';
   static const gitStagedFiles = 'git.stagedFiles';
   static const gitCommit = 'git.commit';
+  static const gitPush = 'git.push';
 
   static const fsList = 'fs.list';
   static const fsRead = 'fs.read';
+
+  /// A text file's exact content for editing, with its modified time.
+  static const fsReadText = 'fs.readText';
+
+  /// Saves an edited text file, refusing if it changed since it was read.
+  static const fsWriteText = 'fs.writeText';
 
   /// Copies a file from a client that is not on the Host's machine (a
   /// phone) onto the Host, so an agent can read it. Payload:
@@ -103,6 +110,10 @@ abstract final class HostMethods {
   static const routerTest = 'router.test';
   static const routerListModels = 'router.listModels';
   static const routerLocalModels = 'router.localModels';
+
+  /// Whether Auto can run: `{'autoAvailable', 'backend', 'routerModel',
+  /// 'reason'?}`. The app offers Auto only when it is available.
+  static const routerStatus = 'router.status';
 
   static const pairingCreateOffer = 'pairing.createOffer';
   static const pairingPairDevice = 'pairing.pairDevice';

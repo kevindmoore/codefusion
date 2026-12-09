@@ -1,7 +1,11 @@
+import 'dart:async';
+
+import 'package:codefusion/features/conversation/auto_router_status.dart';
 import 'package:codefusion/features/conversation/provider_display.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:signals/signals_flutter.dart';
 
 /// Provider, model and effort pickers for a conversation, drawn as compact
 /// pills that sit in the composer bar.
@@ -37,19 +41,55 @@ class ConversationModelPicker extends StatelessWidget {
         ? conv.effort!
         : (levels.contains('medium') ? 'medium' : levels.first);
 
+    // Auto is offered only when the Host's router can run (Claude Code
+    // installed for the Claude router, a configured local server
+    // otherwise). A conversation already on Auto keeps the entry, marked.
+    final auto = AutoRouterStatus.of(store);
+    return SignalBuilder(
+      builder: (context) {
+        final offered = auto.offered;
+        final providerPill = _PickerPill<String>(
+          value: isAuto ? RoutingDecision.autoModelId : conv.provider.name,
+          items: {
+            if (offered || isAuto)
+              RoutingDecision.autoModelId: offered
+                  ? 'Auto'
+                  : 'Auto (unavailable)',
+            for (final p in ProviderKind.values) p.name: p.displayName,
+          },
+          onTap: () => unawaited(auto.refresh()),
+          onChanged: (next) => _pickProvider(conv, next),
+        );
+        final reason = auto.reason;
+        return _pills(
+          isAuto: isAuto,
+          providerPill: reason == null
+              ? providerPill
+              : Tooltip(message: reason, child: providerPill),
+          models: models,
+          activeModelOption: activeModelOption,
+          levels: levels,
+          activeLevel: activeLevel,
+        );
+      },
+    );
+  }
+
+  Widget _pills({
+    required bool isAuto,
+    required Widget providerPill,
+    required List<ModelOption> models,
+    required ModelOption activeModelOption,
+    required List<String> levels,
+    required String? activeLevel,
+  }) {
+    final conv = conversation;
     return Wrap(
       spacing: 6,
       runSpacing: 6,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        _PickerPill<String>(
-          value: isAuto ? RoutingDecision.autoModelId : conv.provider.name,
-          items: {
-            RoutingDecision.autoModelId: 'Auto',
-            for (final p in ProviderKind.values) p.name: p.displayName,
-          },
-          onChanged: (next) => _pickProvider(conv, next),
-        ),
+        providerPill,
         if (!isAuto)
           _PickerPill<String>(
             value: activeModelOption.id,
@@ -107,11 +147,15 @@ class _PickerPill<T> extends StatelessWidget {
     required this.value,
     required this.items,
     required this.onChanged,
+    this.onTap,
   });
 
   final T value;
   final Map<T, String> items;
   final ValueChanged<T> onChanged;
+
+  /// Called when the menu opens.
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -136,6 +180,7 @@ class _PickerPill<T> extends StatelessWidget {
             color: scheme.onSurfaceVariant,
           ),
           style: TextStyle(fontSize: 12, color: scheme.onSurface),
+          onTap: onTap,
           onChanged: (next) {
             if (next != null) onChanged(next);
           },

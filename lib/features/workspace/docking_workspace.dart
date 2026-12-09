@@ -1,86 +1,19 @@
 import 'package:codefusion/app/app_theme.dart';
 import 'package:codefusion/app/keyboard_safe_panel.dart';
+import 'package:codefusion/features/workspace/dock_header_bar.dart';
 import 'package:codefusion/features/workspace/dock_layout_ops.dart';
+import 'package:codefusion/features/workspace/dock_node.dart';
 import 'package:codefusion/features/workspace/dock_panel_surface.dart';
+import 'package:codefusion/features/workspace/workspace_panel_descriptor.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:multi_split_view/multi_split_view.dart';
 import 'package:signals/signals_flutter.dart';
 
+export 'dock_node.dart';
+export 'workspace_panel_descriptor.dart';
+
 /// Smallest docked panel body while the on-screen keyboard is open.
 const _keyboardMinPanelHeight = 320.0;
-
-class WorkspacePanelDescriptor {
-  const WorkspacePanelDescriptor({
-    required this.id,
-    required this.title,
-    required this.icon,
-    required this.builder,
-  });
-
-  final String id;
-  final String title;
-  final IconData icon;
-  final WidgetBuilder builder;
-}
-
-sealed class DockNode {
-  const DockNode();
-
-  Map<String, Object?> toJson();
-
-  factory DockNode.fromJson(Map<String, Object?> json) {
-    final type = json['type'] as String;
-    if (type == 'tabs') {
-      return DockTabs(
-        panelIds: (json['panelIds'] as List).cast<String>(),
-        activeIndex: (json['activeIndex'] as int?) ?? 0,
-      );
-    }
-    return DockSplit(
-      axis: json['axis'] == 'vertical' ? Axis.vertical : Axis.horizontal,
-      weights: (json['weights'] as List)
-          .map((e) => (e as num).toDouble())
-          .toList(),
-      children: (json['children'] as List)
-          .map((e) => DockNode.fromJson((e as Map).cast<String, Object?>()))
-          .toList(),
-    );
-  }
-}
-
-class DockTabs extends DockNode {
-  const DockTabs({required this.panelIds, this.activeIndex = 0});
-
-  final List<String> panelIds;
-  final int activeIndex;
-
-  @override
-  Map<String, Object?> toJson() => {
-    'type': 'tabs',
-    'panelIds': panelIds,
-    'activeIndex': activeIndex,
-  };
-}
-
-class DockSplit extends DockNode {
-  const DockSplit({
-    required this.axis,
-    required this.weights,
-    required this.children,
-  });
-
-  final Axis axis;
-  final List<double> weights;
-  final List<DockNode> children;
-
-  @override
-  Map<String, Object?> toJson() => {
-    'type': 'split',
-    'axis': axis == Axis.vertical ? 'vertical' : 'horizontal',
-    'weights': weights,
-    'children': children.map((c) => c.toJson()).toList(),
-  };
-}
 
 class DockingWorkspace extends StatelessWidget {
   const DockingWorkspace({
@@ -88,12 +21,18 @@ class DockingWorkspace extends StatelessWidget {
     required this.layoutSignal,
     required this.maximizedPanelId,
     required this.registry,
+    this.minimizedPanelIds,
+    this.onMinimizePanel,
+    this.onRestoreAllMinimized,
     this.onLayoutChanged,
   });
 
   final Signal<DockNode> layoutSignal;
   final Signal<String?> maximizedPanelId;
   final Map<String, WorkspacePanelDescriptor> registry;
+  final ReadonlySignal<List<String>>? minimizedPanelIds;
+  final ValueChanged<String>? onMinimizePanel;
+  final VoidCallback? onRestoreAllMinimized;
   final ValueChanged<DockNode>? onLayoutChanged;
 
   @override
@@ -107,17 +46,24 @@ class DockingWorkspace extends StatelessWidget {
       ),
       child: SignalBuilder(
         builder: (context) {
+          final minimized = (minimizedPanelIds?.value ?? const <String>[])
+              .toSet();
           final maxId = maximizedPanelId.value;
-          if (maxId != null && registry.containsKey(maxId)) {
+          if (maxId != null &&
+              registry.containsKey(maxId) &&
+              !minimized.contains(maxId)) {
             final desc = registry[maxId]!;
             return DockPanelSurface(
               child: Column(
                 children: [
-                  _HeaderBar(
+                  DockHeaderBar(
                     descriptors: [desc],
                     activeIndex: 0,
                     isMaximized: true,
                     onSelect: (_) {},
+                    onMinimize: onMinimizePanel == null
+                        ? null
+                        : () => onMinimizePanel!(desc.id),
                     onToggleMaximize: () => maximizedPanelId.value = null,
                   ),
                   Expanded(
@@ -131,20 +77,49 @@ class DockingWorkspace extends StatelessWidget {
               ),
             );
           }
-          return _buildNode(context, layoutSignal.value);
+          final root = layoutSignal.value;
+          if (!_hasVisiblePanel(root, minimized)) {
+            return _EmptyMinimizedWorkspace(
+              onRestoreAll: onRestoreAllMinimized,
+            );
+          }
+          return _buildNode(context, root, minimized);
         },
       ),
     );
   }
 
-  Widget _buildNode(BuildContext context, DockNode node) {
+  bool _hasVisiblePanel(DockNode node, Set<String> minimized) {
+    switch (node) {
+      case DockTabs(:final panelIds):
+        return panelIds.any(
+          (id) => registry.containsKey(id) && !minimized.contains(id),
+        );
+      case DockSplit(:final children):
+        return children.any((c) => _hasVisiblePanel(c, minimized));
+    }
+  }
+
+  Widget _buildNode(
+    BuildContext context,
+    DockNode node,
+    Set<String> minimized,
+  ) {
     switch (node) {
       case DockTabs(:final panelIds, :final activeIndex):
-        final safeIds = panelIds.where(registry.containsKey).toList();
+        final safeIds = panelIds
+            .where((id) => registry.containsKey(id) && !minimized.contains(id))
+            .toList();
         if (safeIds.isEmpty) {
           return const Center(child: Text('Empty dock'));
         }
-        final idx = activeIndex.clamp(0, safeIds.length - 1);
+        final activeId = panelIds.isEmpty
+            ? null
+            : panelIds[activeIndex.clamp(0, panelIds.length - 1)];
+        final resolvedIdx = activeId == null ? -1 : safeIds.indexOf(activeId);
+        final idx = resolvedIdx >= 0
+            ? resolvedIdx
+            : activeIndex.clamp(0, safeIds.length - 1);
         final activeDesc = registry[safeIds[idx]]!;
         return DragTarget<String>(
           onWillAcceptWithDetails: (details) =>
@@ -159,22 +134,33 @@ class DockingWorkspace extends StatelessWidget {
               highlighted: isDropTarget,
               child: Column(
                 children: [
-                  _HeaderBar(
+                  DockHeaderBar(
                     descriptors: safeIds.map((id) => registry[id]!).toList(),
                     activeIndex: idx,
                     isMaximized: false,
-                    onSelect: (newIdx) => _updateLayout(
-                      _replaceNode(
-                        layoutSignal.value,
-                        node,
-                        DockTabs(panelIds: safeIds, activeIndex: newIdx),
-                      ),
-                    ),
+                    onSelect: (newIdx) {
+                      final pickedId = safeIds[newIdx];
+                      final origIdx = panelIds.indexOf(pickedId);
+                      _updateLayout(
+                        _replaceNode(
+                          layoutSignal.value,
+                          node,
+                          DockTabs(
+                            panelIds: panelIds,
+                            activeIndex: origIdx >= 0 ? origIdx : 0,
+                          ),
+                        ),
+                      );
+                    },
+                    onMinimize: onMinimizePanel == null
+                        ? null
+                        : () => onMinimizePanel!(activeDesc.id),
                     onToggleMaximize: () =>
                         maximizedPanelId.value = activeDesc.id,
                     onClosePanel: safeIds.length > 1
                         ? () {
-                            final updated = [...safeIds]..removeAt(idx);
+                            final updated = [...panelIds]
+                              ..remove(activeDesc.id);
                             _updateLayout(
                               _replaceNode(
                                 layoutSignal.value,
@@ -191,7 +177,7 @@ class DockingWorkspace extends StatelessWidget {
                         : null,
                     onSplit: (axis) {
                       if (safeIds.length <= 1) return;
-                      final remaining = [...safeIds]..removeAt(idx);
+                      final remaining = [...panelIds]..remove(activeDesc.id);
                       _updateLayout(
                         _replaceNode(
                           layoutSignal.value,
@@ -230,10 +216,22 @@ class DockingWorkspace extends StatelessWidget {
         );
 
       case DockSplit(:final axis, :final weights, :final children):
+        final visibleChildren = <DockNode>[];
+        final visibleWeights = <double>[];
+        for (var i = 0; i < children.length; i++) {
+          if (!_hasVisiblePanel(children[i], minimized)) continue;
+          visibleChildren.add(children[i]);
+          visibleWeights.add(i < weights.length ? weights[i] : 1.0);
+        }
+        if (visibleChildren.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        if (visibleChildren.length == 1) {
+          return _buildNode(context, visibleChildren.first, minimized);
+        }
         final controller = MultiSplitViewController(
-          areas: List.generate(children.length, (i) {
-            final flex = i < weights.length ? weights[i] : 1.0;
-            return Area(flex: flex, min: 0.12);
+          areas: List.generate(visibleChildren.length, (i) {
+            return Area(flex: visibleWeights[i], min: 0.12);
           }),
         );
         return MultiSplitViewTheme(
@@ -261,10 +259,10 @@ class DockingWorkspace extends StatelessWidget {
                 },
             builder: (context, area) {
               final i = controller.areas.indexOf(area);
-              if (i < 0 || i >= children.length) {
+              if (i < 0 || i >= visibleChildren.length) {
                 return const SizedBox.shrink();
               }
-              return _buildNode(context, children[i]);
+              return _buildNode(context, visibleChildren[i], minimized);
             },
           ),
         );
@@ -288,173 +286,40 @@ class DockingWorkspace extends StatelessWidget {
   ) => replaceDockNode(current, target, replacement);
 }
 
-class _HeaderBar extends StatelessWidget {
-  const _HeaderBar({
-    required this.descriptors,
-    required this.activeIndex,
-    required this.isMaximized,
-    required this.onSelect,
-    required this.onToggleMaximize,
-    this.onClosePanel,
-    this.onSplit,
-    this.onMerge,
-  });
+class _EmptyMinimizedWorkspace extends StatelessWidget {
+  const _EmptyMinimizedWorkspace({this.onRestoreAll});
 
-  final List<WorkspacePanelDescriptor> descriptors;
-  final int activeIndex;
-  final bool isMaximized;
-  final ValueChanged<int> onSelect;
-  final VoidCallback onToggleMaximize;
-  final VoidCallback? onClosePanel;
-  final ValueChanged<Axis>? onSplit;
-
-  /// Undoes a split: merges this dock's tabs back into its neighbor.
-  final VoidCallback? onMerge;
+  final VoidCallback? onRestoreAll;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
-      ),
-      child: IconTheme.merge(
-        data: IconThemeData(color: scheme.onSurfaceVariant),
-        child: Row(
+    return DockPanelSurface(
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Expanded(
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: descriptors.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 2),
-                itemBuilder: (context, i) {
-                  final d = descriptors[i];
-                  final active = i == activeIndex;
-                  final fg = active
-                      ? scheme.onSurface
-                      : scheme.onSurfaceVariant;
-                  final tabContent = InkWell(
-                    onTap: () => onSelect(i),
-                    borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Column(
-                        children: [
-                          Expanded(
-                            child: Row(
-                              children: [
-                                Icon(d.icon, size: 14, color: fg),
-                                const SizedBox(width: 6),
-                                Text(
-                                  d.title,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: fg,
-                                    fontWeight: active
-                                        ? FontWeight.w500
-                                        : FontWeight.w400,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          AnimatedContainer(
-                            duration: const Duration(milliseconds: 150),
-                            height: 2,
-                            width: active ? 24 : 0,
-                            decoration: BoxDecoration(
-                              color: scheme.primary,
-                              borderRadius: BorderRadius.circular(1),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                  return Draggable<String>(
-                    data: d.id,
-                    feedback: Material(
-                      elevation: 4,
-                      color: scheme.surfaceContainerHigh,
-                      borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        child: Text(
-                          d.title,
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      ),
-                    ),
-                    child: tabContent,
-                  );
-                },
-              ),
+            Icon(
+              Icons.web_asset_off_outlined,
+              size: 28,
+              color: scheme.onSurfaceVariant,
             ),
-            if (onSplit != null && descriptors.length > 1) ...[
-              _HeaderAction(
-                icon: Icons.vertical_split,
-                tooltip: 'Split Right',
-                onPressed: () => onSplit!(Axis.horizontal),
-              ),
-              _HeaderAction(
-                icon: Icons.horizontal_split,
-                tooltip: 'Split Down',
-                onPressed: () => onSplit!(Axis.vertical),
+            const SizedBox(height: 8),
+            Text(
+              'All panels are minimized',
+              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+            ),
+            if (onRestoreAll != null) ...[
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: onRestoreAll,
+                icon: const Icon(Icons.unfold_more, size: 16),
+                label: const Text('Restore All'),
               ),
             ],
-            if (onMerge != null)
-              _HeaderAction(
-                icon: Icons.call_merge,
-                tooltip: 'Unsplit (Merge Back)',
-                onPressed: onMerge!,
-              ),
-            if (onClosePanel != null)
-              _HeaderAction(
-                icon: Icons.close,
-                tooltip: 'Hide Tab',
-                onPressed: onClosePanel!,
-              ),
-            _HeaderAction(
-              icon: isMaximized ? Icons.close_fullscreen : Icons.open_in_full,
-              tooltip: isMaximized ? 'Restore Panel' : 'Maximize Panel',
-              onPressed: onToggleMaximize,
-            ),
           ],
         ),
       ),
-    );
-  }
-}
-
-class _HeaderAction extends StatelessWidget {
-  const _HeaderAction({
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      icon: Icon(icon, size: 14),
-      tooltip: tooltip,
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-      style: IconButton.styleFrom(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
-        ),
-      ),
-      onPressed: onPressed,
     );
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:codefusion_host/src/stack_runner_modules.dart';
 import 'package:core/core.dart';
 
 class ModuleRegistry {
@@ -8,6 +9,7 @@ class ModuleRegistry {
     register(_flutterModule);
     register(_customModule);
     register(_webRunnerModule);
+    StackRunnerModules.all.forEach(register);
   }
 
   final Map<String, DevelopmentModuleDefinition> _modules = {};

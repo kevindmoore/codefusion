@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:codefusion_host/src/host_service.dart';
+import 'package:codefusion_host/src/routing/claude_cli_classifier.dart';
 import 'package:codefusion_host/src/routing/host_routing_handler.dart';
 import 'package:codefusion_host/src/routing/router_config_store.dart';
 import 'package:core/core.dart';
@@ -11,6 +12,8 @@ import 'package:host_client/host_client.dart';
 import 'package:persistence/persistence.dart';
 import 'package:providers/providers.dart';
 import 'package:test/test.dart';
+
+import 'fake_router_starter.dart';
 
 /// Records each turn request and the order of events around it.
 class _RecordingAdapter implements AiProviderAdapter {
@@ -92,9 +95,20 @@ void main() {
   late _RecordingAdapter adapter;
   late _RecordingAdapter codex;
   final log = <String>[];
+  late FakeRouterStarter claudeCli;
 
   setUp(() async {
     log.clear();
+    claudeCli = FakeRouterStarter(
+      () => FakeRouterProcess(
+        stdout: cliResult({
+          'kind': 'build',
+          'tier': 2,
+          'confidence': 0.9,
+          'reason': 'r',
+        }),
+      ),
+    );
     routerServer = await _fakeRouterServer(
       '{"kind":"build","tier":3,"confidence":0.9,"reason":"several layers"}',
     );
@@ -106,7 +120,14 @@ void main() {
       providerRegistry: ProviderRegistry()
         ..register(adapter)
         ..register(codex),
-      routing: HostRoutingHandler(configStore: RouterConfigStore(null)),
+      routing: HostRoutingHandler(
+        configStore: RouterConfigStore(null),
+        // Never the real `claude`: a fake CLI that answers build/2.
+        claudeClassifier: ClaudeCliClassifier(
+          executablePath: 'claude',
+          startProcess: claudeCli.call,
+        ),
+      ),
     );
     await host.start();
     client = HostClient(Uri.parse('ws://127.0.0.1:${host.port}'));
@@ -127,6 +148,7 @@ void main() {
   });
 
   RouterEndpointConfig config() => RouterEndpointConfig(
+    backend: RouterBackend.local,
     baseUrl: 'http://127.0.0.1:${routerServer.port}/v1',
     model: 'tiny-router',
   );
@@ -220,6 +242,9 @@ void main() {
   });
 
   test('Auto without a router set up falls back and says so', () async {
+    await client.saveRouterConfig(
+      const RouterEndpointConfig(backend: RouterBackend.local),
+    );
     final project = await client.addProject('/tmp/cf-auto-b');
     final conv = (await client.listConversations(project.id)).first;
     final req = await send(conv.id, model: RoutingDecision.autoModelId);
@@ -245,9 +270,39 @@ void main() {
     expect((result.kind, result.tier), ('build', 3));
 
     final unreachable = await client.testRouter(
-      const RouterEndpointConfig(baseUrl: 'http://127.0.0.1:9/v1', model: 'x'),
+      const RouterEndpointConfig(
+        backend: RouterBackend.local,
+        baseUrl: 'http://127.0.0.1:9/v1',
+        model: 'x',
+      ),
     );
     expect(unreachable.ok, isFalse);
     expect(unreachable.error, isNotEmpty);
+  });
+
+  test('Auto routes with Claude Haiku by default', () async {
+    final project = await client.addProject('/tmp/cf-auto-h');
+    final conv = (await client.listConversations(project.id)).first;
+    final req = await send(conv.id, model: RoutingDecision.autoModelId);
+    expect((req.model, req.effort), ('sonnet', 'medium'));
+    expect(
+      log.first,
+      'routing:Auto → Claude Sonnet · medium (build, tier 2): r',
+    );
+    final args = claudeCli.spawns.single.args;
+    expect(args[args.indexOf('--model') + 1], 'haiku');
+  });
+
+  test('router.status offers Auto when its router can run', () async {
+    final claude = await client.getRouterStatus();
+    expect(claude.autoAvailable, isTrue);
+    expect((claude.backend, claude.routerModel), ('claude', 'haiku'));
+
+    await client.saveRouterConfig(
+      const RouterEndpointConfig(backend: RouterBackend.local),
+    );
+    final local = await client.getRouterStatus();
+    expect(local.autoAvailable, isFalse);
+    expect(local.reason, contains('local router'));
   });
 }

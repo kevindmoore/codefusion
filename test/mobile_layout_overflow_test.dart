@@ -47,7 +47,6 @@ const _morePanels = [
   'Files',
   'Git & Worktrees',
   'App Runner',
-  'Terminal',
   'Runner Logs',
   'Diagnostics',
   'Memory',

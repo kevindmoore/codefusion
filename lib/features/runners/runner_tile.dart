@@ -57,7 +57,16 @@ class RunnerTile extends StatelessWidget {
         ],
       ),
     );
-    if (ok == true) await store.deleteRunner(runner);
+    if (ok != true) return;
+    try {
+      await store.deleteRunner(runner);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(SnackBar(content: Text('Could not delete runner: $e')));
+      }
+    }
   }
 
   /// Tiles are built lazily by the runner list, outside the panel's own

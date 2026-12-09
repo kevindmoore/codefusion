@@ -65,6 +65,27 @@ class HostEndpointService {
     return uri;
   }
 
+  /// True when [uri] points at this device itself. A phone can never reach
+  /// its Mac that way (outside `adb reverse` in development), so a phone
+  /// still on such an address has not been paired yet.
+  static bool isLoopback(Uri uri) {
+    final host = uri.host.toLowerCase();
+    return host == 'localhost' ||
+        host == '::1' ||
+        host == '[::1]' ||
+        RegExp(r'^127(\.\d{1,3}){3}$').hasMatch(host);
+  }
+
+  /// Forgets the paired Host: address, fallbacks, Host key and token. The
+  /// next launch starts at [defaultUrl] (unpaired, on a phone).
+  Future<void> clearEndpoint() async {
+    final prefs = await _prefsProvider();
+    await prefs.remove(_prefsKey);
+    await prefs.remove(_hostKeyKey);
+    await prefs.remove(_altKey);
+    await saveAccessToken(null);
+  }
+
   /// Loads the persisted Host [Uri], falling back to [defaultUrl].
   Future<Uri> loadUri() async {
     final prefs = await _prefsProvider();

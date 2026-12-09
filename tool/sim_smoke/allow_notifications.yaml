@@ -1,0 +1,9 @@
+# Maestro flow: taps the iOS "Allow notifications" alert during the
+# simulator smoke test (integration_test/mobile_smoke_test.dart).
+# Run alongside the test: maestro test tool/sim_smoke/allow_notifications.yaml
+appId: com.mastertechsoftware.codefusion
+---
+- extendedWaitUntil:
+    visible: "Allow"
+    timeout: 240000
+- tapOn: "Allow"

@@ -1,4 +1,5 @@
 import 'package:codefusion_host/src/permissions/shell_command_parser.dart';
+import 'package:codefusion_host/src/permissions/symlink_resolver.dart';
 
 /// Which files a shell redirection (`> out.txt`, `< in.txt`) may touch
 /// without its own permission prompt: files inside the project, and scratch
@@ -47,10 +48,33 @@ class RedirectPolicy {
     if (path.startsWith('~')) return false;
     final segments = path.split('/');
     if (segments.contains('..') || segments.contains('.git')) return false;
-    if (!path.startsWith('/')) return relativeOk && root != null;
+    if (!path.startsWith('/')) {
+      if (!relativeOk || root == null) return false;
+      return _landsInside('${_withSlash(root)}$path', root);
+    }
     final base = root == null ? null : _withSlash(root);
-    return (base != null && path.startsWith(base)) ||
-        _scratch.any(path.startsWith);
+    if (!(base != null && path.startsWith(base)) &&
+        !_scratch.any(path.startsWith)) {
+      return false;
+    }
+    return _landsInside(path, root);
+  }
+
+  /// Whether [path], once symlinks are followed, is still inside [root] or
+  /// a scratch folder: `> link/x` with `link -> ~/.ssh` is not. A relative
+  /// target is checked against [root] even after a `cd` into a subfolder.
+  static bool _landsInside(String path, String? root) {
+    final resolved = SymlinkResolver.resolve(path);
+    if (resolved == null) return false;
+    final realRoot = root == null ? null : SymlinkResolver.resolve(root);
+    if (realRoot != null && resolved.startsWith(_withSlash(realRoot))) {
+      return true;
+    }
+    return _scratch.any(
+      (s) =>
+          resolved.startsWith(s) ||
+          resolved.startsWith(_withSlash(SymlinkResolver.resolve(s) ?? s)),
+    );
   }
 
   /// `false` if a `cd`/`pushd`/`popd` may have moved the shell out of the

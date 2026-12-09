@@ -1,4 +1,6 @@
+import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
+import 'package:codefusion/features/settings/external_editor.dart';
 import 'package:core/core.dart';
 import 'package:host_client/host_client.dart';
 import 'package:material_ui/material_ui.dart';
@@ -130,147 +132,156 @@ class _GitHistoryPanelState extends State<GitHistoryPanel> {
           Future.microtask(() => _load(project));
         }
 
-        return ListView(
-          padding: const EdgeInsets.all(10),
-          children: [
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Git Worktrees',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Create Worktree',
-                  icon: const Icon(Icons.add, size: 16),
-                  onPressed: () => showDialog<void>(
-                    context: context,
-                    builder: (_) => _CreateWorktreeDialog(
-                      projectRoot: project.rootPath,
-                      onCreate: (branch, path) async {
-                        await widget.store.client.createWorktree(
-                          repoDir: project.rootPath,
-                          branchName: branch,
-                          targetPath: path,
-                        );
-                        await _load(project);
-                      },
+        return RefreshIndicator(
+          onRefresh: () => _load(project),
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(10),
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Git Worktrees',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
                     ),
                   ),
-                ),
-                IconButton(
-                  tooltip: 'Refresh Git History',
-                  icon: const Icon(Icons.refresh, size: 16),
-                  onPressed: () => _load(project),
-                ),
-              ],
-            ),
-            if (_worktrees.isEmpty)
+                  IconButton(
+                    tooltip: 'Create Worktree',
+                    icon: const Icon(Icons.add, size: 16),
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (_) => _CreateWorktreeDialog(
+                        projectRoot: project.rootPath,
+                        onCreate: (branch, path) async {
+                          await widget.store.client.createWorktree(
+                            repoDir: project.rootPath,
+                            branchName: branch,
+                            targetPath: path,
+                          );
+                          await _load(project);
+                        },
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Refresh Git History',
+                    icon: const Icon(Icons.refresh, size: 16),
+                    onPressed: () => _load(project),
+                  ),
+                ],
+              ),
+              if (_worktrees.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 6),
+                  child: Text(
+                    'No worktrees loaded.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                )
+              else
+                for (final wt in _worktrees)
+                  ListTile(
+                    dense: true,
+                    leading: Icon(
+                      wt.isMain ? Icons.account_tree : Icons.call_split,
+                      size: 16,
+                    ),
+                    title: Text(
+                      wt.branch ?? 'detached',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    subtitle: Text(
+                      wt.path,
+                      style: const TextStyle(fontSize: 11),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!PlatformInfo.isMobile)
+                          IconButton(
+                            tooltip: 'Open Worktree in External Editor',
+                            icon: const Icon(Icons.open_in_new, size: 16),
+                            onPressed: () =>
+                                widget.store.client.openInExternalTool(
+                                  toolId: ExternalEditor.toolIdFor(project),
+                                  targetPath: wt.path,
+                                ),
+                          ),
+                        if (!wt.isMain)
+                          IconButton(
+                            tooltip: 'Remove Worktree',
+                            icon: const Icon(Icons.delete_outline, size: 16),
+                            onPressed: () async {
+                              final confirmed = await showDialog<bool>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  title: const Text('Remove Worktree?'),
+                                  content: Text('Remove ${wt.path}?'),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.of(ctx).pop(false),
+                                      child: const Text('Cancel'),
+                                    ),
+                                    FilledButton(
+                                      onPressed: () =>
+                                          Navigator.of(ctx).pop(true),
+                                      child: const Text('Remove'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (confirmed == true) {
+                                await widget.store.client.removeWorktree(
+                                  repoDir: project.rootPath,
+                                  worktreePath: wt.path,
+                                );
+                                await _load(project);
+                              }
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+              const Divider(),
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 6),
                 child: Text(
-                  'No worktrees loaded.',
-                  style: TextStyle(fontSize: 12),
+                  'Recent Commits',
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                 ),
-              )
-            else
-              for (final wt in _worktrees)
-                ListTile(
-                  dense: true,
-                  leading: Icon(
-                    wt.isMain ? Icons.account_tree : Icons.call_split,
-                    size: 16,
-                  ),
-                  title: Text(
-                    wt.branch ?? 'detached',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  subtitle: Text(
-                    wt.path,
-                    style: const TextStyle(fontSize: 11),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: 'Open Worktree in External Editor',
-                        icon: const Icon(Icons.open_in_new, size: 16),
-                        onPressed: () => widget.store.client.openInExternalTool(
-                          toolId: project.preferredExternalEditor ?? 'idea',
-                          targetPath: wt.path,
-                        ),
-                      ),
-                      if (!wt.isMain)
-                        IconButton(
-                          tooltip: 'Remove Worktree',
-                          icon: const Icon(Icons.delete_outline, size: 16),
-                          onPressed: () async {
-                            final confirmed = await showDialog<bool>(
-                              context: context,
-                              builder: (ctx) => AlertDialog(
-                                title: const Text('Remove Worktree?'),
-                                content: Text('Remove ${wt.path}?'),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () =>
-                                        Navigator.of(ctx).pop(false),
-                                    child: const Text('Cancel'),
-                                  ),
-                                  FilledButton(
-                                    onPressed: () =>
-                                        Navigator.of(ctx).pop(true),
-                                    child: const Text('Remove'),
-                                  ),
-                                ],
-                              ),
-                            );
-                            if (confirmed == true) {
-                              await widget.store.client.removeWorktree(
-                                repoDir: project.rootPath,
-                                worktreePath: wt.path,
-                              );
-                              await _load(project);
-                            }
-                          },
-                        ),
-                    ],
-                  ),
-                ),
-            const Divider(),
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 6),
-              child: Text(
-                'Recent Commits',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
               ),
-            ),
-            if (_commits.isEmpty)
-              const Text('No commits loaded.', style: TextStyle(fontSize: 12))
-            else
-              for (final c in _commits)
-                ListTile(
-                  dense: true,
-                  leading: Text(
-                    c['sha'] ?? '',
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 11,
+              if (_commits.isEmpty)
+                const Text('No commits loaded.', style: TextStyle(fontSize: 12))
+              else
+                for (final c in _commits)
+                  ListTile(
+                    dense: true,
+                    leading: Text(
+                      c['sha'] ?? '',
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 11,
+                      ),
+                    ),
+                    title: Text(
+                      c['message'] ?? '',
+                      style: const TextStyle(fontSize: 12),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      '${c['author'] ?? ''} • ${c['date'] ?? ''}',
+                      style: const TextStyle(fontSize: 10),
                     ),
                   ),
-                  title: Text(
-                    c['message'] ?? '',
-                    style: const TextStyle(fontSize: 12),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text(
-                    '${c['author'] ?? ''} • ${c['date'] ?? ''}',
-                    style: const TextStyle(fontSize: 10),
-                  ),
-                ),
-          ],
+            ],
+          ),
         );
       },
     );

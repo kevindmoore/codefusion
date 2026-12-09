@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:codefusion_host/src/host_log.dart';
 import 'package:codefusion_host/src/host_service.dart';
 import 'package:codefusion_host/src/remote/host_identity.dart';
 import 'package:codefusion_host/src/remote/relay_connector.dart';
@@ -27,6 +28,19 @@ void main() {
       final again = await HostIdentity.loadOrCreate(file);
       expect(again.hostId, first.hostId);
       expect(again.publicKeyB64, first.publicKeyB64);
+      expect(first.hostId, RelayHostProof.hostIdFor(first.key.publicKey));
+    });
+
+    test('an older file with a random id gets the id derived from its key, '
+        'keeping the key', () async {
+      final file = File('${dir.path}/host_identity.json');
+      final created = await HostIdentity.loadOrCreate(file);
+      final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+      json['hostId'] = 'AAAAAAAAAAAAAAAAAAAAAA';
+      file.writeAsStringSync(jsonEncode(json));
+      final loaded = await HostIdentity.loadOrCreate(file);
+      expect(loaded.publicKeyB64, created.publicKeyB64);
+      expect(loaded.hostId, RelayHostProof.hostIdFor(loaded.key.publicKey));
     });
 
     test('refuses to replace an unreadable identity', () async {
@@ -257,6 +271,62 @@ void main() {
         throwsStateError,
       );
       await local.disconnect();
+    });
+  });
+
+  group('RelayConnector key proof', () {
+    test('answers the relay challenge with a proof the relay accepts, and '
+        'only then reports connected', () async {
+      final hostKey = await NoiseKeyPair.generate();
+      final hostId = RelayHostProof.hostIdFor(hostKey.publicKey);
+      final verified = Completer<bool>();
+      Map<String, String>? query;
+
+      // A stand-in relay: challenges the control socket and checks the proof.
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        query = request.uri.queryParameters;
+        final socket = await WebSocketTransformer.upgrade(request);
+        final challenge = await RelayHostProof.newChallenge();
+        socket.add(
+          jsonEncode({
+            'type': 'challenge',
+            'key': RelayHostProof.encode(challenge.key.publicKey),
+            'nonce': RelayHostProof.encode(challenge.nonce),
+          }),
+        );
+        socket.listen((raw) {
+          final msg = jsonDecode(raw as String) as Map<String, Object?>;
+          final ok = RelayHostProof.verify(
+            relayKey: challenge.key,
+            hostPublicKey: RelayHostProof.decode(query!['key'])!,
+            hostId: query!['id']!,
+            nonce: challenge.nonce,
+            proof: msg['mac'] as String?,
+          );
+          verified.complete(ok);
+          if (ok) socket.add(jsonEncode({'type': 'registered'}));
+        });
+      });
+
+      final connector = RelayConnector(
+        relayBase: Uri.parse('ws://127.0.0.1:${server.port}'),
+        hostId: hostId,
+        hostKey: hostKey,
+        onClient: (_) {},
+        log: HostLog.none(),
+      );
+      addTearDown(connector.stop);
+      connector.start();
+
+      expect(await verified.future.timeout(const Duration(seconds: 5)), isTrue);
+      expect(query!['id'], hostId);
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (connector.status != 'connected') {
+        if (DateTime.now().isAfter(deadline)) fail('never connected');
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
     });
   });
 

@@ -27,13 +27,12 @@ codefusion/
   modules/
     flutter/                # Flutter SDK module (devices --machine, run, hot reload/restart)
     web_runner/             # Basic web dev runner module
-  prototypes/               # Phase 0 verified PoCs (host_runner_poc, desktop_ui_poc)
   docs/                     # Architecture & research docs
 ```
 Create packages only as ownership boundaries require them during implementation.
 
 ## 3. Host Communication Protocol
-Validated in [host_protocol.dart](file:///Users/kevin/Projects/FlutterApps/codefusion/prototypes/host_runner_poc/lib/host_protocol.dart):
+Validated in an early prototype (`host_protocol.dart`, since removed):
 - **Transport**: `shelf` + `shelf_web_socket` (or `dart:io` `HttpServer` + `WebSocketTransformer`) over TLS/local loopback, with HTTP endpoints for file/attachment transfer and health checks.
 - **Typed Envelope (`HostEnvelope`)**: `type` (`request | response | event | error`), `method` (dotted namespace e.g. `project.list`, `conversation.send`, `git.getChanges`, `runner.start`, `permission.respond`, `events.resume`), `requestId`, monotonic `seq`, and `payload`.
 - **Resilience**:

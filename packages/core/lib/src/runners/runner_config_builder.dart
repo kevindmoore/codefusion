@@ -1,6 +1,7 @@
 import 'package:core/src/models/module_models.dart';
 import 'package:core/src/models/runner.dart';
 import 'package:core/src/runners/runner_args.dart';
+import 'package:core/src/runners/runner_presets.dart';
 
 /// Turns a module form's values into a [RunnerConfig] and back, so editing a
 /// saved runner shows what the user typed.
@@ -55,9 +56,11 @@ abstract final class RunnerConfigBuilder {
         moduleId: 'flutter',
       );
     }
-    var args = RunnerArgs.split(value('arguments'));
+    var (executable, args) = RunnerPresets.handles(moduleId)
+        ? RunnerPresets.build(moduleId, value)
+        : (value('executable'), RunnerArgs.split(value('arguments')));
     final port = value('port');
-    if (moduleId == 'web' && port.isNotEmpty) {
+    if (RunnerPresets.portModules.contains(moduleId) && port.isNotEmpty) {
       args = [for (final a in args) a.replaceAll(portToken, port)];
       environment['PORT'] = port;
     }
@@ -65,7 +68,7 @@ abstract final class RunnerConfigBuilder {
       id: id,
       projectId: projectId,
       name: name,
-      executable: value('executable'),
+      executable: executable,
       arguments: args,
       workingDirectory: value('workingDirectory', projectRoot ?? ''),
       environment: environment,
@@ -98,7 +101,9 @@ abstract final class RunnerConfigBuilder {
       };
     }
     var args = runner.arguments;
-    final port = runner.moduleId == 'web' ? env.remove('PORT') : null;
+    final port = RunnerPresets.portModules.contains(runner.moduleId)
+        ? env.remove('PORT')
+        : null;
     if (port != null) {
       args = [
         for (final a in args)
@@ -110,8 +115,12 @@ abstract final class RunnerConfigBuilder {
       ];
     }
     return {
-      'executable': runner.executable,
-      'arguments': RunnerArgs.join(args),
+      if (RunnerPresets.handles(runner.moduleId))
+        ...RunnerPresets.read(runner.moduleId, runner.executable, args)
+      else ...{
+        'executable': runner.executable,
+        'arguments': RunnerArgs.join(args),
+      },
       'workingDirectory': ?runner.workingDirectory,
       'port': ?port,
       'environment': formatEnvironment(env),

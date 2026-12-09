@@ -30,7 +30,9 @@ class _FlakyClient extends HostClient {
   bool? lastResume;
 
   @override
-  Future<bool> checkAlive({Duration timeout = const Duration(seconds: 5)}) async {
+  Future<bool> checkAlive({
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
     if (!connected) return false;
     if (!alive) drop();
     return alive;
@@ -90,24 +92,26 @@ void main() {
     r.dispose();
   });
 
-  test('a socket that died while asleep is replaced on resume, with replay',
-      () async {
-    final client = _FlakyClient()..alive = false;
-    var restored = 0;
-    final r = HostReconnector(
-      client: client,
-      onLost: () {},
-      onRestored: () async => restored++,
-      delays: const [Duration(hours: 1)],
-    )..watch();
+  test(
+    'a socket that died while asleep is replaced on resume, with replay',
+    () async {
+      final client = _FlakyClient()..alive = false;
+      var restored = 0;
+      final r = HostReconnector(
+        client: client,
+        onLost: () {},
+        onRestored: () async => restored++,
+        delays: const [Duration(hours: 1)],
+      )..watch();
 
-    await r.reconnectNow();
+      await r.reconnectNow();
 
-    expect(client.attempts, 1);
-    expect(client.lastResume, isTrue);
-    expect(restored, 1);
-    r.dispose();
-  });
+      expect(client.attempts, 1);
+      expect(client.lastResume, isTrue);
+      expect(restored, 1);
+      r.dispose();
+    },
+  );
 
   test('nothing happens while connected', () async {
     final client = _FlakyClient();

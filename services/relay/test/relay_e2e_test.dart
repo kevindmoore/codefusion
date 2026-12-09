@@ -1,12 +1,47 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:async/async.dart';
 import 'package:codefusion_relay/codefusion_relay.dart';
 import 'package:connectivity/connectivity.dart';
 import 'package:test/test.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'relay_harness.dart';
+
+/// A Host control socket that has answered the relay's key challenge, with
+/// its stream positioned after the `registered` notice.
+Future<({Stream<dynamic> stream, WebSocketSink sink})> provenControl(
+  RelayServer relay,
+  String id,
+  NoiseKeyPair key,
+) async {
+  final channel = WebSocketChannel.connect(
+    relayUri(
+      relay,
+      'v1/host?id=$id&key=${RelayHostProof.encode(key.publicKey)}',
+    ),
+  );
+  await channel.ready;
+  final queue = StreamQueue<dynamic>(channel.stream);
+  final challenge = jsonDecode(await queue.next as String) as Map;
+  channel.sink.add(
+    jsonEncode({
+      'type': 'proof',
+      'mac': RelayHostProof.respond(
+        hostKey: key,
+        hostId: id,
+        relayPublicKey: RelayHostProof.decode(challenge['key'] as String)!,
+        nonce: RelayHostProof.decode(
+          challenge['nonce'] as String,
+          length: RelayHostProof.nonceLength,
+        )!,
+      ),
+    }),
+  );
+  expect((jsonDecode(await queue.next as String) as Map)['type'], 'registered');
+  return (stream: queue.rest, sink: channel.sink);
+}
 
 /// A real Noise session from a phone to a Host through the relay: the relay
 /// only ever sees ciphertext, and both ends read each other's messages.
@@ -20,13 +55,12 @@ void main() {
   tearDown(() => relay.stop());
 
   test('a Noise session runs end to end through the relay', () async {
-    final id = newHostId();
     final hostKey = await NoiseKeyPair.generate();
+    final id = RelayHostProof.hostIdFor(hostKey.publicKey);
 
     // Host side: a control socket, and on each notice a data socket that
     // answers the handshake with the Host's static key.
-    final control = WebSocketChannel.connect(relayUri(relay, 'v1/host?id=$id'));
-    await control.ready;
+    final control = await provenControl(relay, id, hostKey);
     final hostChannel = Completer<SecureWebSocketChannel>();
     control.stream.listen((raw) async {
       final sid =
@@ -76,12 +110,11 @@ void main() {
   });
 
   test('a phone pinned to a different key fails the handshake', () async {
-    final id = newHostId();
     final hostKey = await NoiseKeyPair.generate();
+    final id = RelayHostProof.hostIdFor(hostKey.publicKey);
     final impostorTarget = await NoiseKeyPair.generate();
 
-    final control = WebSocketChannel.connect(relayUri(relay, 'v1/host?id=$id'));
-    await control.ready;
+    final control = await provenControl(relay, id, hostKey);
     final hostResult = Completer<Object>();
     control.stream.listen((raw) async {
       final sid =

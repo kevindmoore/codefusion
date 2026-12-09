@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:codefusion_host/src/file_text_editor.dart';
 import 'package:codefusion_host/src/git_engine.dart';
 import 'package:codefusion_host/src/host_path_policy.dart';
 import 'package:core/core.dart';
@@ -124,6 +125,12 @@ class HostGitHandler {
         );
         return {'sha': sha};
 
+      case HostMethods.gitPush:
+        final output = await gitEngine.push(
+          await _dir(payload, 'executionDir'),
+        );
+        return {'output': output};
+
       case HostMethods.fsList:
         final dir = Directory(await _dir(payload, 'dirPath'));
         if (!dir.existsSync()) return {'entries': const <Object?>[]};
@@ -161,6 +168,20 @@ class HostGitHandler {
             'lines': ['Cannot read file: $e'],
           };
         }
+
+      case HostMethods.fsReadText:
+        return FileTextEditor.read(
+          await pathPolicy.requireAllowed(payload['filePath'] as String),
+        );
+
+      case HostMethods.fsWriteText:
+        return FileTextEditor.write(
+          await pathPolicy.requireAllowed(payload['filePath'] as String),
+          payload['content'] as String,
+          expectedModifiedMs: payload['expectedModifiedMs'] as int?,
+          crlf: payload['crlf'] == true,
+          force: payload['force'] == true,
+        );
 
       default:
         throw UnsupportedError('Unknown git method: $method');

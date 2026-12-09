@@ -67,6 +67,8 @@ class HostPermissionHandler {
       input,
       overridableRules: overridable,
       savedRules: saved,
+      home: home,
+      root: workingDirectory,
     );
     final response = await ask(suggestion);
     if (response.remember != PermissionRemember.none) {
@@ -118,7 +120,18 @@ class HostPermissionHandler {
             .map((r) => r.trim())
             .where((r) => r.isNotEmpty)
             .toList();
-        broker.resolve(reqId, approved, remember: remember, rules: rules);
+        final answers = <String, String>{
+          for (final e in ((payload['answers'] as Map?) ?? const {}).entries)
+            if (e.key is String && e.value is String)
+              e.key as String: e.value as String,
+        };
+        broker.resolve(
+          reqId,
+          approved,
+          remember: remember,
+          rules: rules,
+          answers: answers,
+        );
         return {'requestId': reqId, 'approved': approved};
       case HostMethods.permissionRulesList:
         return {

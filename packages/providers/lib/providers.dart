@@ -9,6 +9,7 @@ import 'package:providers/src/provider_adapter.dart';
 
 export 'src/acp_adapter.dart';
 export 'src/claude_adapter.dart';
+export 'src/claude_input_lifetime.dart';
 export 'src/claude_settings_composer.dart';
 export 'src/claude_stream_parser.dart';
 export 'src/codex_adapter.dart';

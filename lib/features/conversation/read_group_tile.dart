@@ -1,4 +1,6 @@
 import 'package:codefusion/features/conversation/chat_display_items.dart';
+import 'package:codefusion/features/conversation/code_block_bubble.dart';
+import 'package:codefusion/features/conversation/file_reference.dart';
 import 'package:codefusion/features/conversation/message_bubble.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -55,12 +57,28 @@ class ReadGroupTile extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       for (final path in files)
-                        Tooltip(
-                          message: path,
-                          child: Text(
-                            path.split('/').last,
-                            style: style.copyWith(fontSize: 11),
-                          ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Tooltip(
+                                message: path,
+                                child: Text(
+                                  path.split('/').last,
+                                  style: style.copyWith(fontSize: 11),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            SelectionContainer.disabled(
+                              child: CopyIconButton(
+                                text: path,
+                                tooltip: FileReference.copyTooltip,
+                                dense: true,
+                              ),
+                            ),
+                          ],
                         ),
                     ],
                   ),

@@ -100,15 +100,26 @@ Tailscale, easy for any user). The Host runs Cloudflare's free quick tunnel
 ## Relay protocol v1
 
 The relay is `services/relay`, a Dart program run behind a TLS reverse proxy
-(Caddy). `hostId` is 16 random bytes, base64url without padding (22 chars),
-created with the Host identity. It is not secret in the cryptographic sense:
-someone who learns it can at most stop that Host's relay sessions, never read
-or forge them.
+(Caddy). `hostId` is the first 16 bytes of
+SHA-256(`codefusion-relay-host-id-v1` || Host public key), base64url without
+padding (22 chars). It is in the QR code and not secret; because it comes
+from the key, only the holder of the Host's private key can register it
+(`RelayHostProof` in `packages/connectivity`).
+
+Registration: the Host opens `/v1/host?id=<hostId>&key=<publicKey>`. The
+relay refuses (HTTP 400/403, before upgrading) a missing key or one the id
+doesn't come from. It then sends `{"type":"challenge","key":<fresh X25519
+public key>,"nonce":<32 bytes>}`; the Host answers `{"type":"proof","mac":
+HMAC-SHA256(X25519(hostSecret, relayKey), label || hostId || nonce ||
+relayKey || hostKey)}`. A wrong or missing proof within 10 s closes the
+socket with `4401`; a good one gets `{"type":"registered"}` and only then
+replaces any older control socket. Session ids are random and sent only to
+the proven control socket, so `/v1/host/session` needs no separate proof.
 
 | Endpoint | Who | Behavior |
 | --- | --- | --- |
 | `GET /health` | anyone | `200 {"status":"ok"}` |
-| `WS /v1/host?id=<hostId>` | Host, control | One per hostId; a new one replaces the old (old closed `4409`). Relay sends text `{"type":"session","sid":"<sid>"}` when a phone arrives. |
+| `WS /v1/host?id=<hostId>&key=<publicKey>` | Host, control | Key challenge first (above). One per hostId; a newly proven one replaces the old (old closed `4409`). Relay sends text `{"type":"session","sid":"<sid>"}` when a phone arrives. |
 | `WS /v1/client?id=<hostId>` | phone | Closed `4404` if the Host is not connected. Otherwise the relay creates a session, buffers the phone's frames, and notifies the Host. Closed `4504` if the Host does not attach within 15 s. |
 | `WS /v1/host/session?id=<hostId>&sid=<sid>` | Host, data | Attaches to a waiting session (`4404` if none). The relay flushes the buffer, then forwards frames both ways unchanged (text stays text, binary stays binary). |
 
@@ -121,13 +132,13 @@ session closes, the relay closes the other, passing the close code on if it
 is 1000 or 3000-4999 and using 1000 otherwise (WebSocket clients refuse
 other 1xxx codes). Relay shutdown closes everything with `4503`.
 
+Frame sizes are checked on the raw bytes before `dart:io` buffers a frame:
+a frame over twice the 1 MiB limit drops the socket at its header; one
+between the limit and twice it closes the session with `4413`. Control
+sockets accept 4 KiB frames, and at most 256 may be waiting on their proof.
+
 Known gaps, none of which expose content:
 
-- **Frame size:** dart:io reads a whole frame before the relay can check its
-  size, so an oversized frame costs memory before it is refused.
-- **hostId takeover:** anyone who learns a hostId can replace that Host's
-  control socket (denial of service only). Fix: bind each hostId to a
-  Host-held secret on first registration.
 - **No per-IP limits:** no rate or connection limits per client address yet.
 - **No backpressure:** a slow phone makes the relay buffer the Host's frames.
 

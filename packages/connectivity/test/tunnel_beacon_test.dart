@@ -76,7 +76,45 @@ void main() {
       expect(calls.single.body, 'sealed');
       expect(await board.messages('cfabc'), ['one', 'two']);
       expect(calls.last.uri.path, '/cfabc/json');
-      expect(calls.last.uri.queryParameters, {'poll': '1', 'since': 'all'});
+      expect(calls.last.uri.queryParameters, {'poll': '1', 'since': '13h'});
+    });
+
+    test('a flooded topic still yields the post that opens', () async {
+      final real = TunnelBeacon.seal(address, token);
+      String line(String m) => jsonEncode({'event': 'message', 'message': m});
+      final junk = TunnelBeacon.seal(address, 'attacker');
+      final board = BeaconBoard(
+        transport: (method, uri, {body}) async => (
+          status: 200,
+          body: [
+            for (var i = 0; i < 3000; i++) line('$junk$i'),
+            line(real),
+            for (var i = 0; i < 3000; i++) line(junk),
+          ].join('\n'),
+        ),
+      );
+      final kept = await board.messages(
+        'cfabc',
+        keep: (m) => TunnelBeacon.open(m, token) != null,
+      );
+      expect(kept, [real]);
+      // Without a filter only the newest posts are held.
+      expect(await board.messages('cfabc'), hasLength(BeaconBoard.maxKept));
+    });
+
+    test('an oversized response stops reading instead of failing', () async {
+      String line(String m) =>
+          '${jsonEncode({'event': 'message', 'message': m})}\n';
+      final chunks = Stream<List<int>>.fromIterable([
+        utf8.encode(line('real')),
+        for (var i = 0; i < 1000; i++) utf8.encode(line('x' * 100)),
+      ]);
+      final kept = await BeaconBoard.collectMessages(
+        chunks,
+        keep: (m) => m == 'real',
+        maxBytes: 10 * 1024,
+      );
+      expect(kept, ['real']);
     });
 
     test('a refused request throws', () async {

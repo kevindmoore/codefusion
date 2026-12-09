@@ -20,6 +20,28 @@ the Claude rows from Kevin's guide. The table travels inside the router config
 yet: decision history/report, non-Claude default cells, header "next model"
 preview.
 
+Update (2026-12-06): **Claude Haiku is the built-in default router** (Kevin
+approved after spike round 4: 78% model match, 1 under-route). The Host runs
+`claude -p --model haiku` through the user's signed-in CLI
+(`ClaudeCliClassifier`): tools, settings, MCP, slash commands and session files
+off, `--effort low`, cwd = system temp, `ProviderEnvironment.forChild` with
+`includeParentEnvironment: false` (paid API keys removed; never an API key),
+`runInShell: false`, same system prompt and JSON schema as the local router
+(`RouterPrompt`), answer read from `structured_output`, killed after 15 s. Any
+failure takes the usual fallback (last decision, or build/tier 2). `--bare` is
+not used: it skips the keychain, so the CLI would be signed out.
+`router.json` has `backend` (`claude` | `local`) and `claudeModel` (default
+`haiku`). A file saved before `backend` existed stays `local` when it names a
+server URL and model; no file (or one without a router model) means `claude`.
+`localModel` (local coding turns on OpenCode) is independent of the backend and
+still looks its model up on `baseUrl`. `router.status` tells the app whether
+Auto can run (Claude backend: Claude Code installed, from the Host's cached
+provider availability; local: server and model set); the model picker shows
+Auto only then, and marks a conversation already on Auto "Auto (unavailable)".
+Settings → Router model is a choice between "Claude Haiku (uses your Claude
+plan, ~3 s per decision)" and "Local model server" (server fields shown only
+for local). The local-server sections below remain accurate for `local`.
+
 ## Goal
 
 When a conversation is set to **Auto**, the Host picks the model and effort for each
@@ -33,7 +55,9 @@ Success means:
   (target ≥ 80% agreement once shadow data exists; see Evaluation).
 - Routing adds well under a second to a turn (target set by the Phase 0 spike), and
   never blocks a turn when the classifier is unavailable.
-- No paid API is required. Classification runs on a model server the user chooses
+- No paid API is required. Classification runs on the user's Claude plan
+  (Haiku through the signed-in CLI, the default since 2026-12-06) or on a model
+  server the user chooses
   and configures (normally local); CodeFusion hard-codes no machine, path or model.
 
 ## What the reference repo actually does

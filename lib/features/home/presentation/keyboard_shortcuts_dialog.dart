@@ -26,10 +26,12 @@ class _ShortcutSection {
 const _sections = <_ShortcutSection>[
   _ShortcutSection('AI Composer', [
     _ShortcutItem(['⌘', '↩'], 'Send message to AI'),
-    _ShortcutItem(['↩'], 'Submit prompt (single-line)'),
-    _ShortcutItem(['⇧', '↩'], 'Insert new line'),
+    _ShortcutItem(['⇧', '⌘', '↩'], 'Queue message until the task finishes'),
+    _ShortcutItem(['↩'], 'Insert new line'),
   ]),
   _ShortcutSection('Workspace & Navigation', [
+    _ShortcutItem(['⌘', ','], 'Open Settings'),
+    _ShortcutItem(['⌃', '`'], 'Show Terminal'),
     _ShortcutItem(['⌘', 'K'], 'Open Command Palette'),
     _ShortcutItem(['⌘', '/'], 'Show Keyboard Shortcuts'),
     _ShortcutItem(['⌘', 'N'], 'New Conversation'),
