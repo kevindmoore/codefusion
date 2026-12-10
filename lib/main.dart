@@ -25,13 +25,15 @@ Future<void> main() async {
     accessToken: await endpoints.loadAccessToken(),
     hostKey: await endpoints.loadHostKey(),
     alternateUris: await endpoints.loadAlternateUris(),
+    // Only a phone offers the demo (on its pairing screen).
+    demo: PlatformInfo.isMobile && await endpoints.loadDemoMode(),
   );
   _startBundledHost();
   _watchNetwork();
   _checkForUpdate();
   unawaited(getIt<NotificationService>().init());
   await getIt<MacosBookmarkService>().restoreAllBookmarks();
-  runApp(const App());
+  runApp(const AppRestarter(child: App()));
   NativeSplash.hideAfterFirstFrame();
 }
 

@@ -44,6 +44,8 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 /android/.kotlin
+/android/key.properties
+/android/release.keystore
 
 # Widget Preview related
 .widget_preview/

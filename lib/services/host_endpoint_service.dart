@@ -21,6 +21,7 @@ class HostEndpointService {
   static const _phoneKey = 'host_phone_address_v1';
   static const _hostKeyKey = 'host_public_key_v1';
   static const _altKey = 'host_alternate_urls_v1';
+  static const _demoKey = 'demo_mode_v1';
 
   /// macOS uses the login Keychain rather than the data-protection Keychain,
   /// which would require a `keychain-access-groups` entitlement and a
@@ -84,6 +85,15 @@ class HostEndpointService {
     await prefs.remove(_hostKeyKey);
     await prefs.remove(_altKey);
     await saveAccessToken(null);
+  }
+
+  /// Whether the app was showing the demo, so it opens there again.
+  Future<bool> loadDemoMode() async =>
+      (await _prefsProvider()).getBool(_demoKey) ?? false;
+
+  Future<void> saveDemoMode(bool on) async {
+    final prefs = await _prefsProvider();
+    on ? await prefs.setBool(_demoKey, true) : await prefs.remove(_demoKey);
   }
 
   /// Loads the persisted Host [Uri], falling back to [defaultUrl].

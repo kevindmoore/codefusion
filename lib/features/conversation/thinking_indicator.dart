@@ -26,12 +26,17 @@ class ThinkingIndicator extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          Text(
-            'Agent is thinking and working...',
-            style: TextStyle(
-              fontSize: 12,
-              fontStyle: FontStyle.italic,
-              color: scheme.onSurfaceVariant,
+          // Flexible: large text sizes on a phone would overflow otherwise.
+          Flexible(
+            child: Text(
+              'Agent is thinking and working...',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontStyle: FontStyle.italic,
+                color: scheme.onSurfaceVariant,
+              ),
             ),
           ),
         ],

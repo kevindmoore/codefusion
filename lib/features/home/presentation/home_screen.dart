@@ -12,6 +12,7 @@ import 'package:codefusion/features/home/presentation/mobile_workspace.dart';
 import 'package:codefusion/features/home/presentation/workspace_panel_registry.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/settings/settings_window.dart';
+import 'package:codefusion/features/home/presentation/demo_banner.dart';
 import 'package:codefusion/features/settings/pairing_onboarding.dart';
 import 'package:codefusion/features/settings/setup_dialog.dart';
 import 'package:codefusion/features/workspace/docking_workspace.dart';
@@ -349,6 +350,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ? PairingOnboarding(store: store)
           : Column(
               children: [
+                if (isDemoMode) const DemoBanner(),
                 HostConnectionBanner(store: store),
                 Expanded(child: workspace),
               ],

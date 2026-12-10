@@ -2,6 +2,7 @@ import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/settings/connect_scan_screen.dart';
 import 'package:codefusion/features/settings/host_connection_dialog.dart';
 import 'package:codefusion/services/connect_link.dart';
+import 'package:codefusion/services/demo/demo_mode.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// What a phone shows until it is paired with a Mac: how to pair, and a
@@ -102,6 +103,19 @@ class _PairingOnboardingState extends State<PairingOnboarding> {
                       ? null
                       : () => showHostConnectionDialog(context, widget.store),
                   child: const Text('Enter address instead'),
+                ),
+                const Divider(height: 32),
+                Text(
+                  'No Mac handy? Look around a sample project first.',
+                  textAlign: TextAlign.center,
+                  style: muted,
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const ValueKey('pairing-demo'),
+                  onPressed: _connecting ? null : enterDemo,
+                  icon: const Icon(Icons.science_outlined),
+                  label: const Text('Try the demo'),
                 ),
               ],
             ),
