@@ -239,6 +239,10 @@ class ProcessEngine {
       _statuses.add((config.id, ProcessStatus.failed));
       rethrow;
     }
+    // Writing to an app that already exited fails with "broken pipe" on
+    // stdin's done future; unheard, that error escapes and can crash the
+    // Host.
+    unawaited(process.stdin.done.catchError((Object _) {}));
     final handle = ManagedProcessHandle(
       config: config,
       process: process,

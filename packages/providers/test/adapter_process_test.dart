@@ -55,6 +55,25 @@ void main() {
     ),
   };
 
+  // A write to an agent that stopped reading used to surface as an
+  // uncaught "Broken pipe" (it failed CI on Linux, and would crash the
+  // Host). This agent closes its input, then answers `initialize`, so the
+  // adapter's next request always hits a closed pipe.
+  test(
+    'acp: an agent that stops reading ends the turn with an error',
+    () async {
+      final exe = await script(
+        'deaf.sh',
+        'exec 0<&-\n'
+            r"""echo '{"jsonrpc":"2.0","id":1,"result":{}}'"""
+            '\nsleep 0.5\nexit 3',
+      );
+      final events = await adapters()['acp']!(exe).runTurn(request()).toList();
+      expect(events.last.kind, AgentEventKind.failed);
+      expect(events.last.errorMessage, contains('exited with code 3'));
+    },
+  );
+
   for (final MapEntry(key: name, value: make) in adapters().entries) {
     test('$name never passes paid API keys to its process', () async {
       final exe = await script('env.sh', r'/usr/bin/env > "$CF_ENV_OUT"');

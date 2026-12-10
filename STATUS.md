@@ -23,6 +23,16 @@ predates them; `flutter analyze/test/build` could not run in the sandbox.
 
 ## Done since the last commit
 
+### Broken pipe to a dead child no longer escapes (2026-12-10)
+
+- CI (Linux) failed `adapter_process_test` with an uncaught
+  `SocketException: Broken pipe`: the ACP adapter wrote to an agent that
+  had exited, and nothing listened to `stdin.done`. In the Host that error
+  could crash it. Now caught right after each start in the ACP and Claude
+  adapters, the codex usage check, terminals and runners; the agent's exit
+  is still reported as "exited with code N". New test reproduces it on
+  macOS too (fails without the fix).
+
 ### Settings → Host: "Quit and stop Host" (2026-12-10)
 
 - Asks first, stops the Host on port 7420 (`HostLauncher.stop()`, sharing

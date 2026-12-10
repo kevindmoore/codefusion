@@ -74,6 +74,10 @@ class AcpProviderAdapter implements AiProviderAdapter {
         includeParentEnvironment: false,
         runInShell: false,
       );
+      // A write to an agent that already exited fails with "broken pipe"
+      // on stdin's done future; unheard, that error escapes and can crash
+      // the Host. The exit itself is reported below.
+      unawaited(process.stdin.done.catchError((Object _) {}));
       _processes.attach(request.conversationId, process);
       if (_processes.wasCancelled(request.conversationId)) {
         throw StateError('Stopped before the agent started');

@@ -51,6 +51,9 @@ class ProviderUsageService {
       includeParentEnvironment: false,
       runInShell: false,
     );
+    // A write after codex exited fails on stdin's done future; unheard,
+    // that "broken pipe" error escapes and can crash the Host.
+    unawaited(process.stdin.done.catchError((Object _) {}));
     try {
       final result = Completer<Map<String, Object?>>();
       process.stdout

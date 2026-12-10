@@ -79,6 +79,8 @@ class TerminalManager {
     final Process process;
     try {
       process = await Process.start(
+        // stdin errors (typing into a shell that just exited) are caught
+        // once the session is set up, below.
         '/usr/bin/script',
         Platform.isMacOS
             ? ['-q', '/dev/null', '/bin/sh', '-c', startup]
@@ -115,6 +117,7 @@ class TerminalManager {
       _output.add((id, data));
     }
 
+    unawaited(process.stdin.done.catchError((Object _) {}));
     const decoder = Utf8Decoder(allowMalformed: true);
     process.stdout.transform(decoder).listen(emit);
     process.stderr.transform(decoder).listen(emit);

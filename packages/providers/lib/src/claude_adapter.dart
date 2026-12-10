@@ -199,6 +199,9 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
         includeParentEnvironment: false,
         runInShell: false,
       );
+      // A write after Claude exited fails with "broken pipe" on stdin's
+      // done future; unheard, that error escapes and can crash the Host.
+      unawaited(process.stdin.done.catchError((Object _) {}));
       _processes.attach(request.conversationId, process);
       if (_processes.wasCancelled(request.conversationId)) {
         await process.exitCode;
