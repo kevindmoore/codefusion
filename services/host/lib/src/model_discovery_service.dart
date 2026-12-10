@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:core/core.dart';
+import 'package:core/io.dart';
 import 'package:providers/providers.dart';
 
 typedef DiscoveredModel = ({String id, String label, List<String> levels});
@@ -53,8 +54,9 @@ class ModelDiscoveryService {
   }
 
   Future<List<DiscoveredModel>> _discoverCodexModels() async {
-    final home = Platform.environment['HOME'] ?? '';
-    final cacheFile = File('$home/.codex/models_cache.json');
+    final cacheFile = File(
+      PlatformEnv.current.inHome(['.codex', 'models_cache.json']),
+    );
     if (cacheFile.existsSync()) {
       try {
         final jsonMap = (jsonDecode(await cacheFile.readAsString()) as Map)
@@ -90,10 +92,9 @@ class ModelDiscoveryService {
   }
 
   Future<List<DiscoveredModel>> _discoverAgyModels() async {
-    final home = Platform.environment['HOME'] ?? '';
-    final agyBin = File('$home/.local/bin/agy').existsSync()
-        ? '$home/.local/bin/agy'
-        : 'agy';
+    final env = PlatformEnv.current;
+    final agyBin =
+        env.findExecutable(env.inHome(['.local', 'bin', 'agy'])) ?? 'agy';
     try {
       final res = await _run(agyBin, ['models']);
       if (res != null && res.exitCode == 0) {
@@ -216,10 +217,9 @@ class ModelDiscoveryService {
   }
 
   Future<List<DiscoveredModel>> _discoverLmStudioModels() async {
-    final home = Platform.environment['HOME'] ?? '';
-    final lmsBin = File('$home/.lmstudio/bin/lms').existsSync()
-        ? '$home/.lmstudio/bin/lms'
-        : 'lms';
+    final env = PlatformEnv.current;
+    final lmsBin =
+        env.findExecutable(env.inHome(['.lmstudio', 'bin', 'lms'])) ?? 'lms';
     try {
       final res = await _run(lmsBin, ['ls', '--json']);
       if (res != null && res.exitCode == 0) {

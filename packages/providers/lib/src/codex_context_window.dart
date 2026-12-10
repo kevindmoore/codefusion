@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:core/io.dart';
+
 /// The context window of a Codex model, read from Codex's own model list
 /// (`~/.codex/models_cache.json`), so it follows whatever Codex ships.
 /// `null` when the model or the file is unknown: the chip then shows the
@@ -14,7 +16,7 @@ class CodexContextWindow {
     final home =
         codexHome ??
         Platform.environment['CODEX_HOME'] ??
-        '${Platform.environment['HOME']}/.codex';
+        PlatformEnv.current.inHome(['.codex']);
     final slug = model ?? _configuredModel('$home/config.toml');
     if (slug == null) return null;
     try {

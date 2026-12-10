@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:core/core.dart';
+import 'package:core/io.dart';
 import 'package:providers/src/acp_permission_input.dart';
 import 'package:providers/src/provider_adapter.dart';
 import 'package:providers/src/provider_environment.dart';
@@ -43,13 +44,11 @@ class AcpProviderAdapter implements AiProviderAdapter {
   );
 
   @override
-  Future<bool> isAvailable() async {
-    if (executablePath.contains('/')) {
-      return File(executablePath).existsSync();
-    }
-    final res = await Process.run('which', [executablePath], runInShell: false);
-    return res.exitCode == 0;
-  }
+  Future<bool> isAvailable() async =>
+      _platform.findExecutable(executablePath) != null;
+
+  /// Finds the agent as installed (`.cmd`/`.exe` forms on Windows).
+  PlatformEnv get _platform => PlatformEnv(environment: environment);
 
   @override
   Stream<AgentEvent> runTurn(ProviderTurnRequest request) {
@@ -66,7 +65,7 @@ class AcpProviderAdapter implements AiProviderAdapter {
     Process? started;
     try {
       final process = started = await Process.start(
-        executablePath,
+        _platform.resolveExecutable(executablePath),
         arguments,
         workingDirectory: request.workingDirectory,
         // Subscription login only: never a paid API key from the Host.
@@ -316,7 +315,7 @@ class AcpProviderAdapter implements AiProviderAdapter {
     } finally {
       final process = started;
       if (process != null) {
-        process.kill(ProcessSignal.sigterm);
+        ProcessStopper.stop(process);
         _processes.detach(request.conversationId, process);
       }
     }

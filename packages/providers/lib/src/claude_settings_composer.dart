@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:core/io.dart';
+
 /// Builds the one settings document CodeFusion hands Claude Code with
 /// `--settings`, so a rule the user's settings files deny becomes a prompt in
 /// CodeFusion instead of a silent failure.
@@ -21,11 +23,12 @@ class ClaudeSettingsComposer {
   /// The user, project and local settings files, lowest precedence first,
   /// as Claude Code orders them.
   static List<File> sourceFiles(String workingDirectory, {String? home}) {
-    final userHome = home ?? Platform.environment['HOME'] ?? '';
+    final userHome = home ?? PlatformEnv.current.home;
+    final paths = PlatformEnv.current.paths;
     return [
-      File('$userHome/.claude/settings.json'),
-      File('$workingDirectory/.claude/settings.json'),
-      File('$workingDirectory/.claude/settings.local.json'),
+      File(paths.join(userHome, '.claude', 'settings.json')),
+      File(paths.join(workingDirectory, '.claude', 'settings.json')),
+      File(paths.join(workingDirectory, '.claude', 'settings.local.json')),
     ];
   }
 

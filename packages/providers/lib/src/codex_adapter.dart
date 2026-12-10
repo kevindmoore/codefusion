@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:core/core.dart';
+import 'package:core/io.dart';
 import 'package:providers/src/codex_context_window.dart';
 import 'package:providers/src/provider_adapter.dart';
 import 'package:providers/src/provider_environment.dart';
@@ -29,10 +30,11 @@ class CodexAdapter implements AiProviderAdapter {
   );
 
   @override
-  Future<bool> isAvailable() async {
-    final res = await Process.run('which', [executablePath], runInShell: false);
-    return res.exitCode == 0;
-  }
+  Future<bool> isAvailable() async =>
+      _platform.findExecutable(executablePath) != null;
+
+  /// Finds `codex` as installed (`codex.cmd` from npm on Windows).
+  PlatformEnv get _platform => PlatformEnv(environment: environment);
 
   @override
   Stream<AgentEvent> runTurn(ProviderTurnRequest request) {
@@ -66,7 +68,7 @@ class CodexAdapter implements AiProviderAdapter {
       final args = buildArgs(request);
 
       final process = await Process.start(
-        executablePath,
+        _platform.resolveExecutable(executablePath),
         args,
         workingDirectory: request.workingDirectory,
         // Subscription login only: never a paid API key from the Host.

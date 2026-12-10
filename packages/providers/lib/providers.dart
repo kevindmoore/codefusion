@@ -1,6 +1,5 @@
-import 'dart:io';
-
 import 'package:core/core.dart';
+import 'package:core/io.dart';
 import 'package:providers/src/acp_adapter.dart';
 import 'package:providers/src/claude_adapter.dart';
 import 'package:providers/src/codex_adapter.dart';
@@ -20,10 +19,9 @@ export 'src/provider_environment.dart';
 export 'src/turn_process_registry.dart';
 
 ProviderRegistry createDefaultProviderRegistry() {
-  final home = Platform.environment['HOME'] ?? '';
-  final agyPath = File('$home/.local/bin/agy').existsSync()
-      ? '$home/.local/bin/agy'
-      : 'agy';
+  final env = PlatformEnv.current;
+  final agyPath =
+      env.findExecutable(env.inHome(['.local', 'bin', 'agy'])) ?? 'agy';
   return ProviderRegistry()
     ..register(ClaudeCodeAdapter())
     ..register(CodexAdapter())

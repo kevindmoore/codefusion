@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:core/core.dart';
+import 'package:core/io.dart';
 
 abstract interface class IntelligenceAdapter {
   String get id;
@@ -40,7 +41,7 @@ class StandardContextCompiler {
 class LifeOsAdapter implements IntelligenceAdapter {
   LifeOsAdapter({String? lifeosRoot})
     : lifeosRoot =
-          lifeosRoot ?? '${Platform.environment['HOME'] ?? ''}/.claude/LIFEOS';
+          lifeosRoot ?? PlatformEnv.current.inHome(['.claude', 'LIFEOS']);
 
   final String lifeosRoot;
 

@@ -97,14 +97,28 @@ void main() {
 
   group('LoginShellEnv.plan', () {
     test('relaunches by default, with no flag', () {
-      final p = LoginShellEnv.plan(['--x'], {'PATH': '/usr/bin'});
+      final p = LoginShellEnv.plan(
+        ['--x'],
+        {'PATH': '/usr/bin'},
+        isWindows: false,
+      );
       expect(p.relaunch, isTrue);
       expect(p.args, ['--x']);
     });
 
     test('the old --login-path flag is still accepted and removed', () {
-      final p = LoginShellEnv.plan(['--login-path', '--x'], {});
+      final p = LoginShellEnv.plan(
+        ['--login-path', '--x'],
+        {},
+        isWindows: false,
+      );
       expect(p.relaunch, isTrue);
+      expect(p.args, ['--x']);
+    });
+
+    test('never on Windows, which has no login shell', () {
+      final p = LoginShellEnv.plan(['--x'], {}, isWindows: true);
+      expect(p.relaunch, isFalse);
       expect(p.args, ['--x']);
     });
 

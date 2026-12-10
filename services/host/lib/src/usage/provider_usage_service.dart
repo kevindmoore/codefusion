@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:codefusion_host/src/usage/claude_limits_store.dart';
 import 'package:codefusion_host/src/usage/provider_usage_parsers.dart';
 import 'package:core/core.dart';
+import 'package:core/io.dart';
 import 'package:providers/providers.dart';
 
 /// Reads every provider's account limits for the usage pop-up:
@@ -25,10 +26,8 @@ class ProviderUsageService {
   final Duration timeout;
 
   static String _defaultAgy() {
-    final home = Platform.environment['HOME'] ?? '';
-    return File('$home/.local/bin/agy').existsSync()
-        ? '$home/.local/bin/agy'
-        : 'agy';
+    final env = PlatformEnv.current;
+    return env.findExecutable(env.inHome(['.local', 'bin', 'agy'])) ?? 'agy';
   }
 
   /// All three at once; one failing never hides the others.

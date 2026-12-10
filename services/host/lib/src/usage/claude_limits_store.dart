@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:core/core.dart';
+import 'package:core/io.dart';
 
 /// Keeps the last 5-hour and weekly limits Claude Code reported, so the
 /// usage pop-up can show them between turns and after a Host restart.
@@ -11,8 +12,7 @@ class ClaudeLimitsStore {
     : file =
           file ??
           File(
-            '${Platform.environment['HOME'] ?? '.'}/.codefusion/'
-            'claude_limits.json',
+            PlatformEnv.current.inHome(['.codefusion', 'claude_limits.json']),
           );
 
   final File file;

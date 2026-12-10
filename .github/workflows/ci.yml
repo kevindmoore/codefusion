@@ -45,6 +45,40 @@ jobs:
             dart test
           fi
 
+  # Windows support is in progress (docs/WINDOWS_PLAN.md): this shows what
+  # still fails there without blocking a merge.
+  dart-packages-windows:
+    runs-on: windows-latest
+    continue-on-error: true
+    strategy:
+      matrix:
+        package:
+          - packages/core
+          - packages/providers
+          - packages/connectivity
+          - services/host
+      fail-fast: false
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: '3.14.0'
+      - name: Install dependencies
+        working-directory: ${{ matrix.package }}
+        run: dart pub get
+      - name: Analyze
+        working-directory: ${{ matrix.package }}
+        run: dart analyze
+      - name: Test
+        working-directory: ${{ matrix.package }}
+        run: |
+          if [ -d test ]; then
+            dart test
+          fi
+
   flutter-apps:
     runs-on: ubuntu-latest
     steps:

@@ -1,11 +1,11 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:codefusion_host/src/permission_broker.dart';
 import 'package:codefusion_host/src/permissions/permission_rule_matcher.dart';
 import 'package:codefusion_host/src/permissions/permission_store.dart';
 import 'package:codefusion_host/src/permissions/permission_suggester.dart';
 import 'package:core/core.dart';
+import 'package:core/io.dart';
 import 'package:providers/providers.dart';
 
 /// Shows the user a permission prompt and waits for the answer.
@@ -35,7 +35,8 @@ class HostPermissionHandler {
     required PermissionAsk ask,
   }) async {
     final input = _parseInput(description);
-    final home = Platform.environment['HOME'];
+    final userHome = PlatformEnv.current.home;
+    final home = userHome.isEmpty ? null : userHome;
     final saved = await store.rulesFor(projectId);
     final protected = await store.protectedRules();
     // Protected rules are refused for every provider, not only for Claude

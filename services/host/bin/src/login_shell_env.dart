@@ -33,15 +33,22 @@ class LoginShellEnv {
   static const sourceVar = 'CODEFUSION_PATH_SOURCE';
 
   /// Whether to relaunch, and the arguments without this class's flags.
+  ///
+  /// Never on Windows: every program there gets the user's full `PATH`
+  /// from the registry, and there is no login shell to ask.
   static ({bool relaunch, List<String> args}) plan(
     List<String> args,
-    Map<String, String> env,
-  ) {
+    Map<String, String> env, {
+    bool? isWindows,
+  }) {
     final rest = [
       for (final a in args)
         if (a != flag && a != optOutFlag) a,
     ];
-    final relaunch = !args.contains(optOutFlag) && env[resolvedVar] != '1';
+    final relaunch =
+        !(isWindows ?? Platform.isWindows) &&
+        !args.contains(optOutFlag) &&
+        env[resolvedVar] != '1';
     return (relaunch: relaunch, args: rest);
   }
 
@@ -51,6 +58,7 @@ class LoginShellEnv {
       'login-shell' => 'from the login shell',
       'fallback' => 'login shell unavailable; current PATH plus common folders',
       _ when env[resolvedVar] == '1' => 'resolved by the app that started it',
+      _ when Platform.isWindows => 'the Windows user PATH',
       _ => 'inherited unchanged ($optOutFlag)',
     };
     return 'tool PATH ($source): ${env['PATH'] ?? ''}';

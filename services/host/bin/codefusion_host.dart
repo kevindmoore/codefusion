@@ -7,6 +7,7 @@ import 'package:codefusion_host/src/host_service.dart';
 import 'package:codefusion_host/src/permissions/permission_store.dart';
 import 'package:codefusion_host/src/routing/host_routing_handler.dart';
 import 'package:codefusion_host/src/routing/router_config_store.dart';
+import 'package:core/io.dart';
 import 'package:drift/native.dart';
 import 'package:persistence/persistence.dart';
 
@@ -17,15 +18,14 @@ Future<void> main(List<String> args) async {
   // script) may have given it a minimal PATH: run again with the login
   // shell's PATH so provider CLIs, git and flutter are found.
   await LoginShellEnv.relaunchIfNeeded(args);
-  final home = Platform.environment['HOME'] ?? '.';
   // CODEFUSION_DATA_DIR lets a second (test) Host keep its own database
   // while still running the provider CLIs as this user.
-  final dataDir = Directory(
-    Platform.environment['CODEFUSION_DATA_DIR'] ?? '$home/.codefusion',
-  );
+  final platform = PlatformEnv.current;
+  final dataDir = Directory(platform.dataDir);
   if (!dataDir.existsSync()) dataDir.createSync(recursive: true);
   final logPath =
-      Platform.environment['CODEFUSION_HOST_LOG'] ?? '${dataDir.path}/host.log';
+      Platform.environment['CODEFUSION_HOST_LOG'] ??
+      platform.paths.join(dataDir.path, 'host.log');
   final log = HostLog(logPath)..rotateIfLarge();
 
   // An error nothing else caught is written to the log instead of only to a

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:core/io.dart';
+
 /// Tracks the provider process running each conversation's turn, so a Stop
 /// always stops it: also when it arrives before the process has started,
 /// and so the adapter can tell a user's Stop from a crash.
@@ -14,9 +16,7 @@ class TurnProcessRegistry {
   /// was starting, it is killed at once.
   void attach(String conversationId, Process process) {
     _running[conversationId] = process;
-    if (_cancelled.contains(conversationId)) {
-      process.kill(ProcessSignal.sigterm);
-    }
+    if (_cancelled.contains(conversationId)) ProcessStopper.stop(process);
   }
 
   /// The running process, if any.
@@ -36,6 +36,9 @@ class TurnProcessRegistry {
   /// Stops the turn: kills its process, or marks it so [attach] does.
   void cancel(String conversationId) {
     _cancelled.add(conversationId);
-    _running.remove(conversationId)?.kill(ProcessSignal.sigterm);
+    final process = _running.remove(conversationId);
+    // On Windows this also ends what the agent started (its shell
+    // commands), which outlive it there otherwise.
+    if (process != null) ProcessStopper.stop(process);
   }
 }

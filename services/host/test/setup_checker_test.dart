@@ -17,6 +17,7 @@ ToolLocator _locator(
   environment: {'HOME': '/Users/me', 'PATH': path},
   loginShellPath: () async => loginPath,
   isExecutable: files.contains,
+  isWindows: false,
 );
 
 void main() {
@@ -46,6 +47,33 @@ void main() {
       expect(await locator.find('git'), '/custom/bin/git');
       final dirs = await locator.searchDirs();
       expect(dirs.where((d) => d == '/usr/bin'), hasLength(1));
+    });
+
+    test('on Windows finds npm .cmd shims and ignores Git Bash HOME', () async {
+      final locator = ToolLocator(
+        environment: {
+          'HOME': '/c/Users/me',
+          'USERPROFILE': r'C:\Users\me',
+          'APPDATA': r'C:\Users\me\AppData\Roaming',
+          'PATH': r'C:\Windows\system32;C:\Program Files\Git\cmd',
+          'PATHEXT': '.COM;.EXE;.BAT;.CMD',
+        },
+        isExecutable: {
+          r'C:\Users\me\AppData\Roaming\npm\claude.cmd',
+          r'C:\Program Files\Git\cmd\git.exe',
+          r'C:\Users\me\.local\bin\agy.exe',
+        }.contains,
+        isWindows: true,
+      );
+      expect(
+        await locator.find('claude'),
+        r'C:\Users\me\AppData\Roaming\npm\claude.cmd',
+      );
+      expect(await locator.find('git'), r'C:\Program Files\Git\cmd\git.exe');
+      expect(await locator.find('agy'), r'C:\Users\me\.local\bin\agy.exe');
+      final dirs = await locator.searchDirs();
+      expect(dirs.where((d) => d == r'C:\Program Files\Git\cmd'), hasLength(1));
+      expect(dirs.any((d) => d.startsWith('/c/')), isFalse);
     });
 
     test('finds git on this machine', () async {

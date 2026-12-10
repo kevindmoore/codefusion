@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:core/core.dart';
+import 'package:core/io.dart';
 import 'package:providers/src/claude_input_lifetime.dart';
 import 'package:providers/src/claude_settings_composer.dart';
 import 'package:providers/src/claude_stream_parser.dart';
@@ -26,11 +27,15 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
   final Duration inputIdleTimeout;
   final _processes = TurnProcessRegistry();
 
+  /// The native installer's copy (`~/.local/bin/claude`, `claude.exe` on
+  /// Windows) when it exists, else `claude` from `PATH`.
   static String _resolveDefaultExecutable() {
-    final home = Platform.environment['HOME'] ?? '';
-    final local = '$home/.local/bin/claude';
-    return File(local).existsSync() ? local : 'claude';
+    final env = PlatformEnv.current;
+    return env.findExecutable(env.inHome(['.local', 'bin', 'claude'])) ??
+        'claude';
   }
+
+  PlatformEnv get _platform => PlatformEnv(environment: environment);
 
   @override
   ProviderCapabilities get capabilities => const ProviderCapabilities(
@@ -44,13 +49,8 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
   );
 
   @override
-  Future<bool> isAvailable() async {
-    if (executablePath.contains('/')) {
-      return File(executablePath).existsSync();
-    }
-    final res = await Process.run('which', [executablePath], runInShell: false);
-    return res.exitCode == 0;
-  }
+  Future<bool> isAvailable() async =>
+      _platform.findExecutable(executablePath) != null;
 
   @override
   Stream<AgentEvent> runTurn(ProviderTurnRequest request) {
@@ -192,7 +192,7 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
 
       // Preserve subscription OAuth; do not silently switch to paid API keys.
       final process = await Process.start(
-        executablePath,
+        _platform.resolveExecutable(executablePath),
         args,
         workingDirectory: request.workingDirectory,
         environment: ProviderEnvironment.forChild(environment),

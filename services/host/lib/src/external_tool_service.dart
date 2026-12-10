@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:core/io.dart';
 import 'package:path/path.dart' as p;
 
 class ExternalToolService {
@@ -22,9 +23,14 @@ class ExternalToolService {
   }
 
   static String? resolveIntelliJPath() {
-    final home = Platform.environment['HOME'] ?? '';
-    final toolbox =
-        '$home/Library/Application Support/JetBrains/Toolbox/scripts/idea';
+    final toolbox = PlatformEnv.current.inHome([
+      'Library',
+      'Application Support',
+      'JetBrains',
+      'Toolbox',
+      'scripts',
+      'idea',
+    ]);
     if (File(toolbox).existsSync()) return toolbox;
     return null;
   }

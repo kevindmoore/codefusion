@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:codefusion_host/src/host_log.dart';
+import 'package:core/io.dart';
 
 /// Runs Cloudflare's free quick tunnel (`cloudflared`) so a phone away from
 /// home can reach this Host's phone listener without a VPS, a domain or an
@@ -58,17 +59,18 @@ class TunnelConnector {
   /// The first `cloudflared` found on the PATH or in the usual install
   /// folders. A Host started from an app may not inherit the shell's PATH.
   static Future<String?> findExecutable() async {
-    final dirs = [
-      ...(Platform.environment['PATH'] ?? '').split(':'),
-      '/opt/homebrew/bin',
-      '/usr/local/bin',
-    ];
-    for (final dir in dirs) {
-      if (dir.isEmpty) continue;
-      final file = File('$dir/cloudflared');
-      if (file.existsSync()) return file.path;
-    }
-    return null;
+    final env = PlatformEnv.current;
+    return env.findExecutable(
+      'cloudflared',
+      extraDirs: env.isWindows
+          ? [
+              env.paths.join(
+                env.env['ProgramFiles(x86)'] ?? r'C:\Program Files (x86)',
+                'cloudflared',
+              ),
+            ]
+          : const ['/opt/homebrew/bin', '/usr/local/bin'],
+    );
   }
 
   void start() {

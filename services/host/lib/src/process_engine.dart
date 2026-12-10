@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:codefusion_host/src/runners/flutter_machine_session.dart';
 import 'package:core/core.dart';
+import 'package:core/io.dart';
 
 /// What a runner action did, with a line for the log when there is one.
 typedef RunnerActionResult = ({bool ok, String? message});
@@ -80,6 +81,11 @@ class ManagedProcessHandle {
   /// because non-TTY `flutter run` processes ignore piped stdin shortcuts.
   bool sendFlutterSignal(ProcessSignal signal, String stdinFallback) {
     if (status != ProcessStatus.running) return false;
+    // Windows has no SIGUSR1/2 (sending one throws): only the keystroke.
+    if (Platform.isWindows) {
+      writeStdin(stdinFallback);
+      return true;
+    }
     var signaled = false;
     if (pidFilePath != null) {
       try {
@@ -124,7 +130,7 @@ class ManagedProcessHandle {
         if (status == ProcessStatus.running) {
           status = ProcessStatus.timedOut;
           _onStatus(status);
-          _process.kill(ProcessSignal.sigterm);
+          ProcessStopper.stop(_process);
         }
       });
     }
@@ -134,10 +140,8 @@ class ManagedProcessHandle {
       // The exit can be seen before the last output lines are read; wait
       // for both pipes so "completed" comes after all of the output. A
       // child that keeps a pipe open must not hold the status up for long.
-      await Future.wait([
-        outDone.future,
-        errDone.future,
-      ]).timeout(const Duration(seconds: 2), onTimeout: () => const []);
+      await Future.wait([outDone.future, errDone.future])
+          .timeout(const Duration(seconds: 2), onTimeout: () => const []);
       flutter?.close();
       if (pidFilePath != null) {
         try {
@@ -184,11 +188,11 @@ class ManagedProcessHandle {
     if (status != ProcessStatus.running) return;
     status = ProcessStatus.cancelled;
     _onStatus(status);
-    _process.kill(ProcessSignal.sigterm);
+    ProcessStopper.stop(_process);
     await _done.future.timeout(
       stopGrace(config.moduleId),
       onTimeout: () {
-        _process.kill(ProcessSignal.sigkill);
+        ProcessStopper.stop(_process, force: true);
         return -1;
       },
     );

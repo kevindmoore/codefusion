@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:codefusion_host/src/git_engine.dart';
+import 'package:core/io.dart';
 import 'package:path/path.dart' as p;
 import 'package:persistence/persistence.dart';
 
@@ -67,9 +68,9 @@ class HostPathPolicy {
   static String requireProjectRoot(String path) {
     final absolute = _absolute(path, null);
     final canonical = canonicalize(absolute);
-    final home = Platform.environment['HOME'];
+    final home = PlatformEnv.current.home;
     if (canonical == p.rootPrefix(canonical) ||
-        (home != null && home.isNotEmpty && canonical == canonicalize(home))) {
+        (home.isNotEmpty && canonical == canonicalize(home))) {
       throw ArgumentError.value(
         path,
         'rootPath',
