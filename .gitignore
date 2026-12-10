@@ -53,3 +53,4 @@ app.*.map.json
 # Phase 0 cloned research repositories
 research/
 .env
+env/
