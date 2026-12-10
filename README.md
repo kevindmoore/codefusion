@@ -8,6 +8,8 @@ from anywhere.
 
 It is written entirely in Dart and Flutter.
 
+![The CodeFusion workspace: projects, a conversation with Claude, and the files it changed](docs/images/workspace.png)
+
 ## What you can do with it
 
 - **Talk to several AI coding tools in one place.** Each project has its own
@@ -17,6 +19,9 @@ It is written entirely in Dart and Flutter.
   Viewer shows each change side by side, and "Review Changes" on a reply shows
   only the files that turn touched. Stage, comment and commit from the same
   panel.
+
+  ![The Diff Viewer showing one of the files a turn changed](docs/images/diff.png)
+
 - **Stay in control.** Permission prompts let you allow once, or always allow
   or deny a kind of command. Nothing runs without a rule or your say-so.
 - **Run your app.** Start, stop and restart it from the App Runner panel and
