@@ -10,7 +10,9 @@ import 'package:codefusion/features/settings/host_settings_section.dart';
 import 'package:codefusion/features/settings/permission_rules_dialog.dart';
 import 'package:codefusion/features/settings/router_settings_dialog.dart';
 import 'package:codefusion/features/settings/setup_dialog.dart';
+import 'package:codefusion/features/settings/update_setting.dart';
 import 'package:codefusion/services/host_launcher.dart';
+import 'package:codefusion/services/update_checker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
@@ -147,6 +149,9 @@ class _SettingsPanelState extends State<SettingsPanel> {
               const Divider(),
               const SizedBox(height: 8),
               HostSettingsSection(store: widget.store, launcher: _launcher!),
+              // The packaged Mac app: the one that has releases to update to.
+              if (getIt.isRegistered<UpdateChecker>())
+                UpdateSetting(checker: getIt<UpdateChecker>()),
             ],
             const SizedBox(height: 12),
             const Divider(),

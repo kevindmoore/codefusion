@@ -51,6 +51,22 @@ AI processes, so work continues and your phone can still connect.
 More detail is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The
 engineering rules for contributors are in [`AGENTS.md`](AGENTS.md).
 
+## Download
+
+Get the latest **CodeFusion-x.y.z.dmg** from the
+[Releases page](https://github.com/kevindmoore/codefusion/releases), open
+it and drag CodeFusion to Applications. It is signed and notarized, so it
+opens without warnings.
+
+- Needs a Mac with **Apple silicon** (M1 or later) and **macOS 12** or later.
+- You still need **git** and at least one AI tool (see below). On first
+  launch the setup screen shows what it found.
+- The app tells you when a newer version is published: a green download
+  button in the toolbar, and **Settings → Updates**. It opens the release
+  page; it never installs anything by itself.
+
+To build it yourself instead, read on.
+
 ## Setting up
 
 ### You need

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:codefusion/app/app.dart';
 import 'package:codefusion/app/di.dart';
@@ -11,6 +12,8 @@ import 'package:codefusion/services/native_splash.dart';
 import 'package:codefusion/services/network_watcher.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:codefusion/services/notification_service.dart';
+import 'package:codefusion/services/update_checker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
 
@@ -25,6 +28,7 @@ Future<void> main() async {
   );
   _startBundledHost();
   _watchNetwork();
+  _checkForUpdate();
   unawaited(getIt<NotificationService>().init());
   await getIt<MacosBookmarkService>().restoreAllBookmarks();
   runApp(const App());
@@ -42,6 +46,13 @@ void _watchNetwork() {
       aliveTimeout: const Duration(seconds: 3),
     ),
   ).start();
+}
+
+/// Mac release builds: look for a newer published release once at launch.
+/// The app bar shows a button when there is one. Debug runs skip it.
+void _checkForUpdate() {
+  if (!kReleaseMode || kIsWeb || !Platform.isMacOS) return;
+  unawaited(getIt<UpdateChecker>().check());
 }
 
 /// macOS app with a bundled Host: start it unless one already answers (the

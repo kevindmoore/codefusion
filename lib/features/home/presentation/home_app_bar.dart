@@ -3,9 +3,11 @@ import 'package:codefusion/app/di.dart';
 import 'package:codefusion/features/home/presentation/brand_title.dart';
 import 'package:codefusion/features/home/presentation/compact_app_bar_title.dart';
 import 'package:codefusion/features/home/presentation/host_offline_chip.dart';
+import 'package:codefusion/features/home/presentation/update_available_button.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/settings/host_connection_dialog.dart';
 import 'package:codefusion/services/host_launcher.dart';
+import 'package:codefusion/services/update_checker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
 
@@ -29,6 +31,8 @@ PreferredSizeWidget buildHomeAppBar({
         ? CompactAppBarTitle(store: store, activePanelId: compactPanelId)
         : const BrandTitle(),
     actions: [
+      if (!isCompact && getIt.isRegistered<UpdateChecker>())
+        UpdateAvailableButton(checker: getIt<UpdateChecker>()),
       if (!isCompact) ...[
         // A search glass, not a terminal icon: this finds commands.
         IconButton(

@@ -23,6 +23,25 @@ predates them; `flutter analyze/test/build` could not run in the sandbox.
 
 ## Done since the last commit
 
+### Mac release packaging (2026-12-10, see `docs/PACKAGING.md`)
+
+- `tool/release_mac.sh`: build → check the Developer ID signature and
+  the bundled Host → DMG → sign → notarize → staple → Gatekeeper, plus the
+  checksum, a filled-in Homebrew cask and release notes in `build/release/`.
+  It never publishes; `--draft` uploads a draft only you can see.
+- Release config now signs with Developer ID (manual, hardened runtime,
+  `--timestamp`). Debug unchanged.
+- Update check: `UpdateChecker` asks GitHub for the latest *published*
+  release at launch (Mac release builds) and in Settings → Updates; a
+  toolbar button opens the release page. 4 tests.
+- `packaging/homebrew/codefusion.rb` cask template; README "Download"
+  section.
+- Verified: `--skip-notarize` run built, signed (Developer ID, timestamp,
+  runtime) and made a 33 MB DMG; Gatekeeper said "Unnotarized Developer
+  ID", as expected without notarizing. Notarization itself not run yet:
+  needs `xcrun notarytool store-credentials codefusion-notary` first.
+- Apple silicon only: the Host can't be cross-built for Intel.
+
 ### Launch screen without the icon's tile edges (2026-12-09)
 The splash used `app_icon.png`, an opaque rounded tile with light corners,
 so its edges showed on the dark launch screen (and Android 12 cut it to a

@@ -4,8 +4,10 @@ import 'package:codefusion/services/host_launcher.dart';
 import 'package:codefusion/services/macos_bookmark_service.dart';
 import 'package:codefusion/services/notification_service.dart';
 import 'package:codefusion/services/tunnel_rediscovery.dart';
+import 'package:codefusion/services/update_checker.dart';
 import 'package:get_it/get_it.dart';
 import 'package:host_client/host_client.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:signals/signals_flutter.dart';
 
 final getIt = GetIt.instance;
@@ -25,6 +27,13 @@ void configureDependencies({
   }
   if (!getIt.isRegistered<NotificationService>()) {
     getIt.registerLazySingleton<NotificationService>(NotificationService.new);
+  }
+  if (!getIt.isRegistered<UpdateChecker>()) {
+    getIt.registerLazySingleton<UpdateChecker>(
+      () => UpdateChecker(
+        currentVersion: () async => (await PackageInfo.fromPlatform()).version,
+      ),
+    );
   }
   if (getIt.isRegistered<HostClient>()) return;
   final uri = hostUri ?? Uri.parse('ws://127.0.0.1:7420');
