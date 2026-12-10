@@ -32,6 +32,9 @@ sources, pubspecs or the Dart version change; the build is cached in
     (macOS 13 and later), and the item runs the Host with `--login-path` so
     it resolves the login-shell `PATH` itself.
   - *Restart Host*.
+  - *Quit and stop Host*: asks first, stops whichever Host owns port 7420,
+    then quits the app (the app is no use without a Host). If the Host
+    won't stop, the app stays open and says why.
 - **When the Host is unreachable**, the app bar shows "CodeFusion Host isn't
   running" with a Start button.
 - Only one Host can own port 7420. A second one exits with code 2.
@@ -58,7 +61,9 @@ the script**; the owner presses Publish on GitHub.
 
 The Release configuration signs with **Developer ID Application** (manual
 signing, hardened runtime, secure timestamp). Debug still uses Apple
-Development.
+Development. Release also sets `CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO`:
+otherwise Xcode adds `com.apple.security.get-task-allow` and Apple rejects
+the notarization (seen on 2026-12-10, submission `563b3a68…`).
 
 ### One-time setup
 

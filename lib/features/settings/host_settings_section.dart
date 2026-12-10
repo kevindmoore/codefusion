@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show AppExitType;
 
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/services/host_launch_state.dart';
@@ -16,10 +17,14 @@ class HostSettingsSection extends StatefulWidget {
     super.key,
     required this.store,
     required this.launcher,
+    this.quitApp,
   });
 
   final WorkspaceStore store;
   final HostLauncher launcher;
+
+  /// Quits the app after "Quit and stop Host"; tests replace it.
+  final Future<void> Function()? quitApp;
 
   @override
   State<HostSettingsSection> createState() => _HostSettingsSectionState();
@@ -29,6 +34,7 @@ class _HostSettingsSectionState extends State<HostSettingsSection> {
   String _loginStatus = HostServiceChannel.unsupported;
   bool _loginBusy = false;
   bool _restarting = false;
+  bool _stopping = false;
 
   HostServiceChannel get _native => widget.launcher.native;
 
@@ -69,6 +75,44 @@ class _HostSettingsSectionState extends State<HostSettingsSection> {
     );
   }
 
+  /// Stops the Host and then quits: without a Host the app can do nothing.
+  Future<void> _quitAndStop() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Quit and stop the Host?'),
+        content: const Text(
+          'Running agent turns stop, and your phone can\'t reach this Mac '
+          'until you open CodeFusion again.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('confirm-quit-stop-host'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Quit and Stop'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _stopping = true);
+    final stopped = await widget.launcher.stop();
+    if (!mounted) return;
+    if (!stopped) {
+      setState(() => _stopping = false);
+      _snack(widget.launcher.lastError.value ?? "The Host didn't stop.");
+      return;
+    }
+    final quit =
+        widget.quitApp ??
+        () => ServicesBinding.instance.exitApplication(AppExitType.required);
+    await quit();
+  }
+
   void _snack(String text) =>
       ScaffoldMessenger.maybeOf(context)
           ?.showSnackBar(SnackBar(content: Text(text)));
@@ -88,6 +132,7 @@ class _HostSettingsSectionState extends State<HostSettingsSection> {
         final state = widget.launcher.state.value;
         final busy =
             _restarting ||
+            _stopping ||
             state == HostLaunchState.checking ||
             state == HostLaunchState.starting;
         return Column(
@@ -149,6 +194,22 @@ class _HostSettingsSectionState extends State<HostSettingsSection> {
               trailing: OutlinedButton(
                 onPressed: busy ? null : () => unawaited(_restart()),
                 child: Text(busy ? 'Working…' : 'Restart'),
+              ),
+            ),
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.power_settings_new, size: 18),
+              title: const Text('Quit and stop Host', style: title),
+              subtitle: const Text(
+                'Stops the Host (and any running turns), then quits '
+                'CodeFusion. Opening the app starts it again.',
+                style: small,
+              ),
+              trailing: OutlinedButton(
+                key: const ValueKey('quit-stop-host'),
+                onPressed: busy ? null : () => unawaited(_quitAndStop()),
+                child: Text(_stopping ? 'Stopping…' : 'Quit and Stop'),
               ),
             ),
           ],

@@ -179,15 +179,7 @@ class HostLauncher {
     _busy = done.future;
     try {
       state.value = HostLaunchState.checking;
-      // A pid this app started long ago may now be another program.
-      final ours = await _startedHostPid();
-      final pids = {...await _listeningPids(port), ?ours};
-      for (final pid in pids) {
-        _terminate(pid);
-      }
-      startedPid = null;
-      await _syncStopOnQuit();
-      if (!await _waitStopped(pids)) {
+      if (!await _stopAll()) {
         lastError.value =
             'The old Host did not stop: port $port is still in use.';
         state.value = HostLaunchState.failed;
@@ -205,6 +197,46 @@ class HostLauncher {
     } finally {
       _busy = null;
     }
+  }
+
+  /// Stops whichever Host listens on [port] (the bundled one or a dev
+  /// Host), for "Quit and stop Host". `false` when the port is still taken
+  /// afterwards.
+  Future<bool> stop() async {
+    if (!isAvailable) return false;
+    await _busy?.catchError((_) => false);
+    final done = Completer<bool>();
+    _busy = done.future;
+    try {
+      final ok = await _stopAll();
+      if (ok) {
+        state.value = HostLaunchState.stopped;
+      } else {
+        lastError.value = 'The Host did not stop: port $port is still in use.';
+      }
+      done.complete(ok);
+      return ok;
+    } catch (e) {
+      lastError.value = '$e';
+      done.complete(false);
+      return false;
+    } finally {
+      _busy = null;
+    }
+  }
+
+  /// Asks every Host on [port], and the one this app started, to stop,
+  /// and waits for them (killing what ignores the request).
+  Future<bool> _stopAll() async {
+    // A pid this app started long ago may now be another program.
+    final ours = await _startedHostPid();
+    final pids = {...await _listeningPids(port), ?ours};
+    for (final pid in pids) {
+      _terminate(pid);
+    }
+    startedPid = null;
+    await _syncStopOnQuit();
+    return _waitStopped(pids);
   }
 
   /// Saves "keep running after quit"; off makes the app stop the Host it

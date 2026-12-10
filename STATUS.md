@@ -23,6 +23,12 @@ predates them; `flutter analyze/test/build` could not run in the sandbox.
 
 ## Done since the last commit
 
+### Settings → Host: "Quit and stop Host" (2026-12-10)
+
+- Asks first, stops the Host on port 7420 (`HostLauncher.stop()`, sharing
+  Restart's stop-and-wait code), then quits the app. A Host that won't
+  stop keeps the app open with the reason. 3 launcher + 3 widget tests.
+
 ### Mac release packaging (2026-12-10, see `docs/PACKAGING.md`)
 
 - `tool/release_mac.sh`: build → check the Developer ID signature and

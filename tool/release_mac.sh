@@ -71,6 +71,10 @@ codesign --verify --deep --strict --verbose=2 "$APP"
 SIGN_INFO="$(codesign -dv --verbose=2 "$APP" 2>&1)"
 [[ "$SIGN_INFO" == *"Authority=Developer ID Application"* ]] ||
   fail "the app is not signed with Developer ID (check the Release signing in Xcode)"
+# Notarization refuses the debugger entitlement Xcode can inject.
+ENTITLEMENTS="$(codesign -d --entitlements - --xml "$APP" 2>/dev/null || true)"
+[[ "$ENTITLEMENTS" != *"get-task-allow"* ]] ||
+  fail "the app has the get-task-allow entitlement; Release needs CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO"
 HOST_BIN="$APP/Contents/Helpers/CodeFusionHost/bin/codefusion_host"
 [[ -x "$HOST_BIN" ]] || fail "the bundled Host is missing from the app"
 codesign --verify --strict "$HOST_BIN"
@@ -88,7 +92,17 @@ codesign --force --timestamp --sign "$IDENTITY" "$DMG"
 
 if (( NOTARIZE )); then
   step "Notarizing (usually a few minutes)"
-  xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+  # notarytool exits 0 even when Apple rejects the file, so read the status.
+  RESULT="$(xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" \
+    --wait --output-format json)"
+  echo "$RESULT"
+  SUB_ID="$(sed -n 's/.*"id" *: *"\([^"]*\)".*/\1/p' <<< "$RESULT" | head -1)"
+  STATUS="$(sed -n 's/.*"status" *: *"\([^"]*\)".*/\1/p' <<< "$RESULT" | head -1)"
+  if [[ "$STATUS" != "Accepted" ]]; then
+    echo "\nApple's notarization log:"
+    xcrun notarytool log "$SUB_ID" --keychain-profile "$NOTARY_PROFILE" || true
+    fail "notarization status: ${STATUS:-unknown} (submission $SUB_ID)"
+  fi
   xcrun stapler staple "$DMG"
   step "Asking Gatekeeper"
   spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"

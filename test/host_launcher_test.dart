@@ -141,6 +141,35 @@ void main() {
     environment: {'HOME': home.path},
   );
 
+  group('stop', () {
+    test('stops the Host on the port and starts nothing', () async {
+      sim.procs[100] = _Proc(_hostExe, listens: true);
+      final l = launcher();
+
+      expect(await l.stop(), isTrue);
+
+      expect(sim.terminated, [100]);
+      expect(sim.procs, isEmpty);
+      expect(sim.started, isEmpty);
+      expect(l.startedPid, isNull);
+      expect(l.state.value, HostLaunchState.stopped);
+    });
+
+    test('kills a Host that ignores SIGTERM', () async {
+      sim.procs[100] = _Proc(_hostExe, listens: true)..ignoresTerm = true;
+      final l = launcher();
+      expect(await l.stop(), isTrue);
+      expect(sim.killed, [100]);
+    });
+
+    test('reports failure when the port never frees', () async {
+      sim.portOverride = true;
+      final l = launcher();
+      expect(await l.stop(), isFalse);
+      expect(l.lastError.value, contains('still in use'));
+    });
+  });
+
   group('restart', () {
     test('waits for the old Host to exit and free the port before '
         'starting', () async {
