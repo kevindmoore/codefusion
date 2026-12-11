@@ -515,8 +515,28 @@ class GitEngine {
     final out = (res.stdout as String).trim();
     final err = (res.stderr as String).trim();
     if (res.exitCode != 0) {
-      throw StateError('git push failed: ${err.isNotEmpty ? err : out}');
+      final message = err.isNotEmpty ? err : out;
+      throw StateError(
+        'git push failed: $message'
+        '${isSignInFailure(message) ? '\n$signInHint' : ''}',
+      );
     }
     return out.isNotEmpty ? out : err;
   }
+
+  /// Whether git's [message] means the remote refused who it was signed in
+  /// as, or git had no sign-in to offer.
+  static bool isSignInFailure(String message) {
+    final m = message.toLowerCase();
+    return m.contains('invalid username or token') ||
+        m.contains('authentication failed') ||
+        m.contains('could not read username') ||
+        m.contains('could not read password');
+  }
+
+  /// The Host runs git without a terminal, so git can't ask for a sign-in.
+  static const signInHint =
+      'Git has no working sign-in for this remote. Push once from a '
+      'terminal (git push) and sign in when asked; git saves the sign-in, '
+      'and pushing from here works after that.';
 }
