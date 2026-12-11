@@ -319,6 +319,62 @@ class GitEngine {
     );
   }
 
+  /// The local branches, most recently committed first. [dir] is the
+  /// worktree asked about: its branch is the current one.
+  Future<List<GitBranchInfo>> listBranches(String dir) async {
+    final res = await _git(dir, [
+      'for-each-ref',
+      '--sort=-committerdate',
+      '--format=%(refname:short)%00%(HEAD)%00%(worktreepath)%00'
+          '%(committerdate:relative)',
+      'refs/heads',
+    ]);
+    if (res.exitCode != 0) {
+      throw StateError('git for-each-ref failed: ${res.stderr}');
+    }
+    return [
+      for (final line in (res.stdout as String).split('\n'))
+        if (line.split('\x00') case [
+          final name,
+          final head,
+          final worktree,
+          final date,
+        ])
+          GitBranchInfo(
+            name: name,
+            isCurrent: head == '*',
+            worktreePath: worktree.isEmpty ? null : worktree,
+            lastCommit: date,
+          ),
+    ];
+  }
+
+  /// Makes [name] from [dir]'s current commit and switches [dir] to it.
+  /// Uncommitted changes come along to the new branch.
+  Future<void> createBranch(String dir, String name) async {
+    final res = await _git(dir, ['switch', '-c', name]);
+    if (res.exitCode != 0) {
+      throw StateError(_gitError('Could not create $name', res));
+    }
+  }
+
+  /// Switches [dir] to the existing branch [name]. Git refuses, leaving
+  /// everything as it was, when uncommitted changes would be overwritten
+  /// or another worktree has the branch.
+  Future<void> switchBranch(String dir, String name) async {
+    final res = await _git(dir, ['switch', name]);
+    if (res.exitCode != 0) {
+      throw StateError(_gitError('Could not switch to $name', res));
+    }
+  }
+
+  static String _gitError(String what, ProcessResult res) {
+    final err = (res.stderr as String).trim();
+    final out = (res.stdout as String).trim();
+    final detail = err.isNotEmpty ? err : out;
+    return detail.isEmpty ? what : '$what: $detail';
+  }
+
   Future<void> removeWorktree({
     required String repoDir,
     required String worktreePath,

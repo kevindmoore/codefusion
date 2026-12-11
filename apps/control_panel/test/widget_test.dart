@@ -261,4 +261,50 @@ SINGLE='value'
     await server.close(force: true);
     expect(await DartControlRunner.checkHostHealth(port), isFalse);
   });
+
+  test('the app pattern matches every CodeFusion build but not Control', () {
+    final re = RegExp(DartControlRunner.macAppPattern);
+    for (final path in [
+      '/Applications/CodeFusion.app/Contents/MacOS/CodeFusion',
+      '/x/codefusion/build/macos/Build/Products/Debug/'
+          'CodeFusion.app/Contents/MacOS/CodeFusion',
+      '/x/codefusion/build/macos/Build/Products/Release/'
+          'CodeFusion.app/Contents/MacOS/CodeFusion',
+    ]) {
+      expect(re.hasMatch(path), isTrue, reason: path);
+    }
+    expect(
+      re.hasMatch(
+        '/x/CodeFusion Control.app/Contents/MacOS/CodeFusion Control',
+      ),
+      isFalse,
+    );
+  });
+
+  test('a zombie flutter run counts as exited, not starting', () {
+    bool alive(String stat, [int code = 0]) =>
+        DartControlRunner.isRunningState(stat, exitCode: code);
+    expect(alive('S   \n'), isTrue);
+    expect(alive('R+'), isTrue);
+    expect(alive('Z   \n'), isFalse);
+    expect(alive('', 1), isFalse);
+  });
+
+  test('status forgets an app pid file whose process is gone', () async {
+    final home = await Directory.systemTemp.createTemp('cf_panel_');
+    addTearDown(() => home.delete(recursive: true));
+    final pidFile = File('${home.path}/.codefusion/app_flutter_run.pid')
+      ..createSync(recursive: true)
+      // A pid with no process (macOS pids stay below 99999).
+      ..writeAsStringSync('99999\n');
+    final runner = DartControlRunner(
+      home.path,
+      homeDir: home.path,
+      environment: const {'CODEFUSION_HOST_PORT': '1'},
+    );
+    final r = await runner('status');
+    // A CodeFusion app open on this machine reads as up; never "starting".
+    expect(r.output, isNot(contains('app=starting')));
+    if (r.output.contains('app=down')) expect(pidFile.existsSync(), isFalse);
+  });
 }

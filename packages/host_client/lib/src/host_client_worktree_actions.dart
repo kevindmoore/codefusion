@@ -53,6 +53,27 @@ extension HostClientWorktreeActions on HostClient {
     });
   }
 
+  /// The local branches, as seen from the worktree at [dir].
+  Future<List<GitBranchInfo>> listBranches(String dir) async {
+    final res = await request(HostMethods.gitBranches, {'executionDir': dir});
+    return [
+      for (final item in (res['branches'] as List? ?? const []))
+        GitBranchInfo.fromJson((item as Map).cast<String, Object?>()),
+    ];
+  }
+
+  /// Makes [branchName] from [dir]'s current commit and switches to it.
+  Future<void> createBranch(String dir, String branchName) => request(
+    HostMethods.gitCreateBranch,
+    {'executionDir': dir, 'branchName': branchName},
+  );
+
+  /// Switches the worktree at [dir] to the existing [branchName].
+  Future<void> switchBranch(String dir, String branchName) => request(
+    HostMethods.gitSwitchBranch,
+    {'executionDir': dir, 'branchName': branchName},
+  );
+
   Future<void> openInExternalTool({
     required String toolId,
     required String targetPath,

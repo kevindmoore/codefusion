@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 
@@ -122,7 +123,10 @@ class _HomeScreenState extends State<HomeScreen> {
       // background; reconnect at once rather than wait for the next retry.
       onResume: () async {
         if (getIt.isRegistered<NotificationService>()) {
-          getIt<NotificationService>().isForeground = true;
+          final notifications = getIt<NotificationService>()
+            ..isForeground = true;
+          // Back in the app: what they announced is on screen now.
+          unawaited(notifications.clearAll());
         }
         final store = getIt<WorkspaceStore>();
         await store.reconnectIfNeeded();

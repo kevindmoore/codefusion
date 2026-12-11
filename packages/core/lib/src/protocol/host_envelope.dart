@@ -58,6 +58,15 @@ abstract final class HostMethods {
   static const gitLog = 'git.log';
   static const gitCreateWorktree = 'git.createWorktree';
   static const gitRemoveWorktree = 'git.removeWorktree';
+
+  /// The local branches of a worktree's repository, newest first.
+  static const gitBranches = 'git.branches';
+
+  /// Makes a branch from the worktree's current commit and switches to it.
+  static const gitCreateBranch = 'git.createBranch';
+
+  /// Switches a worktree to an existing local branch.
+  static const gitSwitchBranch = 'git.switchBranch';
   static const gitStage = 'git.stage';
   static const gitUnstage = 'git.unstage';
   static const gitStageHunk = 'git.stageHunk';

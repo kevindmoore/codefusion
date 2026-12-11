@@ -56,6 +56,13 @@ class DartControlRunner {
     return result;
   }
 
+  /// Whether `ps -o stat=` output describes a live process: it exists, and
+  /// isn't a zombie (state `Z`), which has exited but not been reaped.
+  static bool isRunningState(String psStat, {required int exitCode}) {
+    final stat = psStat.trim();
+    return exitCode == 0 && stat.isNotEmpty && !stat.startsWith('Z');
+  }
+
   /// Rotates [logFile] to `<path>.1` when it reaches [maxBytes].
   static void rotateLogIfNeeded(File logFile, {int maxBytes = _maxLogBytes}) {
     if (!logFile.existsSync()) return;
@@ -198,9 +205,17 @@ class DartControlRunner {
   Future<ScriptResult> _status(Map<String, String> env) async {
     final hostUp = await checkHostHealth(_port(env));
     final appRunning = await _isAppRunning();
-    final appState = appRunning
-        ? 'up'
-        : (await _isPidAlive(_readPid(_appPidFile)) ? 'starting' : 'down');
+    final String appState;
+    if (appRunning) {
+      appState = 'up';
+    } else if (await _isPidAlive(_readPid(_appPidFile))) {
+      appState = 'starting';
+    } else {
+      // `flutter run` ended without the app (a build error, or it was
+      // quit): forget it, so the panel stops saying "Starting…".
+      _deleteQuietly(_appPidFile);
+      appState = 'down';
+    }
     return (
       exitCode: 0,
       output: 'server=${hostUp ? 'up' : 'down'} app=$appState',
@@ -314,8 +329,39 @@ class DartControlRunner {
     } catch (_) {}
   }
 
-  Future<bool> _isPidAlive(int? pid) async =>
-      pid != null && await _platform.processName(pid) != null;
+  Future<bool> _isPidAlive(int? pid) async {
+    if (pid == null) return false;
+    try {
+      if (Platform.isWindows) {
+        final r = await Process.run('tasklist', [
+          '/FI',
+          'PID eq $pid',
+          '/NH',
+        ], runInShell: false);
+        return r.exitCode == 0 && '${r.stdout}'.contains('$pid');
+      }
+      // `kill -0` also succeeds for a zombie: a `flutter run` that exited
+      // but that this panel (its parent) never reaped. That kept the app
+      // "Starting…" for days with every app button disabled.
+      final r = await Process.run('/bin/ps', [
+        '-o',
+        'stat=',
+        '-p',
+        '$pid',
+      ], runInShell: false);
+      return isRunningState('${r.stdout}', exitCode: r.exitCode);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// `pgrep -f` pattern for the desktop app's process. macOS: any
+  /// CodeFusion.app (the debug build in this checkout, a release build, or
+  /// the one in /Applications), not "CodeFusion Control.app".
+  String get _appPattern =>
+      Platform.isMacOS ? macAppPattern : '$checkout/build/linux/';
+
+  static const macAppPattern = r'CodeFusion\.app/Contents/MacOS/CodeFusion$';
 
   Future<bool> _isAppRunning() async {
     try {
@@ -328,10 +374,10 @@ class DartControlRunner {
         return r.exitCode == 0 &&
             '${r.stdout}'.toLowerCase().contains('codefusion.exe');
       }
-      final pattern = Platform.isMacOS
-          ? '$checkout/build/macos/Build/Products/Debug/CodeFusion.app/Contents/MacOS/CodeFusion'
-          : '$checkout/build/linux/';
-      final r = await Process.run('pgrep', ['-f', pattern], runInShell: false);
+      final r = await Process.run('pgrep', [
+        '-f',
+        _appPattern,
+      ], runInShell: false);
       return r.exitCode == 0;
     } catch (_) {
       return false;
@@ -348,10 +394,7 @@ class DartControlRunner {
         ], runInShell: false);
         return;
       }
-      final pattern = Platform.isMacOS
-          ? '$checkout/build/macos/Build/Products/Debug/CodeFusion.app/Contents/MacOS/CodeFusion'
-          : '$checkout/build/linux/';
-      await Process.run('pkill', ['-f', pattern], runInShell: false);
+      await Process.run('pkill', ['-f', _appPattern], runInShell: false);
     } catch (_) {}
   }
 

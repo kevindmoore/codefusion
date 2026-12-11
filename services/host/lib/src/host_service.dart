@@ -363,6 +363,9 @@ class CodeFusionHostService {
       case HostMethods.gitLog:
       case HostMethods.gitCreateWorktree:
       case HostMethods.gitRemoveWorktree:
+      case HostMethods.gitBranches:
+      case HostMethods.gitCreateBranch:
+      case HostMethods.gitSwitchBranch:
       case HostMethods.gitStage:
       case HostMethods.gitUnstage:
       case HostMethods.gitStageHunk:

@@ -293,4 +293,45 @@ void main() {
     expect(sent[1].title, 'Permission needed: Bash');
     expect(sent[1].body, 'Run flutter test');
   });
+
+  test('one notification per chat: replaced, and cleared on return', () async {
+    final shown = <int, String>{};
+    final service = NotificationService(
+      sender: ({
+        required id,
+        required title,
+        required body,
+        required channelId,
+        required channelName,
+        payload,
+      }) async => shown[id] = '$title / $body',
+      canceller: (id) async => id == null ? shown.clear() : shown.remove(id),
+    )..isForeground = false;
+
+    Future<void> prompt(String cid, String what) =>
+        service.notifyPermissionRequired(
+          conversationId: cid,
+          toolName: 'Bash',
+          description: what,
+        );
+
+    await prompt('c1', 'ls');
+    await prompt('c1', 'pwd');
+    await prompt('c2', 'make');
+    expect(shown.values, [
+      'Permission needed: Bash / pwd',
+      'Permission needed: Bash / make',
+    ]);
+
+    // Two turns of c1 finish: one "finished", and its prompt is gone.
+    await service.notifyTurnCompleted(conversationId: 'c1', title: 'A');
+    await service.notifyTurnCompleted(conversationId: 'c1', title: 'B');
+    expect(shown.values, [
+      'Permission needed: Bash / make',
+      'Agent finished / B',
+    ]);
+
+    await service.clearAll();
+    expect(shown, isEmpty);
+  });
 }

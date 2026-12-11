@@ -9,6 +9,7 @@ class NotificationService {
   NotificationService({
     FlutterLocalNotificationsPlugin? plugin,
     this.sender,
+    this.canceller,
     this.onOpenConversation,
   }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
 
@@ -23,6 +24,10 @@ class NotificationService {
   })?
   sender;
 
+  /// Removes the notification [id], or all of them when null. Tests pass
+  /// their own; otherwise the plugin does it.
+  final Future<void> Function(int? id)? canceller;
+
   /// Invoked when the user taps a notification carrying a conversation id.
   void Function(String conversationId)? onOpenConversation;
 
@@ -31,7 +36,34 @@ class NotificationService {
   bool isForeground = true;
 
   bool _initialized = false;
+
+  /// One notification id per conversation and kind. A new one replaces the
+  /// last instead of stacking: a chat used to leave an "Agent finished" for
+  /// every turn and a prompt for every permission in the tray.
+  final _ids = <String, int>{};
   int _nextId = 1;
+
+  int _idFor(String kind, String conversationId) =>
+      _ids.putIfAbsent('$kind:$conversationId', () => _nextId++);
+
+  /// Clears every notification, e.g. when the app comes to the front: they
+  /// were only there to bring the user back.
+  Future<void> clearAll() => _cancel(null);
+
+  Future<void> _cancel(int? id) async {
+    final cancel = canceller;
+    if (cancel != null) return cancel(id);
+    if (!PlatformInfo.isMobile || !_initialized) return;
+    try {
+      if (id == null) {
+        await _plugin.cancelAll();
+      } else {
+        await _plugin.cancel(id: id);
+      }
+    } catch (_) {
+      // Ignore platform errors in headless/test environments.
+    }
+  }
 
   Future<void> init() async {
     if (_initialized || !PlatformInfo.isMobile) return;
@@ -90,7 +122,12 @@ class NotificationService {
     required String title,
   }) async {
     if (isForeground) return;
+    // The turn is over, so any prompt it raised has been answered or
+    // dropped.
+    final promptId = _ids['permission:$conversationId'];
+    if (promptId != null) await _cancel(promptId);
     await _send(
+      id: _idFor('done', conversationId),
       title: 'Agent finished',
       body: title.isEmpty ? 'Your conversation is ready.' : title,
       channelId: 'codefusion_agent',
@@ -107,6 +144,7 @@ class NotificationService {
   }) async {
     if (isForeground) return;
     await _send(
+      id: _idFor('permission', conversationId),
       title: isQuestion
           ? 'Agent has a question'
           : 'Permission needed: $toolName',
@@ -118,13 +156,13 @@ class NotificationService {
   }
 
   Future<void> _send({
+    required int id,
     required String title,
     required String body,
     required String channelId,
     required String channelName,
     String? payload,
   }) async {
-    final id = _nextId++;
     final send = sender;
     if (send != null) {
       await send(

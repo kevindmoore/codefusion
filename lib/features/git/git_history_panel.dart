@@ -1,5 +1,6 @@
 import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/app/platform_info.dart';
+import 'package:codefusion/features/git/branch_dialog.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/settings/external_editor.dart';
 import 'package:core/core.dart';
@@ -118,6 +119,15 @@ class _GitHistoryPanelState extends State<GitHistoryPanel> {
     } catch (_) {}
   }
 
+  Future<void> _changeBranch(Project project, GitWorktreeInfo wt) async {
+    final changed = await BranchDialog.show(
+      context,
+      client: widget.store.client,
+      worktree: wt,
+    );
+    if (changed) await _load(project);
+  }
+
   @override
   Widget build(BuildContext context) {
     return SignalBuilder(
@@ -200,9 +210,16 @@ class _GitHistoryPanelState extends State<GitHistoryPanel> {
                       style: const TextStyle(fontSize: 11),
                       overflow: TextOverflow.ellipsis,
                     ),
+                    onTap: () => _changeBranch(project, wt),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        IconButton(
+                          key: Key('switch-branch-${wt.path}'),
+                          tooltip: 'Switch or Create Branch',
+                          icon: const Icon(Icons.alt_route, size: 16),
+                          onPressed: () => _changeBranch(project, wt),
+                        ),
                         if (!PlatformInfo.isMobile)
                           IconButton(
                             tooltip: 'Open Worktree in External Editor',

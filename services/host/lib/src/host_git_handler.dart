@@ -103,6 +103,26 @@ class HostGitHandler {
         );
         return {'removed': true};
 
+      case HostMethods.gitBranches:
+        final branches = await gitEngine.listBranches(
+          await _dir(payload, 'executionDir'),
+        );
+        return {'branches': branches.map((b) => b.toJson()).toList()};
+
+      case HostMethods.gitCreateBranch:
+        await gitEngine.createBranch(
+          await _dir(payload, 'executionDir'),
+          _rev(payload, 'branchName'),
+        );
+        return {'switched': true};
+
+      case HostMethods.gitSwitchBranch:
+        await gitEngine.switchBranch(
+          await _dir(payload, 'executionDir'),
+          _rev(payload, 'branchName'),
+        );
+        return {'switched': true};
+
       case HostMethods.gitStage:
         final dir = await _dir(payload, 'executionDir');
         await gitEngine.stageFiles(dir, _paths(dir, payload));

@@ -3,6 +3,42 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 part 'git_models.freezed.dart';
 part 'git_models.g.dart';
 
+/// A local branch, as the Git panel lists it.
+class GitBranchInfo {
+  const GitBranchInfo({
+    required this.name,
+    this.isCurrent = false,
+    this.worktreePath,
+    this.lastCommit = '',
+  });
+
+  factory GitBranchInfo.fromJson(Map<String, Object?> json) => GitBranchInfo(
+    name: json['name'] as String,
+    isCurrent: json['isCurrent'] == true,
+    worktreePath: json['worktreePath'] as String?,
+    lastCommit: (json['lastCommit'] as String?) ?? '',
+  );
+
+  final String name;
+
+  /// Checked out in the worktree that was asked about.
+  final bool isCurrent;
+
+  /// The worktree that has it checked out, if any. Git lets a branch be
+  /// checked out in only one worktree at a time.
+  final String? worktreePath;
+
+  /// When its last commit was made, as git words it ("2 days ago").
+  final String lastCommit;
+
+  Map<String, Object?> toJson() => {
+    'name': name,
+    'isCurrent': isCurrent,
+    'worktreePath': ?worktreePath,
+    'lastCommit': lastCommit,
+  };
+}
+
 @freezed
 abstract class GitBaseline with _$GitBaseline {
   const factory GitBaseline({
