@@ -58,12 +58,17 @@ engineering rules for contributors are in [`AGENTS.md`](AGENTS.md).
 
 ## Download
 
-Get the latest **CodeFusion-x.y.z.dmg** from the
-[Releases page](https://github.com/kevindmoore/codefusion/releases), open
-it and drag CodeFusion to Applications. It is signed and notarized, so it
-opens without warnings.
+Get the latest release from the
+[Releases page](https://github.com/kevindmoore/codefusion/releases):
 
-- Needs a Mac with **Apple silicon** (M1 or later) and **macOS 12** or later.
+- **Mac:** open **CodeFusion-x.y.z.dmg** and drag CodeFusion to
+  Applications. It is signed and notarized, so it opens without warnings.
+  Needs a Mac with **Apple silicon** (M1 or later) and **macOS 12** or
+  later.
+- **Windows:** run **CodeFusion-x.y.z-Setup.exe**. It installs for your
+  user only (no administrator prompt) and adds CodeFusion to the Start
+  menu. Needs 64-bit **Windows 10** (1809) or **11**, and
+  [Git for Windows](https://git-scm.com/download/win).
 - You still need **git** and at least one AI tool (see below). On first
   launch the setup screen shows what it found.
 - The app tells you when a newer version is published: a green download

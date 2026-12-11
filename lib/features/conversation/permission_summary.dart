@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:core/core.dart';
+
 class PermissionSummary {
   const PermissionSummary({
     required this.title,
@@ -46,7 +48,7 @@ class PermissionSummary {
                     : null))
             as String?;
     if (filePath != null && filePath.trim().isNotEmpty) {
-      final base = filePath.trim().split('/').last;
+      final base = FileNames.of(filePath.trim());
       final isRead = lowerTool.contains('read') || lowerTool.contains('view');
       final verb = isRead
           ? 'Read'

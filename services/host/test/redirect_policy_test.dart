@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:codefusion_host/src/permissions/host_permission_handler.dart';
@@ -106,10 +107,13 @@ void main() {
     );
     final handler = HostPermissionHandler(store: store);
     var asked = 0;
+    // Git Bash on Windows takes `C:/x`; `\` would be an escape.
+    final shellDir = dir.path.replaceAll(r'\', '/');
     final ok = await handler.decide(
       toolName: 'Bash',
-      description:
-          '{"command":"cat > ${dir.path}/lib/a.dart <<\'EOF\'\\nx\\nEOF"}',
+      description: jsonEncode({
+        'command': "cat > $shellDir/lib/a.dart <<'EOF'\nx\nEOF",
+      }),
       projectId: 'p1',
       workingDirectory: dir.path,
       ask: (_) async {

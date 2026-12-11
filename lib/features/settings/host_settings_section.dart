@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show AppExitType;
 
+import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/services/host_launch_state.dart';
 import 'package:codefusion/services/host_launcher.dart';
@@ -81,8 +82,8 @@ class _HostSettingsSectionState extends State<HostSettingsSection> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Quit and stop the Host?'),
-        content: const Text(
-          'Running agent turns stop, and your phone can\'t reach this Mac '
+        content: Text(
+          'Running agent turns stop, and your phone can\'t reach this ${PlatformInfo.computer} '
           'until you open CodeFusion again.',
         ),
         actions: [

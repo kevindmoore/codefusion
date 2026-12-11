@@ -19,6 +19,36 @@ extension HostClientWorkspaceActions on HostClient {
     await request(HostMethods.setupComplete);
   }
 
+  /// Runs the vendor installer for setup row [id] on the Host, calling
+  /// [onOutput] with its output as it comes. Answers when it ends with the
+  /// row checked again and what to run to sign in.
+  Future<({int exitCode, bool cancelled, SetupItem item, String? signIn})>
+  installSetupItem(String id, void Function(String text) onOutput) async {
+    final sub = events
+        .where(
+          (e) =>
+              e.method == HostMethods.eventSetupInstallOutput &&
+              e.payload['id'] == id,
+        )
+        .listen((e) => onOutput(e.payload['text'] as String? ?? ''));
+    try {
+      final res = await request(HostMethods.setupInstall, {'id': id});
+      return (
+        exitCode: res['exitCode'] as int? ?? -1,
+        cancelled: res['cancelled'] as bool? ?? false,
+        item: SetupItem.fromJson((res['item'] as Map).cast<String, Object?>()),
+        signIn: res['signIn'] as String?,
+      );
+    } finally {
+      await sub.cancel();
+    }
+  }
+
+  /// Stops a running [installSetupItem].
+  Future<void> cancelSetupInstall(String id) async {
+    await request(HostMethods.setupInstallCancel, {'id': id});
+  }
+
   Future<String?> loadLayoutJson(String id) async =>
       (await request(HostMethods.layoutGet, {'id': id}))['layoutJson']
           as String?;

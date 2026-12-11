@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Breaks a long or compound exact `Bash(...)` rule into a clear summary of
@@ -142,6 +143,7 @@ class PermissionExactRuleCard extends StatefulWidget {
   static final _attachedRedirect = RegExp(
     r'^(?:\d*&?>[>|&]?|\d*<>?)(?!\()\S+$',
   );
+  static final _windowsDrivePath = RegExp(r'^[A-Za-z]:[\\/]');
   static final _assignment = RegExp(
     r'^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=',
   );
@@ -188,6 +190,9 @@ class PermissionExactRuleCard extends StatefulWidget {
       }
       // Strip trailing `)` / `}` from a bare command inside a subshell, e.g. `pwd)`.
       w = w.replaceFirst(RegExp(r'[)}]+$'), '');
+      // `C:\Program Files\Git\bin\git.exe` (Windows); otherwise `\` is a
+      // shell escape, not a separator.
+      if (_windowsDrivePath.hasMatch(w)) return w.split(RegExp(r'[/\\]')).last;
       return w.split('/').last;
     }
     return firstAssignment ?? '';
@@ -382,6 +387,7 @@ class _StepRow extends StatelessWidget {
               style: TextStyle(
                 fontSize: 11,
                 fontFamily: 'monospace',
+                fontFamilyFallback: monoFallback,
                 height: 1.35,
                 color: muted ? scheme.onSurfaceVariant : scheme.onSurface,
               ),

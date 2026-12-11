@@ -45,7 +45,11 @@ class AcpProviderAdapter implements AiProviderAdapter {
 
   @override
   Future<bool> isAvailable() async =>
-      _platform.findExecutable(executablePath) != null;
+      _platform.findExecutable(
+        executablePath,
+        extraDirs: _platform.toolInstallDirs,
+      ) !=
+      null;
 
   /// Finds the agent as installed (`.cmd`/`.exe` forms on Windows).
   PlatformEnv get _platform => PlatformEnv(environment: environment);
@@ -64,12 +68,20 @@ class AcpProviderAdapter implements AiProviderAdapter {
   ) async {
     Process? started;
     try {
-      final process = started = await Process.start(
-        _platform.resolveExecutable(executablePath),
+      final command = ProcessCommand.resolve(
+        executablePath,
         arguments,
+        platform: _platform,
+        extraDirs: _platform.toolInstallDirs,
+      );
+      final process = started = await Process.start(
+        command.executable,
+        command.arguments,
         workingDirectory: request.workingDirectory,
         // Subscription login only: never a paid API key from the Host.
-        environment: ProviderEnvironment.forChild(environment),
+        environment: command.environmentFor(
+          ProviderEnvironment.forChild(environment),
+        ),
         includeParentEnvironment: false,
         runInShell: false,
       );

@@ -34,8 +34,10 @@ class TunnelConnector {
   final Duration restartDelay;
 
   static final _urlPattern = RegExp(r'https://[a-z0-9-]+\.trycloudflare\.com');
-  static const installHint =
-      'cloudflared is not installed. In Terminal run: brew install cloudflared';
+  static String get installHint => PlatformEnv.current.isWindows
+      ? 'cloudflared is not installed. In PowerShell run: '
+            'winget install --id Cloudflare.cloudflared'
+      : 'cloudflared is not installed. In Terminal run: brew install cloudflared';
 
   /// `off`, `starting`, `connected` or `offline`.
   String status = 'off';
@@ -90,11 +92,12 @@ class TunnelConnector {
     lastError = null;
     publicUri = null;
     if (process != null) {
-      process.kill();
+      // The whole tree: on Windows a wrapper's children outlive it.
+      ProcessStopper.stop(process);
       await process.exitCode.timeout(
         const Duration(seconds: 3),
         onTimeout: () {
-          process.kill(ProcessSignal.sigkill);
+          ProcessStopper.stop(process, force: true);
           return -1;
         },
       );
@@ -125,7 +128,7 @@ class TunnelConnector {
       return;
     }
     if (generation != _generation) {
-      process.kill();
+      ProcessStopper.stop(process);
       return;
     }
     _process = process;

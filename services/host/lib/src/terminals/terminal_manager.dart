@@ -2,20 +2,26 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:codefusion_host/src/terminals/conpty_process.dart';
 import 'package:core/core.dart';
+import 'package:core/io.dart';
 
 /// Runs interactive shells for the Terminal panel.
 ///
 /// Each shell gets a real pseudo-terminal from the system's `script` tool, so
 /// prompts, colours, Ctrl-C, line editing and full-screen programs work
 /// without native code in the Host. The shell's tty is recorded at start so
-/// the window size can be changed later with `stty`.
+/// the window size can be changed later with `stty`. On Windows the shell
+/// runs in a pseudo console instead ([ConPtyProcess]), which resizes itself.
 class TerminalManager {
   TerminalManager({
     String? shell,
-    this.shellArgs = const ['-il'],
+    List<String>? shellArgs,
     this.maxScrollback = 256 * 1024,
-  }) : shell = shell ?? _defaultShell();
+  }) : shell = shell ?? _defaultShell(),
+       shellArgs =
+           shellArgs ??
+           (Platform.isWindows ? const ['-NoLogo'] : const ['-il']);
 
   /// The shell to run; the user's login shell unless given.
   final String shell;
@@ -35,12 +41,27 @@ class TerminalManager {
   /// `(terminalId, exitCode)` when a shell ends.
   Stream<(String, int)> get exits => _exits.stream;
 
-  static bool get isSupported => Platform.isMacOS || Platform.isLinux;
+  static bool get isSupported =>
+      Platform.isMacOS || Platform.isLinux || Platform.isWindows;
 
-  static String _defaultShell() {
-    final fromEnv = Platform.environment['SHELL'];
-    if (fromEnv != null && fromEnv.isNotEmpty) return fromEnv;
-    return Platform.isMacOS ? '/bin/zsh' : '/bin/bash';
+  static String _defaultShell() => PlatformCommands.current.defaultShell;
+
+  /// The Host's `PATH` plus the AI tools' install folders that exist and
+  /// aren't on it, so `claude` runs in a terminal even when its installer
+  /// didn't add its folder to `PATH` (Claude Code's on Windows doesn't).
+  static String shellPath(PlatformEnv platform) {
+    final sep = platform.pathListSeparator;
+    final current = platform.env['PATH'] ?? '';
+    String key(String dir) => platform.isWindows ? dir.toLowerCase() : dir;
+    final have = {
+      for (final d in current.split(sep))
+        if (d.isNotEmpty) key(d),
+    };
+    final extra = [
+      for (final d in platform.toolInstallDirs)
+        if (!have.contains(key(d)) && Directory(d).existsSync()) d,
+    ];
+    return [if (current.isNotEmpty) current, ...extra].join(sep);
   }
 
   /// Every shell, with the output kept for it.
@@ -57,7 +78,7 @@ class TerminalManager {
     int rows = 24,
   }) async {
     if (!isSupported) {
-      throw UnsupportedError('Terminals need a macOS or Linux Host.');
+      throw UnsupportedError('Terminals need a macOS, Linux or Windows Host.');
     }
     if (!Directory(workingDirectory).existsSync()) {
       throw ArgumentError.value(
@@ -67,6 +88,22 @@ class TerminalManager {
       );
     }
     final id = 'term-${DateTime.now().microsecondsSinceEpoch}-${++_counter}';
+    if (Platform.isWindows) {
+      final process = await ConPtyProcess.start(
+        shell,
+        shellArgs,
+        workingDirectory: workingDirectory,
+        environment: {
+          // Windows spells it `Path`; keep one copy.
+          for (final e in Platform.environment.entries)
+            if (e.key.toUpperCase() != 'PATH') e.key: e.value,
+          'PATH': shellPath(PlatformEnv.current),
+        },
+        cols: cols,
+        rows: rows,
+      );
+      return _track(id, projectId, workingDirectory, process, null, null);
+    }
     // A fresh private (0700) folder with an unguessable name: a predictable
     // file in the shared temp folder could be planted or swapped by another
     // local user, and the Host would run `stty` on whatever it names.
@@ -87,6 +124,7 @@ class TerminalManager {
             : ['-qfec', startup, '/dev/null'],
         workingDirectory: workingDirectory,
         environment: {
+          'PATH': shellPath(PlatformEnv.current),
           'TERM': 'xterm-256color',
           'COLORTERM': 'truecolor',
           'CF_TTY_FILE': ttyFile.path,
@@ -101,6 +139,17 @@ class TerminalManager {
       await ttyDir.delete(recursive: true);
       rethrow;
     }
+    return _track(id, projectId, workingDirectory, process, ttyDir, ttyFile);
+  }
+
+  TerminalInfo _track(
+    String id,
+    String projectId,
+    String workingDirectory,
+    Process process,
+    Directory? ttyDir,
+    File? ttyFile,
+  ) {
     final session = _Session(
       TerminalInfo(
         id: id,
@@ -124,7 +173,9 @@ class TerminalManager {
     unawaited(
       process.exitCode.then((code) {
         session.info = session.info.exited(code);
-        if (ttyDir.existsSync()) ttyDir.deleteSync(recursive: true);
+        if (ttyDir != null && ttyDir.existsSync()) {
+          ttyDir.deleteSync(recursive: true);
+        }
         if (!_exits.isClosed) _exits.add((id, code));
       }),
     );
@@ -142,6 +193,8 @@ class TerminalManager {
   Future<void> resize(String id, int cols, int rows) async {
     final s = _require(id);
     if (!s.info.isRunning || cols < 1 || rows < 1) return;
+    final process = s.process;
+    if (process is ConPtyProcess) return process.resize(cols, rows);
     final tty = await s.tty();
     if (tty == null) return;
     await Process.run('stty', [
@@ -181,7 +234,7 @@ class _Session {
 
   TerminalInfo info;
   final Process process;
-  final File ttyFile;
+  final File? ttyFile;
   String scrollback = '';
   String? _tty;
 
@@ -194,9 +247,11 @@ class _Session {
 
   /// The shell's tty, waiting briefly for it while the shell starts.
   Future<String?> tty() async {
+    final file = ttyFile;
+    if (file == null) return null;
     for (var i = 0; _tty == null && i < 40; i++) {
-      if (ttyFile.existsSync()) {
-        final text = ttyFile.readAsStringSync().trim();
+      if (file.existsSync()) {
+        final text = file.readAsStringSync().trim();
         if (text.startsWith('/dev/')) _tty = text;
       }
       if (_tty == null) {

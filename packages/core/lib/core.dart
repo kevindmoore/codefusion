@@ -17,6 +17,7 @@ export 'src/models/setup_models.dart';
 export 'src/models/terminal_info.dart';
 export 'src/models/provider_usage.dart';
 export 'src/models/usage_snapshot.dart';
+export 'src/paths/file_names.dart';
 export 'src/protocol/host_envelope.dart';
 export 'src/runners/process_task.dart';
 export 'src/runners/runner_args.dart';

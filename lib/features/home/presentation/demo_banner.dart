@@ -1,3 +1,4 @@
+import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/services/demo/demo_mode.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -23,7 +24,7 @@ class DemoBanner extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Demo: sample project, no Mac connected.',
+                'Demo: sample project, no ${PlatformInfo.computer} connected.',
                 style: TextStyle(
                   fontSize: 13,
                   color: scheme.onPrimaryContainer,

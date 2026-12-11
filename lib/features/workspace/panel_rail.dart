@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_shortcuts.dart';
 import 'package:codefusion/features/workspace/dock_layout_ops.dart';
 import 'package:codefusion/features/workspace/docking_workspace.dart';
 import 'package:material_ui/material_ui.dart';
@@ -100,7 +101,7 @@ class PanelRail extends StatelessWidget {
                       : _RailButton(
                           descriptor: settings,
                           selected: false,
-                          tooltip: 'Settings (⌘,)',
+                          tooltip: 'Settings (${AppShortcuts.hint(',')})',
                           onPressed: openSettings,
                         ),
                 ),

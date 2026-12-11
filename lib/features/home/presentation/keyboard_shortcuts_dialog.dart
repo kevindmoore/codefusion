@@ -1,3 +1,5 @@
+import 'package:codefusion/app/app_fonts.dart';
+import 'package:codefusion/app/app_shortcuts.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Displays a categorized keyboard shortcuts reference aligned with common
@@ -23,26 +25,35 @@ class _ShortcutSection {
   final List<_ShortcutItem> items;
 }
 
-const _sections = <_ShortcutSection>[
+/// Built per call: the keys depend on the platform (see [AppShortcuts]).
+List<_ShortcutSection> get _sections => [
   _ShortcutSection('AI Composer', [
-    _ShortcutItem(['⌘', '↩'], 'Send message to AI'),
-    _ShortcutItem(['⇧', '⌘', '↩'], 'Queue message until the task finishes'),
-    _ShortcutItem(['↩'], 'Insert new line'),
+    _ShortcutItem(AppShortcuts.keys('↩'), 'Send message to AI'),
+    _ShortcutItem(
+      AppShortcuts.keys('↩', shift: true),
+      'Queue message until the task finishes',
+    ),
+    _ShortcutItem([
+      if (AppShortcuts.usesCommandKey) '↩' else 'Enter',
+    ], 'Insert new line'),
   ]),
   _ShortcutSection('Workspace & Navigation', [
-    _ShortcutItem(['⌘', ','], 'Open Settings'),
-    _ShortcutItem(['⌃', '`'], 'Show Terminal'),
-    _ShortcutItem(['⌘', 'K'], 'Open Command Palette'),
-    _ShortcutItem(['⌘', '/'], 'Show Keyboard Shortcuts'),
-    _ShortcutItem(['⌘', 'N'], 'New Conversation'),
-    _ShortcutItem(['⌘', 'O'], 'Add / Open Project'),
+    _ShortcutItem(AppShortcuts.keys(','), 'Open Settings'),
+    _ShortcutItem([AppShortcuts.controlLabel, '`'], 'Show Terminal'),
+    _ShortcutItem(AppShortcuts.keys('K'), 'Open Command Palette'),
+    _ShortcutItem(AppShortcuts.keys('/'), 'Show Keyboard Shortcuts'),
+    _ShortcutItem(AppShortcuts.keys('N'), 'New Conversation'),
+    _ShortcutItem(AppShortcuts.keys('O'), 'Add / Open Project'),
   ]),
   _ShortcutSection('Code Review & Panels', [
-    _ShortcutItem(['⌘', 'R'], 'Review Changes (Changed Files + Diff)'),
-    _ShortcutItem(['⌘', '1'], 'Focus Projects'),
-    _ShortcutItem(['⌘', '2'], 'Focus AI Conversation'),
-    _ShortcutItem(['⌘', '3'], 'Focus Changed Files'),
-    _ShortcutItem(['⌘', '4'], 'Focus Diff Viewer'),
+    _ShortcutItem(
+      AppShortcuts.keys('R'),
+      'Review Changes (Changed Files + Diff)',
+    ),
+    _ShortcutItem(AppShortcuts.keys('1'), 'Focus Projects'),
+    _ShortcutItem(AppShortcuts.keys('2'), 'Focus AI Conversation'),
+    _ShortcutItem(AppShortcuts.keys('3'), 'Focus Changed Files'),
+    _ShortcutItem(AppShortcuts.keys('4'), 'Focus Diff Viewer'),
   ]),
 ];
 
@@ -145,6 +156,7 @@ class _KeyCap extends StatelessWidget {
           fontSize: 12,
           fontWeight: FontWeight.w600,
           fontFamily: 'monospace',
+          fontFamilyFallback: monoFallback,
         ),
       ),
     );

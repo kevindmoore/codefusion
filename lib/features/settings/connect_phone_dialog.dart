@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:codefusion/app/di.dart';
+import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/services/connect_link.dart';
 import 'package:codefusion/services/host_endpoint_service.dart';
@@ -187,7 +188,7 @@ class _ConnectPhoneDialogState extends State<_ConnectPhoneDialog> {
                     border: const OutlineInputBorder(),
                     isDense: true,
                     errorText: _custom.text.trim().isNotEmpty && link == null
-                        ? 'Use a wss:// or https:// address, not this Mac\'s '
+                        ? 'Use a wss:// or https:// address, not this ${PlatformInfo.computer}\'s '
                               'own 127.0.0.1'
                         : null,
                   ),
@@ -200,7 +201,7 @@ class _ConnectPhoneDialogState extends State<_ConnectPhoneDialog> {
                           'will be asked for one. Save it first under Connect '
                           'to Host.'
                     : 'The code contains your Host access token, which gives '
-                          'full control of this Mac. Do not share a '
+                          'full control of this ${PlatformInfo.computer}. Do not share a '
                           'screenshot of it.',
                 style: token == null || token.isEmpty
                     ? small.copyWith(color: scheme.error)
@@ -253,11 +254,17 @@ class _ConnectPhoneDialogState extends State<_ConnectPhoneDialog> {
     );
   }
 
+  /// How to install cloudflared on the Host's kind of computer. The Host
+  /// is usually this computer; the desktop app is what shows this dialog.
+  static String get _cloudflaredInstall => PlatformInfo.computer == 'PC'
+      ? 'winget install --id Cloudflare.cloudflared'
+      : 'brew install cloudflared';
+
   static String _tunnelText(RemoteAccessInfo? info) => switch (info) {
     null => 'Checking…',
     RemoteAccessInfo(tunnelEnabled: false) =>
-      'Off. Lets your phone reach this Mac from any network. Needs '
-          'cloudflared (brew install cloudflared). The address changes when '
+      'Off. Lets your phone reach this ${PlatformInfo.computer} from any network. Needs '
+          'cloudflared ($_cloudflaredInstall). The address changes when '
           'it restarts; a paired phone finds the new one by itself.',
     RemoteAccessInfo(tunnelStatus: 'connected', tunnelUrl: final String u) =>
       'Connected: ${Uri.parse(u).host}',
@@ -274,7 +281,7 @@ class _ConnectPhoneDialogState extends State<_ConnectPhoneDialog> {
       RemoteAccessInfo(lanListening: true, lanAddresses: [final a, ...]) =>
         'Phones on this network connect to $a:${info.lanPort}',
       RemoteAccessInfo(lanListening: true) =>
-        'This Mac has no network address a phone can reach',
+        'This ${PlatformInfo.computer} has no network address a phone can reach',
       _ => 'Off',
     };
     final relayText = switch (info?.relayStatus) {

@@ -5,6 +5,7 @@ import 'package:codefusion_host/src/git_engine.dart';
 import 'package:codefusion_host/src/host_git_handler.dart';
 import 'package:codefusion_host/src/host_path_policy.dart';
 import 'package:core/core.dart';
+import 'package:core/io.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -100,9 +101,12 @@ void main() {
     );
   });
 
-  test('a picked application must be an installed .app bundle', () {
+  test('macOS: a picked application must be an installed .app bundle', () {
     final app = Directory('${root.path}/Editor.app')..createSync();
-    expect(ExternalToolService.applicationPath('app:${app.path}'), app.path);
+    final mac = PlatformEnv(environment: const {}, isWindows: false);
+    String? check(String id) =>
+        ExternalToolService.applicationPath(id, env: mac);
+    expect(check('app:${app.path}'), app.path);
     for (final bad in [
       'app:/bin/sh', // not an app bundle
       'app:Editor.app', // not absolute
@@ -110,11 +114,75 @@ void main() {
       'app:${root.path}/x/../Editor.app', // not a plain path
       '/Applications/Editor.app', // no app: prefix
     ]) {
-      expect(ExternalToolService.applicationPath(bad), isNull, reason: bad);
+      expect(check(bad), isNull, reason: bad);
     }
     expect(
       ExternalToolService().open(toolId: 'app:/bin/sh', targetPath: root.path),
       throwsArgumentError,
     );
-  });
+  }, testOn: '!windows');
+
+  group('Windows: a picked application', () {
+    late Directory programs;
+    late PlatformEnv win;
+
+    File exe(String relative) => File(p.join(programs.path, relative))
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('');
+
+    setUp(() {
+      programs = Directory(p.join(root.path, 'Program Files'))..createSync();
+      win = PlatformEnv(
+        environment: {'ProgramFiles': programs.path},
+        isWindows: true,
+      );
+    });
+
+    String? check(String path) =>
+        ExternalToolService.applicationPath('app:$path', env: win);
+
+    test('is an installed .exe in Program Files', () {
+      final zed = exe(r'Zed\zed.exe');
+      expect(check(zed.path), zed.path);
+      expect(check(p.join(programs.path, r'Zed\Missing.exe')), isNull);
+      expect(check(p.join(programs.path, r'Zed\x\..\zed.exe')), isNull);
+    });
+
+    test('is not outside the install folders', () {
+      final elsewhere = File(p.join(root.path, 'tools', 'zed.exe'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('');
+      expect(check(elsewhere.path), isNull);
+    });
+
+    test('is never a shell or script interpreter', () {
+      for (final name in [
+        r'PowerShell\7\pwsh.exe',
+        r'Git\bin\bash.exe',
+        r'nodejs\node.exe',
+        r'Python\python.exe',
+      ]) {
+        expect(check(exe(name).path), isNull, reason: name);
+      }
+    });
+
+    test('is not a batch file', () {
+      expect(check(exe(r'Zed\zed.cmd').path), isNull);
+    });
+  }, testOn: 'windows');
+
+  test('an app opens the file through the platform command', () async {
+    final app = Directory('${root.path}/Editor.app')..createSync();
+    final started = <(String, List<String>)>[];
+    final service = ExternalToolService(
+      platform: PosixCommands(
+        env: PlatformEnv(environment: const {}, isWindows: false),
+        isMacOS: true,
+      ),
+      start: (exe, args, _) async => started.add((exe, args)),
+    );
+    await service.open(toolId: 'app:${app.path}', targetPath: '/p/a.dart');
+    expect(started.single.$1, '/usr/bin/open');
+    expect(started.single.$2, ['-a', app.path, '/p/a.dart']);
+  }, testOn: '!windows');
 }

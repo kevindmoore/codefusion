@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:re_highlight/languages/dart.dart';
 import 'package:re_highlight/languages/javascript.dart';
@@ -56,6 +57,7 @@ class CodeSyntaxHighlighter {
   }) {
     final baseStyle = TextStyle(
       fontFamily: 'monospace',
+      fontFamilyFallback: monoFallback,
       fontSize: fontSize,
       color: isDark ? const Color(0xFFABB2BF) : const Color(0xFF383A42),
     );

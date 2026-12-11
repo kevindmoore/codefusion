@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:codefusion/app/app_fonts.dart';
+import 'package:codefusion/app/app_shortcuts.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:flutter/services.dart';
 import 'package:host_client/host_client.dart';
@@ -211,7 +213,12 @@ class _FileEditorDialogState extends State<FileEditorDialog> {
 
   /// Read-only, selectable text with a line-number gutter.
   Widget _viewer(ColorScheme scheme) {
-    const style = TextStyle(fontFamily: 'monospace', fontSize: 13, height: 1.4);
+    const style = TextStyle(
+      fontFamily: 'monospace',
+      fontFamilyFallback: monoFallback,
+      fontSize: 13,
+      height: 1.4,
+    );
     final text = _controller.text;
     final lines = text.split('\n');
     if (lines.length > 1 && text.endsWith('\n')) lines.removeLast();
@@ -299,6 +306,7 @@ class _FileEditorDialogState extends State<FileEditorDialog> {
           smartDashesType: SmartDashesType.disabled,
           style: const TextStyle(
             fontFamily: 'monospace',
+            fontFamilyFallback: monoFallback,
             fontSize: 13,
             height: 1.4,
           ),
@@ -337,6 +345,7 @@ class _FileEditorDialogState extends State<FileEditorDialog> {
                   widget.displayPath,
                   style: const TextStyle(
                     fontFamily: 'monospace',
+                    fontFamilyFallback: monoFallback,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
@@ -405,7 +414,7 @@ class _FileEditorDialogState extends State<FileEditorDialog> {
                 ),
                 const SizedBox(width: 8),
                 Tooltip(
-                  message: 'Save (⌘S / Ctrl+S)',
+                  message: 'Save (${AppShortcuts.hint('S')})',
                   child: FilledButton.icon(
                     onPressed: _dirty && !_saving ? _save : null,
                     icon: _saving

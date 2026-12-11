@@ -23,7 +23,10 @@ void main() {
     test('is created owner-only and reloads the same key and id', () async {
       final file = File('${dir.path}/host_identity.json');
       final first = await HostIdentity.loadOrCreate(file);
-      expect(file.statSync().modeString(), 'rw-------');
+      // Windows has no Unix modes; the profile folder's ACL keeps it private.
+      if (!Platform.isWindows) {
+        expect(file.statSync().modeString(), 'rw-------');
+      }
       expect(first.hostId, matches(RegExp(r'^[A-Za-z0-9_-]{22}$')));
       final again = await HostIdentity.loadOrCreate(file);
       expect(again.hostId, first.hostId);

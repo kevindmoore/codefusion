@@ -89,7 +89,8 @@ void main() {
     expect(sw.elapsed, lessThan(const Duration(seconds: 2)));
   });
 
-  test('reads a PATH from a real shell', () async {
+  // The Host skips the login shell on Windows: it inherits the user's PATH.
+  test('reads a PATH from a real shell', testOn: '!windows', () async {
     final path = await LoginShellEnv.read(shell: '/bin/sh');
     expect(path, isNotNull);
     expect(path, contains('/usr/bin'));

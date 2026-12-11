@@ -11,11 +11,15 @@ import 'package:host_client/host_client.dart';
 import 'package:persistence/persistence.dart';
 import 'package:test/test.dart';
 
+import 'support/fake_tool.dart';
+
 void main() {
   test('CodeFusionHostService manages projects, conversations, runners, and event resume', () async {
     final db = CodeFusionDatabase(NativeDatabase.memory());
     final host = CodeFusionHostService(db: db);
     await host.start();
+    final toolDir = Directory.systemTemp.createTempSync('cf_host_tool_');
+    addTearDown(() => toolDir.deleteSync(recursive: true));
 
     final client = HostClient(Uri.parse('ws://127.0.0.1:${host.port}'));
     final events = <HostEnvelope>[];
@@ -79,12 +83,20 @@ void main() {
         id: 'run-echo',
         projectId: project.id,
         name: 'Echo Runner',
-        executable: '/bin/echo',
+        executable: FakeTool.write(
+          toolDir,
+          'echo_args',
+          sh: r'echo "$@"',
+          cmd: 'echo %*',
+        ),
         arguments: ['codefusion_runner_ok'],
       ),
     );
     await client.startRunner(savedRunner);
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    for (var i = 0; i < 100; i++) {
+      if (events.any((e) => e.method == HostMethods.eventRunnerLog)) break;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
     expect(events.any((e) => e.method == HostMethods.eventRunnerLog), isTrue);
 
     // Phase 6: Persistent memory and optional intelligence status

@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/app/app_theme.dart';
 import 'package:codefusion/app/hover_reveal.dart';
 import 'package:codefusion/features/conversation/code_block_bubble.dart';
@@ -229,7 +230,11 @@ class GitFileTreeList extends StatelessWidget {
               ),
             ],
           ),
-          style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+          style: const TextStyle(
+            fontSize: 11,
+            fontFamily: 'monospace',
+            fontFamilyFallback: monoFallback,
+          ),
         ),
         if (isReviewed) ...[
           const SizedBox(width: 6),

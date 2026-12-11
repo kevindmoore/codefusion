@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/app/di.dart';
 import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/conversation/code_block_bubble.dart';
@@ -8,6 +9,7 @@ import 'package:codefusion/features/conversation/file_reference.dart';
 import 'package:codefusion/features/git/syntax_highlighter.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/services/macos_bookmark_service.dart';
+import 'package:core/core.dart';
 import 'package:host_client/host_client.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
@@ -115,7 +117,7 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
       if (!dir.existsSync()) return const [];
       final entries = <_FsEntry>[];
       for (final entity in dir.listSync(followLinks: false)) {
-        final name = entity.path.split('/').last;
+        final name = FileNames.of(entity.path);
         if (name.startsWith('.') || name == 'build' || name == 'node_modules') {
           continue;
         }
@@ -346,6 +348,7 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
                                 _selectedFilePath!,
                                 style: const TextStyle(
                                   fontFamily: 'monospace',
+                                  fontFamilyFallback: monoFallback,
                                   fontSize: 12,
                                 ),
                                 maxLines: 1,
@@ -382,6 +385,7 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
                                       textAlign: TextAlign.right,
                                       style: TextStyle(
                                         fontFamily: 'monospace',
+                                        fontFamilyFallback: monoFallback,
                                         fontSize: 11,
                                         color: Theme.of(context)
                                             .colorScheme

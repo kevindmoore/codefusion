@@ -16,6 +16,7 @@ _SetupItem _$SetupItemFromJson(Map<String, dynamic> json) => _SetupItem(
   detail: json['detail'] as String?,
   docsUrl: json['docsUrl'] as String,
   provider: json['provider'] as String?,
+  installCommand: json['installCommand'] as String?,
 );
 
 Map<String, dynamic> _$SetupItemToJson(_SetupItem instance) =>
@@ -29,6 +30,7 @@ Map<String, dynamic> _$SetupItemToJson(_SetupItem instance) =>
       'detail': instance.detail,
       'docsUrl': instance.docsUrl,
       'provider': instance.provider,
+      'installCommand': instance.installCommand,
     };
 
 const _$SetupItemKindEnumMap = {

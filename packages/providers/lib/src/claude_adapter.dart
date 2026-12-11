@@ -15,12 +15,16 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
   /// [environment] replaces the Host's environment as the base the child's
   /// is built from (tests); paid API keys are removed either way.
   ClaudeCodeAdapter({
-    String? executablePath,
+    this._executablePath,
     this.environment,
     this.inputIdleTimeout = const Duration(seconds: 60),
-  }) : executablePath = executablePath ?? _resolveDefaultExecutable();
+  });
 
-  final String executablePath;
+  final String? _executablePath;
+
+  /// The given path, else looked up on every use, so a Claude Code
+  /// installed while the Host runs is found without a restart.
+  String get executablePath => _executablePath ?? _resolveDefaultExecutable();
   final Map<String, String>? environment;
 
   /// See [ClaudeInputLifetime.idleTimeout].
@@ -29,9 +33,10 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
 
   /// The native installer's copy (`~/.local/bin/claude`, `claude.exe` on
   /// Windows) when it exists, else `claude` from `PATH`.
-  static String _resolveDefaultExecutable() {
-    final env = PlatformEnv.current;
+  String _resolveDefaultExecutable() {
+    final env = _platform;
     return env.findExecutable(env.inHome(['.local', 'bin', 'claude'])) ??
+        env.findExecutable('claude', extraDirs: env.toolInstallDirs) ??
         'claude';
   }
 
@@ -191,11 +196,19 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
       final args = buildArgs(request, settingsPath: settingsFile?.path);
 
       // Preserve subscription OAuth; do not silently switch to paid API keys.
-      final process = await Process.start(
-        _platform.resolveExecutable(executablePath),
+      // The prompt is an argument: started safely even as `claude.cmd`.
+      final command = ProcessCommand.resolve(
+        executablePath,
         args,
+        platform: _platform,
+      );
+      final process = await Process.start(
+        command.executable,
+        command.arguments,
         workingDirectory: request.workingDirectory,
-        environment: ProviderEnvironment.forChild(environment),
+        environment: command.environmentFor(
+          ProviderEnvironment.forChild(environment),
+        ),
         includeParentEnvironment: false,
         runInShell: false,
       );

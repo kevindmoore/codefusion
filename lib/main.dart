@@ -10,9 +10,9 @@ import 'package:codefusion/services/host_launcher.dart';
 import 'package:codefusion/services/macos_bookmark_service.dart';
 import 'package:codefusion/services/native_splash.dart';
 import 'package:codefusion/services/network_watcher.dart';
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:codefusion/services/notification_service.dart';
 import 'package:codefusion/services/update_checker.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
@@ -50,10 +50,12 @@ void _watchNetwork() {
   ).start();
 }
 
-/// Mac release builds: look for a newer published release once at launch.
+/// Desktop release builds (macOS, Windows): look for a newer published
+/// release once at launch.
 /// The app bar shows a button when there is one. Debug runs skip it.
 void _checkForUpdate() {
-  if (!kReleaseMode || kIsWeb || !Platform.isMacOS) return;
+  if (!kReleaseMode || kIsWeb) return;
+  if (!Platform.isMacOS && !Platform.isWindows) return;
   unawaited(getIt<UpdateChecker>().check());
 }
 

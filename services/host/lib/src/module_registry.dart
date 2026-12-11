@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:codefusion_host/src/stack_runner_modules.dart';
 import 'package:core/core.dart';
+import 'package:core/io.dart';
 
 class ModuleRegistry {
   ModuleRegistry() {
@@ -21,10 +22,14 @@ class ModuleRegistry {
   List<DevelopmentModuleDefinition> listModules() => _modules.values.toList();
 
   Future<List<TargetDeviceInfo>> listFlutterDevices() async {
-    final res = await Process.run('flutter', [
-      'devices',
-      '--machine',
-    ], runInShell: false);
+    // `flutter.bat` on Windows, which `Process.run('flutter')` won't find.
+    final command = ProcessCommand.resolve('flutter', ['devices', '--machine']);
+    final res = await Process.run(
+      command.executable,
+      command.arguments,
+      environment: command.environmentFor(null),
+      runInShell: false,
+    );
     if (res.exitCode != 0) return const [];
     try {
       final list = jsonDecode(res.stdout as String) as List;

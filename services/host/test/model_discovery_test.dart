@@ -1,32 +1,46 @@
-@TestOn('mac-os || linux')
-library;
-
 import 'dart:io';
 
 import 'package:codefusion_host/src/model_discovery_service.dart';
 import 'package:test/test.dart';
 
-/// `opencode models` runs a real child process (a shell script here).
+import 'support/fake_tool.dart';
+
+/// `opencode models` runs a real child process (a script here; on Windows
+/// a `.cmd`, like npm's).
 void main() {
   late Directory dir;
   setUp(() => dir = Directory.systemTemp.createTempSync('cf-discovery-'));
   tearDown(() => dir.deleteSync(recursive: true));
 
-  Future<String> script(String body) async {
-    final f = File('${dir.path}/opencode')
-      ..writeAsStringSync('#!/bin/sh\n$body');
-    await Process.run('chmod', ['+x', f.path], runInShell: false);
-    return f.path;
+  // Just enough environment for the fake tool to run.
+  final baseEnv = Platform.isWindows
+      ? {
+          'PATH': Platform.environment['PATH'] ?? '',
+          'SystemRoot': Platform.environment['SystemRoot'] ?? r'C:\Windows',
+        }
+      : {'PATH': '/usr/bin:/bin'};
+
+  bool alive(int pid) {
+    final res = Platform.isWindows
+        ? Process.runSync('tasklist', ['/FI', 'PID eq $pid', '/NH'])
+        : Process.runSync('kill', ['-0', '$pid']);
+    return Platform.isWindows
+        ? (res.stdout as String).contains(' $pid ')
+        : res.exitCode == 0;
   }
 
   test('opencode models never sees paid API keys', () async {
-    final exe = await script(
-      '/usr/bin/env > "${dir.path}/env.txt"\necho "lmstudio/gemma"',
+    final envFile = '${dir.path}/env.txt';
+    final exe = FakeTool.write(
+      dir,
+      'opencode',
+      sh: '/usr/bin/env > "$envFile"\necho "lmstudio/gemma"',
+      cmd: 'set > "$envFile"\necho lmstudio/gemma',
     );
     final ids = await ModelDiscoveryService(
       openCodeExecutable: exe,
       environment: {
-        'PATH': '/usr/bin:/bin',
+        ...baseEnv,
         'KEEP_ME': 'yes',
         'OPENROUTER_API_KEY': 'or',
         'ANTHROPIC_AUTH_TOKEN': 'tok',
@@ -46,23 +60,31 @@ void main() {
   });
 
   test('a hung opencode is killed when discovery gives up', () async {
+    // A program under the wrapper script, like node under npm's opencode.cmd:
+    // ending only the wrapper would leave it running.
     final pidFile = File('${dir.path}/pid');
-    final exe = await script('echo \$\$ > "${pidFile.path}"\nexec sleep 30');
+    File('${dir.path}/hang.dart').writeAsStringSync('''
+import 'dart:io';
+void main() async {
+  File(r'${pidFile.path}').writeAsStringSync('\$pid');
+  await Future<void>.delayed(const Duration(seconds: 30));
+}
+''');
+    final exe = FakeTool.dart(dir, 'opencode', '${dir.path}/hang.dart');
     final watch = Stopwatch()..start();
     final ids = await ModelDiscoveryService(
       openCodeExecutable: exe,
-      environment: {'PATH': '/usr/bin:/bin'},
-      timeout: const Duration(milliseconds: 500),
+      environment: {...Platform.environment},
+      timeout: const Duration(seconds: 3),
     ).openCodeModelIds();
     expect(ids, isEmpty);
     expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
     final pid = int.parse(pidFile.readAsStringSync().trim());
-    var alive = true;
-    for (var i = 0; i < 50 && alive; i++) {
+    var running = true;
+    for (var i = 0; i < 50 && running; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      final res = await Process.run('kill', ['-0', '$pid'], runInShell: false);
-      alive = res.exitCode == 0;
+      running = alive(pid);
     }
-    expect(alive, isFalse, reason: 'the hung process is still running');
+    expect(running, isFalse, reason: 'the hung process is still running');
   });
 }

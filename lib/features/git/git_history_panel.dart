@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/settings/external_editor.dart';
@@ -266,6 +267,7 @@ class _GitHistoryPanelState extends State<GitHistoryPanel> {
                       c['sha'] ?? '',
                       style: const TextStyle(
                         fontFamily: 'monospace',
+                        fontFamilyFallback: monoFallback,
                         fontSize: 11,
                       ),
                     ),

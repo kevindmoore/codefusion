@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/features/conversation/permission_exact_rule_card.dart';
 import 'package:core/core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -158,7 +159,10 @@ class _PermissionAlwaysButtonsState extends State<PermissionAlwaysButtons> {
               if (!exact)
                 TextSpan(
                   text: PermissionAlwaysButtons.describe(widget.rule),
-                  style: const TextStyle(fontFamily: 'monospace'),
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontFamilyFallback: monoFallback,
+                  ),
                 ),
             ],
           ),
@@ -205,6 +209,7 @@ class _PermissionAlwaysButtonsState extends State<PermissionAlwaysButtons> {
                     style: const TextStyle(
                       fontSize: 11,
                       fontFamily: 'monospace',
+                      fontFamilyFallback: monoFallback,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

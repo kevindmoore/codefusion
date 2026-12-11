@@ -31,7 +31,11 @@ class CodexAdapter implements AiProviderAdapter {
 
   @override
   Future<bool> isAvailable() async =>
-      _platform.findExecutable(executablePath) != null;
+      _platform.findExecutable(
+        executablePath,
+        extraDirs: _platform.toolInstallDirs,
+      ) !=
+      null;
 
   /// Finds `codex` as installed (`codex.cmd` from npm on Windows).
   PlatformEnv get _platform => PlatformEnv(environment: environment);
@@ -67,12 +71,21 @@ class CodexAdapter implements AiProviderAdapter {
     try {
       final args = buildArgs(request);
 
-      final process = await Process.start(
-        _platform.resolveExecutable(executablePath),
+      // The prompt is an argument: started safely even as `codex.cmd`.
+      final command = ProcessCommand.resolve(
+        executablePath,
         args,
+        platform: _platform,
+        extraDirs: _platform.toolInstallDirs,
+      );
+      final process = await Process.start(
+        command.executable,
+        command.arguments,
         workingDirectory: request.workingDirectory,
         // Subscription login only: never a paid API key from the Host.
-        environment: ProviderEnvironment.forChild(environment),
+        environment: command.environmentFor(
+          ProviderEnvironment.forChild(environment),
+        ),
         includeParentEnvironment: false,
         runInShell: false,
       );

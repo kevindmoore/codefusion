@@ -22,4 +22,14 @@ class PlatformInfo {
     }
     return Platform.isAndroid || Platform.isIOS;
   }
+
+  /// What the text calls the computer the Host runs on: "Mac" on a Mac,
+  /// "PC" on Windows, otherwise "computer" (a phone can't tell what it
+  /// paired with).
+  static String get computer {
+    if (isMobile || kIsWeb) return 'computer';
+    if (Platform.isMacOS) return 'Mac';
+    if (Platform.isWindows) return 'PC';
+    return 'computer';
+  }
 }

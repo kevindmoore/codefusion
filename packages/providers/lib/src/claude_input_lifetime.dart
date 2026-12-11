@@ -20,6 +20,16 @@ class ClaudeInputLifetime {
 
   final _tasks = <String>{};
   final _pendingToolUseIds = <String>{};
+
+  /// Tools that stop a background task, and the input naming the task.
+  static const _stopTools = {
+    'TaskStop': 'task_id',
+    'KillShell': 'shell_id',
+    'KillBash': 'shell_id',
+  };
+
+  /// The task each pending stop-tool call (by tool_use id) stops.
+  final _stopsByToolUseId = <String, String>{};
   var _sawResult = false;
   var _openPrompts = 0;
 
@@ -43,6 +53,15 @@ class ClaudeInputLifetime {
           for (final block in content) {
             if (block is! Map || block['type'] != 'tool_use') continue;
             final input = block['input'];
+            final stopKey = _stopTools[block['name']];
+            if (stopKey != null && input is Map) {
+              final target = input[stopKey] ?? input['task_id'];
+              final id = block['id'];
+              if (id is String && target is String && target.isNotEmpty) {
+                _stopsByToolUseId[id] = target;
+              }
+              continue;
+            }
             if (input is Map && input['run_in_background'] == true) {
               final id = block['id'];
               if (id is String && id.isNotEmpty) {
@@ -54,17 +73,34 @@ class ClaudeInputLifetime {
         }
         return false;
       case 'user':
+        final content = (message['message'] is Map)
+            ? (message['message'] as Map)['content']
+            : null;
+        // A stopped task (TaskStop / KillShell) is over. Claude may send no
+        // task_notification for it, and waiting for one kept the turn open
+        // forever.
+        if (content is List) {
+          for (final block in content) {
+            if (block is! Map || block['tool_use_id'] is! String) continue;
+            final stopped = _stopsByToolUseId.remove(block['tool_use_id']);
+            if (stopped != null && block['is_error'] != true) {
+              _tasks.remove(stopped);
+            }
+          }
+        }
         // When a backgrounded tool returns its real task id, replace the
         // temporary tool_use id so `task_notification` removes the exact id.
+        // Only `backgroundTaskId` / `isAsync` mean a task started: the
+        // results of TaskStop and TaskOutput carry a `task_id` too, and
+        // counting those re-added a task that had just been stopped.
         final toolResult = message['tool_use_result'];
         if (toolResult is Map) {
+          final async = toolResult['isAsync'] == true;
           final taskId =
-              toolResult['backgroundTaskId'] ?? toolResult['task_id'];
-          final isAsync = toolResult['isAsync'] == true || taskId is String;
+              toolResult['backgroundTaskId'] ??
+              (async ? toolResult['task_id'] : null);
+          final isAsync = async || taskId is String;
           if (isAsync) {
-            final content = (message['message'] is Map)
-                ? (message['message'] as Map)['content']
-                : null;
             if (content is List) {
               for (final block in content) {
                 if (block is Map && block['tool_use_id'] is String) {

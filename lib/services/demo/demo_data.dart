@@ -264,12 +264,12 @@ abstract final class DemoData {
 
   /// What the pretend agent says back in demo mode.
   static const reply =
-      'This is the demo, so no AI ran. Paired with your Mac, CodeFusion '
+      'This is the demo, so no AI ran. Paired with your computer, CodeFusion '
       'would send this to the coding tool you picked (Claude Code, Codex, '
       'Antigravity, OpenCode or a local model) and stream its answer here, '
       'like this one.\n\n'
       'You would see each file it reads and edits, answer its permission '
       'prompts, then review the changes in **Diff** and commit from your '
       'phone. To try it for real, leave the demo and pair with the '
-      'CodeFusion app on your Mac.';
+      'CodeFusion app on your computer.';
 }

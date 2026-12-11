@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/features/git/syntax_highlighter.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -54,6 +55,7 @@ class CodeBlockBubble extends StatelessWidget {
                   r'$',
                   style: TextStyle(
                     fontFamily: 'monospace',
+                    fontFamilyFallback: monoFallback,
                     fontSize: 12.5,
                     color: scheme.outline,
                   ),
@@ -70,6 +72,7 @@ class CodeBlockBubble extends StatelessWidget {
                     text,
                     style: const TextStyle(
                       fontFamily: 'monospace',
+                      fontFamilyFallback: monoFallback,
                       fontSize: 12.5,
                     ),
                   ),

@@ -1,5 +1,7 @@
 import 'package:codefusion/features/home/state/workspace_store.dart';
+import 'package:codefusion/features/terminals/terminal_clipboard.dart';
 import 'package:core/core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
 import 'package:xterm/xterm.dart';
@@ -163,20 +165,46 @@ class _TabStrip extends StatelessWidget {
   }
 }
 
-class _Screen extends StatelessWidget {
+class _Screen extends StatefulWidget {
   const _Screen({required this.store, required this.shell});
 
   final WorkspaceStore store;
   final TerminalInfo shell;
 
   @override
+  State<_Screen> createState() => _ScreenState();
+}
+
+class _ScreenState extends State<_Screen> {
+  final _controller = TerminalController();
+  TerminalClipboard? _clipboard;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final screen = store.terminals.screenFor(shell.id);
+    final shell = widget.shell;
+    final screen = widget.store.terminals.screenFor(shell.id);
+    var clipboard = _clipboard;
+    if (clipboard == null || !identical(clipboard.terminal, screen)) {
+      clipboard = _clipboard = TerminalClipboard(screen, _controller);
+    }
     return TerminalView(
       screen,
       // A new screen (after reconnecting) needs a fresh view.
       key: ObjectKey(screen),
+      controller: _controller,
+      onKeyEvent: clipboard.onKey,
+      onSecondaryTapUp: clipboard.onRightClick,
       autofocus: true,
+      // xterm's text-input client names no window, which Flutter on Windows
+      // refuses ("view ID is null"), so no key would arrive. Reading the
+      // keys directly works there; IME composition isn't available.
+      hardwareKeyboardOnly: defaultTargetPlatform == TargetPlatform.windows,
       readOnly: !shell.isRunning,
       padding: const EdgeInsets.all(6),
       textStyle: const TerminalStyle(fontSize: 12.5),

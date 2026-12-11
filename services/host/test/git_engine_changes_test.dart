@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:codefusion_host/src/git_engine.dart';
@@ -85,5 +86,33 @@ void main() {
       GitEngine.changeFingerprint(dir.path, second),
       GitEngine.changeFingerprint(dir.path, first),
     );
+  });
+
+  group('index lock held by another git program', () {
+    test('staging waits for a short lock to go', () async {
+      await File('${dir.path}/notes.txt').writeAsString('a\nb\nc\nd\n');
+      final lock = File('${dir.path}/.git/index.lock')..writeAsStringSync('');
+      Timer(const Duration(milliseconds: 600), lock.deleteSync);
+
+      await git.stageFiles(dir.path, ['notes.txt']);
+
+      expect(await git.listStagedPaths(dir.path), ['notes.txt']);
+    });
+
+    test('a lock that stays is reported with what to do', () async {
+      await File('${dir.path}/notes.txt').writeAsString('a\nb\nc\nd\n');
+      File('${dir.path}/.git/index.lock').writeAsStringSync('');
+
+      await expectLater(
+        git.stageFiles(dir.path, ['notes.txt']),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('delete .git/index.lock'),
+          ),
+        ),
+      );
+    });
   });
 }

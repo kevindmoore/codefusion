@@ -1,3 +1,4 @@
+import 'package:codefusion_host/src/permissions/permission_path.dart';
 import 'package:codefusion_host/src/permissions/shell_command_parser.dart';
 import 'package:codefusion_host/src/permissions/symlink_resolver.dart';
 
@@ -31,7 +32,7 @@ class RedirectPolicy {
     if (targets.isEmpty) return true;
     final staysInside = _cwdStaysInside(commands, root);
     final vars = <String, String>{
-      if (staysInside && root != null) 'PWD': root,
+      if (staysInside && root != null) 'PWD': PermissionPath.slashes(root),
       ...assignments,
     };
     return targets.every(
@@ -73,9 +74,12 @@ class RedirectPolicy {
     String? home,
     bool relativeOk = true,
   }) {
-    if (target.isEmpty || RegExp(r'[$`*?\[\]{}]').hasMatch(target)) {
+    // A backslash is a shell escape, so the file it names is unclear.
+    if (target.isEmpty || RegExp(r'[$`*?\[\]{}\\]').hasMatch(target)) {
       return false;
     }
+    root = root == null ? null : PermissionPath.slashes(root);
+    home = home == null ? null : PermissionPath.slashes(home);
     var path = target;
     if (path.startsWith('~/') && home != null) {
       path = '$home${path.substring(1)}';
@@ -83,7 +87,7 @@ class RedirectPolicy {
     if (path.startsWith('~')) return false;
     final segments = path.split('/');
     if (segments.contains('..') || segments.contains('.git')) return false;
-    if (!path.startsWith('/')) {
+    if (!PermissionPath.isAbsolute(path)) {
       if (!relativeOk || root == null) return false;
       return _landsInside('${_withSlash(root)}$path', root);
     }
@@ -100,6 +104,7 @@ class RedirectPolicy {
   /// target is checked against [root] even after a `cd` into a subfolder.
   static bool _landsInside(String path, String? root) {
     final resolved = SymlinkResolver.resolve(path);
+    // Compared as text, so on Windows a difference in case asks.
     if (resolved == null) return false;
     final realRoot = root == null ? null : SymlinkResolver.resolve(root);
     if (realRoot != null && resolved.startsWith(_withSlash(realRoot))) {
@@ -115,6 +120,7 @@ class RedirectPolicy {
   /// `false` if a `cd`/`pushd`/`popd` may have moved the shell out of the
   /// project, which would make a relative redirect land somewhere else.
   static bool _cwdStaysInside(List<ShellSimpleCommand> commands, String? root) {
+    root = root == null ? null : PermissionPath.slashes(root);
     for (final c in commands) {
       if (c.name == 'popd') return false;
       if (c.name != 'cd' && c.name != 'pushd') continue;
@@ -122,10 +128,10 @@ class RedirectPolicy {
       if (arg.isEmpty || arg.startsWith('-') || arg.startsWith('~')) {
         return false;
       }
-      if (RegExp(r'[$`*?]').hasMatch(arg) || arg.contains(' ')) return false;
+      if (RegExp(r'[$`*?\\]').hasMatch(arg) || arg.contains(' ')) return false;
       final clean = arg.replaceAll(RegExp('["\']'), '');
       if (clean.split('/').contains('..')) return false;
-      if (clean.startsWith('/') &&
+      if (PermissionPath.isAbsolute(clean) &&
           (root == null || !_withSlash(clean).startsWith(_withSlash(root)))) {
         return false;
       }

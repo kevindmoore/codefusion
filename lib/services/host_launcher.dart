@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:codefusion/services/host_launch_state.dart';
 import 'package:codefusion/services/host_service_channel.dart';
 import 'package:codefusion/services/login_shell_path.dart';
+import 'package:core/io.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:signals/signals_flutter.dart';
 
@@ -15,15 +16,22 @@ typedef HostProcessStarter = Future<int> Function(
   String workingDirectory,
 );
 
-/// Starts the CodeFusion Host bundled in the macOS app, so nobody has to run
-/// a script first.
+/// Starts the CodeFusion Host bundled with the desktop app, so nobody has to
+/// run a script first.
 ///
 /// On launch it asks `/health` whether a Host already answers (for example
 /// one started by `scripts/restart_dev.sh` or the login item) and uses it.
-/// Otherwise it starts `Contents/Helpers/CodeFusionHost/bin/codefusion_host`
-/// detached, with the user's login-shell `PATH`, its output appended to
-/// `~/.codefusion/host.log`, and waits for `/health`. The detached Host keeps
+/// Otherwise it starts the bundled Host detached and waits for `/health`:
+/// on macOS `Contents/Helpers/CodeFusionHost/bin/codefusion_host` with the
+/// user's login-shell `PATH` and its output appended to
+/// `~/.codefusion/host.log`; on Windows
+/// `CodeFusionHost\bin\codefusion_host.exe` next to the app, with the app's
+/// own `PATH` (the Host writes its log itself). The detached Host keeps
 /// running after the app quits unless [keepRunning] is off.
+///
+/// Everything platform-specific (listing a port's listeners, naming and
+/// stopping a process, the background start) goes through
+/// [PlatformCommands].
 ///
 /// Without a bundled Host (mobile, tests, some dev runs) or with a Host on
 /// another machine it does nothing: [state] stays
@@ -46,22 +54,28 @@ class HostLauncher {
     Future<SharedPreferences> Function()? prefsProvider,
     HostServiceChannel? native,
     Map<String, String>? environment,
+    PlatformCommands? platform,
     this.startTimeout = const Duration(seconds: 15),
     this.stopTimeout = const Duration(seconds: 10),
     this.pollInterval = const Duration(milliseconds: 250),
-  }) : _env = environment ?? Platform.environment,
+  }) : _platformEnv = PlatformEnv(
+         environment: environment,
+         isWindows: platform?.env.isWindows,
+       ),
+       _commands = platform ?? PlatformCommands.current,
        _path = loginShellPath ?? LoginShellPath(),
        _healthCheck = healthCheck ?? _httpHealthCheck,
        _startProcess = startProcess ?? _startDetached,
-       _listeningPids = listeningPids ?? _lsofPids,
-       _terminate = terminate ?? _sigterm,
-       _forceKill = forceKill ?? _sigkill,
-       _processCommand = processCommand ?? _psCommand,
        _portInUse = portInUse ?? _connects,
        _now = clock ?? DateTime.now,
        _sleep = sleep ?? _delay,
        _prefsProvider = prefsProvider ?? SharedPreferences.getInstance,
        native = native ?? HostServiceChannel() {
+    final commands = _commands;
+    _listeningPids = listeningPids ?? commands.listeningPids;
+    _terminate = terminate ?? (pid) => commands.stop(pid);
+    _forceKill = forceKill ?? (pid) => commands.stop(pid, force: true);
+    _processCommand = processCommand ?? commands.processName;
     executable =
         bundledHostPath ?? (detectBundledHost ? _findBundledHost() : null);
     final local = const {
@@ -84,20 +98,27 @@ class HostLauncher {
 
   static const keepRunningKey = 'host_keep_running_v1';
 
-  /// The bundled Host, relative to the app's `Contents` folder.
+  /// The bundled Host on macOS, relative to the app's `Contents` folder.
   static const bundledRelativePath =
       'Helpers/CodeFusionHost/bin/codefusion_host';
 
-  final Map<String, String> _env;
+  /// The bundled Host on Windows, relative to the folder of the app's
+  /// `.exe` (the layout `dart build cli` makes: `bin\` beside `lib\`).
+  static const windowsBundledRelativePath =
+      r'CodeFusionHost\bin\codefusion_host.exe';
+
+  final PlatformEnv _platformEnv;
+  final PlatformCommands _commands;
   final LoginShellPath _path;
   final Future<bool> Function(Uri health) _healthCheck;
   final HostProcessStarter _startProcess;
-  final Future<List<int>> Function(int port) _listeningPids;
-  final void Function(int pid) _terminate;
-  final void Function(int pid) _forceKill;
+  late final Future<List<int>> Function(int port) _listeningPids;
+  late final void Function(int pid) _terminate;
+  late final void Function(int pid) _forceKill;
 
-  /// The command a pid runs (`ps -o comm=`), or `null` when none runs.
-  final Future<String?> Function(int pid) _processCommand;
+  /// What a pid runs ([PlatformCommands.processName]), or `null` when none
+  /// runs.
+  late final Future<String?> Function(int pid) _processCommand;
 
   /// Whether something accepts connections on the port.
   final Future<bool> Function(String host, int port) _portInUse;
@@ -264,26 +285,26 @@ class HostLauncher {
   Future<bool> _start() async {
     state.value = HostLaunchState.starting;
     lastError.value = null;
+    final home = _platformEnv.home;
+    final dataDir = Directory(_platformEnv.dataDir);
+    final logPath = _platformEnv.paths.join(dataDir.path, 'host.log');
+    final seeLog = 'See $logPath.';
     try {
-      final home = _env['HOME'] ?? '';
-      final dataDir = Directory('$home/.codefusion');
       if (!dataDir.existsSync()) dataDir.createSync(recursive: true);
-      final logPath = '${dataDir.path}/host.log';
       rotateLog(logPath);
-      final pid = await _startProcess(
-        // An explicit shell with a fixed script (no user input) only
-        // appends the Host's stdout/stderr to the log, then becomes the
-        // Host (`exec`), so the pid is the Host's.
-        '/bin/sh',
-        ['-c', r'exec "$0" >>"$1" 2>&1', executable!, logPath],
-        {
-          'PATH': await _path.resolve(),
-          'CODEFUSION_HOST_PORT': '$port',
-          // The Host need not ask the login shell again.
-          'CODEFUSION_LOGIN_PATH_RESOLVED': '1',
-        },
-        home.isEmpty ? Directory.current.path : home,
+      final (exe, args) = _commands.backgroundCommand(
+        executable!,
+        const [],
+        logPath,
       );
+      final pid = await _startProcess(exe, args, {
+        // Windows: the app already has the user's PATH, and adding a
+        // second `PATH` beside the inherited `Path` would be ambiguous.
+        if (!_platformEnv.isWindows) 'PATH': await _path.resolve(),
+        'CODEFUSION_HOST_PORT': '$port',
+        // The Host need not ask the login shell again.
+        'CODEFUSION_LOGIN_PATH_RESOLVED': '1',
+      }, home.isEmpty ? Directory.current.path : home);
       startedPid = pid;
       await _syncStopOnQuit();
       final deadline = _now().add(startTimeout);
@@ -296,9 +317,8 @@ class HostLauncher {
         if (await _processCommand(pid) == null) {
           error = healthy
               ? 'Another Host answers on port $port; the new one exited. '
-                    'See ~/.codefusion/host.log.'
-              : 'The Host exited right after starting. '
-                    'See ~/.codefusion/host.log.';
+                    '$seeLog'
+              : 'The Host exited right after starting. $seeLog';
           break;
         }
         if (healthy) {
@@ -318,7 +338,7 @@ class HostLauncher {
       lastError.value =
           error ??
           "The Host didn't answer within ${startTimeout.inSeconds} s. "
-              'See ~/.codefusion/host.log.';
+              '$seeLog';
       await _forgetIfExited();
     } catch (e) {
       lastError.value = 'Could not start the Host: $e';
@@ -378,8 +398,10 @@ class HostLauncher {
     final pid = startedPid;
     if (pid == null) return null;
     final command = await _processCommand(pid);
-    final name = executable?.split('/').last ?? 'codefusion_host';
-    if (command != null && command.trim().split('/').last == name) return pid;
+    if (command != null &&
+        _commands.isProgram(command, executable ?? 'codefusion_host')) {
+      return pid;
+    }
     startedPid = null;
     await _syncStopOnQuit();
     return null;
@@ -425,10 +447,17 @@ class HostLauncher {
   }
 
   static String? _findBundledHost() {
-    if (!Platform.isMacOS) return null;
-    // .../CodeFusion.app/Contents/MacOS/CodeFusion
-    final contents = File(Platform.resolvedExecutable).parent.parent;
-    final exe = File('${contents.path}/$bundledRelativePath');
+    final app = File(Platform.resolvedExecutable);
+    final File exe;
+    if (Platform.isMacOS) {
+      // .../CodeFusion.app/Contents/MacOS/CodeFusion
+      exe = File('${app.parent.parent.path}/$bundledRelativePath');
+    } else if (Platform.isWindows) {
+      // ...\CodeFusion\codefusion.exe
+      exe = File('${app.parent.path}\\$windowsBundledRelativePath');
+    } else {
+      return null;
+    }
     return exe.existsSync() ? exe.path : null;
   }
 
@@ -463,39 +492,7 @@ class HostLauncher {
     return proc.pid;
   }
 
-  static Future<List<int>> _lsofPids(int port) async {
-    final result = await Process.run('/usr/sbin/lsof', [
-      '-nP',
-      '-t',
-      '-iTCP:$port',
-      '-sTCP:LISTEN',
-    ], runInShell: false);
-    return [
-      for (final line in '${result.stdout}'.split('\n'))
-        ?int.tryParse(line.trim()),
-    ];
-  }
-
-  static void _sigterm(int pid) => Process.killPid(pid, ProcessSignal.sigterm);
-
-  static void _sigkill(int pid) => Process.killPid(pid, ProcessSignal.sigkill);
-
   static Future<void> _delay(Duration d) => Future<void>.delayed(d);
-
-  static Future<String?> _psCommand(int pid) async {
-    try {
-      final result = await Process.run('/bin/ps', [
-        '-p',
-        '$pid',
-        '-o',
-        'comm=',
-      ], runInShell: false);
-      final command = '${result.stdout}'.trim();
-      return result.exitCode == 0 && command.isNotEmpty ? command : null;
-    } catch (_) {
-      return null;
-    }
-  }
 
   static Future<bool> _connects(String host, int port) async {
     try {

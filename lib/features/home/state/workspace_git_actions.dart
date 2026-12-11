@@ -11,6 +11,16 @@ import 'package:host_client/host_client.dart';
 final _refreshSeq = Expando<int>('changedFilesRefreshSeq');
 
 extension WorkspaceGitActions on WorkspaceStore {
+  /// What the change list is compared with. Uncommitted work is measured
+  /// against HEAD: the Host's baseline on a branch is where it split from
+  /// main, which would also list everything already committed on the branch.
+  /// A repo with no commits yet keeps the baseline (the empty tree).
+  String _compareRev(GitBaseline baseline) =>
+      comparisonMode.value == GitComparisonMode.uncommitted &&
+          baseline.baseSha != '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+      ? 'HEAD'
+      : baseline.baseSha;
+
   Future<void> refreshChangedFiles({bool forceBaseline = false}) async {
     final proj = selectedProject.value;
     if (proj == null || !client.isConnected) return;
@@ -39,7 +49,7 @@ extension WorkspaceGitActions on WorkspaceStore {
     final results = await Future.wait([
       client.getChangedFiles(
         baseline.executionDir,
-        baseline.baseSha,
+        _compareRev(baseline),
         mode: comparisonMode.value.name,
       ),
       client.listStagedPaths(baseline.executionDir),
@@ -165,7 +175,7 @@ extension WorkspaceGitActions on WorkspaceStore {
     if (baseline != null && client.isConnected) {
       final hunks = await client.getFileDiff(
         baseline.executionDir,
-        baseline.baseSha,
+        _compareRev(baseline),
         filePath,
         mode: comparisonMode.value.name,
       );
@@ -180,7 +190,7 @@ extension WorkspaceGitActions on WorkspaceStore {
     if (baseline == null || !client.isConnected) return null;
     return client.getFileImages(
       baseline.executionDir,
-      baseline.baseSha,
+      _compareRev(baseline),
       filePath,
       mode: comparisonMode.value.name,
     );

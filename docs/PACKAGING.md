@@ -1,4 +1,6 @@
-# Packaging the macOS app
+# Packaging the desktop app
+
+macOS first; Windows is [below](#windows).
 
 CodeFusion.app carries its own Host, so nobody has to run a script to
 start it.
@@ -108,7 +110,7 @@ a `lipo`-merged Host.
 
 `lib/services/update_checker.dart` asks
 `api.github.com/repos/kevindmoore/codefusion/releases/latest` once at
-launch (Mac release builds only) and when Settings opens. Drafts and
+launch (macOS and Windows release builds) and when Settings opens. Drafts and
 pre-releases never count. A newer version shows a download button in the
 toolbar and in **Settings → Updates**; both open the release page. It does
 not download or install anything (Sparkle could do that later; its Flutter
@@ -135,3 +137,189 @@ HOME=/tmp/cfprobe CODEFUSION_HOST_PORT=7499 \
   build/macos/Build/Products/Debug/CodeFusion.app/Contents/Helpers/CodeFusionHost/bin/codefusion_host
 curl http://127.0.0.1:7499/health
 ```
+
+## Windows
+
+A per-user installer, `CodeFusion-<version>-Setup.exe`, made with
+[Inno Setup](https://jrsoftware.org/isinfo.php). It needs no administrator
+prompt and installs to `%LOCALAPPDATA%\Programs\CodeFusion` (where VS Code
+and other developer tools go), with a Start menu entry and an uninstaller.
+A newer installer updates the app in place. `%USERPROFILE%\.codefusion`
+(projects, conversations, pairing) is never touched, by updates or by
+uninstalling.
+
+MSIX was not used: its container limits starting arbitrary command-line
+tools, which is what CodeFusion does all day.
+
+### What is installed
+
+| Path in the install folder | What it is |
+|---|---|
+| `codefusion.exe`, `*.dll`, `data\` | The Flutter app (`flutter build windows`) |
+| `CodeFusionHost\bin\codefusion_host.exe` | The Host, built with `dart build cli` |
+| `CodeFusionHost\lib\sqlite3.dll` | Its native sqlite3 library |
+
+`HostLauncher` looks for the Host there, next to `codefusion.exe`, and
+starts it like on macOS (see above). Windows has no login shell, so the
+Host gets the app's own `PATH`, and it writes `host.log` itself. With
+*Keep CodeFusion Host running after you quit* off, the app stops the Host
+when its window closes (in Dart; macOS does it natively).
+
+Unlike macOS, the Host is **not** added by `flutter build windows` or
+`flutter run -d windows`: dev runs use the Host from
+`scripts/restart_dev.ps1`, and only the release script bundles one.
+
+The installer (`packaging/windows/codefusion.iss`) stops the bundled Host
+before replacing or removing its files. It matches the Host by its full
+path in the install folder, so a development Host (`dart run`) keeps
+running. Its `AppId` must never change: Windows uses it to recognize an
+update.
+
+There is no "Start Host when you log in" item on Windows yet; Settings
+shows that row only on macOS.
+
+### Signing
+
+Unsigned installers work, but SmartScreen warns about them ("Windows
+protected your PC") until enough people have run them. Two setups are
+supported; the script uses whichever is configured, in the environment or
+in the checkout's `.env`.
+
+#### Option A: Azure Artifact Signing (recommended)
+
+Microsoft's signing service, formerly *Trusted Signing*; pages and role
+names use both names. About $10/month (Basic). Microsoft holds the key and
+the certificate, so there is no hardware token, and Microsoft-issued
+signatures build SmartScreen reputation quickly. **Individual developers
+qualify only in the United States and Canada**; elsewhere, use option B.
+
+One-time setup (a few minutes of clicking, then waiting days for identity
+validation):
+
+1. **Azure subscription.** Sign in at portal.azure.com with a
+   pay-as-you-go subscription. The billing account's name and address must
+   match your government ID exactly, because the validation form uses them.
+2. **Register the provider.** Subscription → Resource providers →
+   `Microsoft.CodeSigning` → Register (or
+   `az provider register --namespace Microsoft.CodeSigning`).
+3. **Create the signing account.** Search the portal for *Artifact
+   Signing* (or *Trusted Signing*) → Create: a resource group, a name
+   (e.g. `codefusion`), a region near you, and the Basic tier. The region
+   decides the **endpoint** URL, shown on the account's overview page (for
+   example `https://eus.codesigning.azure.net` for East US).
+4. **Give yourself the roles.** On the account: Access control (IAM) →
+   Add role assignment, for your own user:
+   - *Artifact (Trusted) Signing Identity Verifier*, to request validation
+   - *Artifact (Trusted) Signing Certificate Profile Signer*, the only role
+     that can sign
+5. **Validate your identity.** Account → Identity validation → New →
+   **Public** → **Individual**. You confirm with a government ID and a
+   selfie through Microsoft's verification partner. Wait until the status
+   is **Completed** (often a few days).
+6. **Create a certificate profile.** Account → Certificate profiles →
+   Create → **Public Trust**, choosing the completed validation. Note the
+   profile's name.
+7. **Install the tools on this PC:**
+   ```
+   winget install -e --id Microsoft.Azure.ArtifactSigningClientTools
+   winget install -e --id Microsoft.AzureCLI
+   ```
+   The client tools contain the signing plugin
+   (`Azure.CodeSigning.Dlib.dll`) and a recent `signtool.exe`; the script
+   finds both. Then sign in once with `az login`. The plugin uses that
+   login, which lasts a while; when it expires, signing fails with an
+   authentication error, and `az login` again fixes it.
+8. **Write `metadata.json`**, outside the checkout, for example
+   `%USERPROFILE%\.codefusion-signing\metadata.json`:
+   ```json
+   {
+     "Endpoint": "https://eus.codesigning.azure.net",
+     "CodeSigningAccountName": "codefusion",
+     "CertificateProfileName": "codefusion-public"
+   }
+   ```
+9. **Point the script at it**, in the checkout's `.env` (not committed):
+   ```
+   CODEFUSION_SIGN_METADATA=C:\Users\<you>\.codefusion-signing\metadata.json
+   ```
+   Only if the script can't find the plugin, also set
+   `CODEFUSION_SIGN_DLIB` to the full path of `Azure.CodeSigning.Dlib.dll`.
+
+A `403 Forbidden` while signing almost always means one of these: the
+Signer role is missing (or was added minutes ago), a name or the endpoint
+in `metadata.json` is wrong, or the validation or profile isn't active yet.
+
+#### Option B: a certificate you buy
+
+An OV code-signing certificate from a CA (Sectigo, DigiCert, SSL.com…),
+roughly $200–400 a year. Since 2023 the key must live on a hardware token
+or in the CA's cloud HSM, so the CA ships a USB token or sets up their
+signing service. EV certificates no longer skip SmartScreen's reputation
+check, so OV is enough.
+
+Plug in the token so Windows lists the certificate (`certmgr.msc` →
+Personal → Certificates), copy its thumbprint (double-click → Details →
+Thumbprint), and set in `.env`:
+
+```
+CODEFUSION_SIGN_THUMBPRINT=<thumbprint without spaces>
+```
+
+The token's software may ask for its PIN for each file signed (three per
+release).
+
+With either set up, the script signs `codefusion.exe`,
+`codefusion_host.exe` and the installer, with a timestamp, and checks
+that Windows trusts the installer's signature. With neither, it builds an
+unsigned installer and says so. Signing is done on a copy
+(`build\windows_release\`), so Flutter's own output in `build\windows\` is
+never signed and can't carry an old signature into a later build.
+
+Tested on 2026-12-11 with a temporary self-signed certificate: all three
+files were signed and timestamped, and the trust check rejected the
+self-signed root, as it should. The Azure route is untested until an
+account exists: its setup checks (missing plugin, missing or invalid
+`metadata.json`) were tried, the signing call itself was not.
+
+### Making a release
+
+1. Once: `winget install JRSoftware.InnoSetup`, the signing setup above,
+   and `winget install GitHub.cli` then `gh auth login` if you use
+   `-Draft`.
+2. Use the same `version:` in `pubspec.yaml` as the Mac release (the tag
+   is `v<version>`).
+3. Run `tool\release_windows.ps1` (from PowerShell:
+   `powershell -ExecutionPolicy Bypass -File tool\release_windows.ps1`). It
+   builds the app and the Host, starts the bundled Host on a spare port
+   with a throwaway data folder to check that it answers `/health`, signs,
+   and makes the installer. Output, in `build\release\`:
+   - `CodeFusion-<version>-Setup.exe` and its `.sha256`
+   - `notes-windows.md`, the Windows part of the release notes
+4. `-Draft` uploads it. If `tool/release_mac.sh --draft` already made the
+   draft for this version, the installer is added to it; otherwise a new
+   draft is made. Paste the Windows notes into the draft and press
+   **Publish** when both downloads are there.
+
+`-Unsigned` skips signing even when it is set up, for a quick local
+installer. The script also works from a 32-bit (x86) PowerShell.
+
+To try an installer without touching your installed copy:
+
+```
+CodeFusion-<version>-Setup.exe /VERYSILENT /NOICONS /DIR=%TEMP%\cf-test
+%TEMP%\cf-test\unins000.exe /VERYSILENT
+```
+
+### x64 only
+
+`dart build cli` builds the Host for the CPU it runs on, so the script
+refuses to run on a Windows on ARM PC. The x64 build runs on ARM PCs
+through Windows' x64 emulation. A native ARM64 build would need an ARM64
+PC to build the Host and `flutter build windows` for ARM64.
+
+### winget (optional)
+
+Once releases are signed, the installer can be submitted to
+[winget-pkgs](https://github.com/microsoft/winget-pkgs) (for example with
+`wingetcreate new <installer URL>`), like the Homebrew cask on macOS. Inno
+Setup installers accept the `/VERYSILENT` switch winget uses.

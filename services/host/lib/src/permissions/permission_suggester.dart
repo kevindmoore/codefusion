@@ -1,3 +1,4 @@
+import 'package:codefusion_host/src/permissions/permission_path.dart';
 import 'package:codefusion_host/src/permissions/permission_rule_matcher.dart';
 import 'package:codefusion_host/src/permissions/redirect_policy.dart';
 import 'package:codefusion_host/src/permissions/shell_command_extractor.dart';
@@ -142,8 +143,9 @@ class PermissionSuggester {
       );
     }
     if (_fileTools.contains(toolName) || toolName == 'NotebookEdit') {
-      final path =
-          (input['file_path'] ?? input['notebook_path']) as String? ?? '';
+      final path = PermissionPath.slashes(
+        (input['file_path'] ?? input['notebook_path']) as String? ?? '',
+      );
       if (path.isEmpty) return _single(toolName);
       final slash = path.lastIndexOf('/');
       final dir = slash > 0 ? path.substring(0, slash) : path;

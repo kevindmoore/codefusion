@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/features/conversation/code_block_bubble.dart';
 import 'package:codefusion/features/conversation/file_link_chip.dart';
 import 'package:codefusion/features/conversation/formatted_message_text.dart';
@@ -115,6 +116,7 @@ class MessageBubble extends StatelessWidget {
                 summary.title,
                 style: TextStyle(
                   fontFamily: 'monospace',
+                  fontFamilyFallback: monoFallback,
                   fontSize: 11.5,
                   color: scheme.onSurfaceVariant,
                 ),
@@ -129,6 +131,7 @@ class MessageBubble extends StatelessWidget {
                         summary.detail,
                         style: const TextStyle(
                           fontFamily: 'monospace',
+                          fontFamilyFallback: monoFallback,
                           fontSize: 11,
                         ),
                       ),
@@ -189,7 +192,11 @@ class MessageBubble extends StatelessWidget {
             children: [
               Text(
                 entry.toolDetails!,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontFamilyFallback: monoFallback,
+                  fontSize: 11,
+                ),
               ),
             ],
           ),

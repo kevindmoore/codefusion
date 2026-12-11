@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
 import 'package:host_client/host_client.dart';
@@ -61,7 +62,11 @@ class _PermissionRulesDialogState extends State<PermissionRulesDialog> {
   @override
   Widget build(BuildContext context) {
     final list = _list;
-    const mono = TextStyle(fontSize: 12, fontFamily: 'monospace');
+    const mono = TextStyle(
+      fontSize: 12,
+      fontFamily: 'monospace',
+      fontFamilyFallback: monoFallback,
+    );
     return AlertDialog(
       title: const Text('Tool permissions'),
       content: SizedBox(

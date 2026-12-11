@@ -54,6 +54,7 @@ void main() {
             'HOME': '/Users/me',
             'PATH': '/usr/bin:/bin',
           },
+          isWindows: false,
           runner: (exe, args, timeout) async {
             calls.add((exe, args));
             return (
@@ -98,8 +99,23 @@ void main() {
       final resolved = await LoginShellPath(
         environment: const {'SHELL': '/bin/zsh', 'HOME': '', 'PATH': '/a'},
         runner: (_, _, _) => throw TimeoutException('slow'),
+        isWindows: false,
       ).resolve();
       expect(resolved, startsWith('/a:'));
+    });
+
+    test('Windows uses its own PATH and starts no shell', () async {
+      var ran = false;
+      final resolved = await LoginShellPath(
+        environment: const {'Path': r'C:\Windows;C:\Tools'},
+        runner: (_, _, _) async {
+          ran = true;
+          return (exitCode: 0, stdout: '');
+        },
+        isWindows: true,
+      ).resolve();
+      expect(resolved, r'C:\Windows;C:\Tools');
+      expect(ran, isFalse);
     });
   });
 }

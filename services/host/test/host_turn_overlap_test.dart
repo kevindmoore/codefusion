@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:codefusion_host/src/host_service.dart';
@@ -38,7 +39,11 @@ class _ChatAdapter implements AiProviderAdapter {
       conversationId: request.conversationId,
       kind: AgentEventKind.toolCall,
       toolName: 'Edit',
-      toolInput: '{"file_path":"$path","old_string":"a","new_string":"b"}',
+      toolInput: jsonEncode({
+        'file_path': path,
+        'old_string': 'a',
+        'new_string': 'b',
+      }),
     );
     started.add(file);
     if (wait) await _gate.future;
@@ -157,6 +162,11 @@ void main() {
         'new.txt',
       });
     });
+
+    test('takes a Windows path in any case, with / like git', () {
+      final input = jsonEncode({'file_path': r'c:\Repo\lib\a.dart'});
+      expect(editedPaths('Edit', input, r'C:\repo'), {'lib/a.dart'});
+    }, testOn: 'windows');
 
     test('ignores reads and searches', () {
       expect(editedPaths('Read', '{"file_path":"/p/a.dart"}', '/p'), isEmpty);

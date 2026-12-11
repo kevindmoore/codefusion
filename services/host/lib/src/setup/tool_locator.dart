@@ -9,8 +9,10 @@ import 'package:core/io.dart';
 /// searches, in order: the Host's `PATH`, the login shell's `PATH`, and the
 /// folders common installers use. It never assumes a tool is in one of them.
 ///
-/// On Windows there is no login shell to ask; `PATH` there is already the
-/// user's full one, and `PATHEXT` decides what runs (`claude.cmd`).
+/// On Windows there is no login shell; the registry's current `PATH` takes
+/// its place, because the Host's own `PATH` is whatever its starter had,
+/// which can predate a tool's install. `PATHEXT` decides what runs
+/// (`claude.cmd`).
 class ToolLocator {
   ToolLocator({
     Map<String, String>? environment,
@@ -25,7 +27,7 @@ class ToolLocator {
        _loginShellPath =
            loginShellPath ??
            ((isWindows ?? Platform.isWindows)
-               ? (() async => null)
+               ? (() => WindowsCommands().registryPath())
                : _readLoginShellPath);
 
   final PlatformEnv _platform;
@@ -55,6 +57,8 @@ class ToolLocator {
     final appData = env['APPDATA'] ?? '';
     final local = env['LOCALAPPDATA'] ?? '';
     final programFiles = env['ProgramFiles'] ?? r'C:\Program Files';
+    final programFilesX86 =
+        env['ProgramFiles(x86)'] ?? r'C:\Program Files (x86)';
     return [
       if (appData.isNotEmpty) w.join(appData, 'npm'),
       if (home.isNotEmpty) ...[
@@ -64,10 +68,15 @@ class ToolLocator {
       ],
       if (local.isNotEmpty) ...[
         w.join(local, 'Microsoft', 'WinGet', 'Links'),
+        // Codex's own installer.
+        w.join(local, 'Programs', 'OpenAI', 'Codex', 'bin'),
         w.join(local, 'Programs', 'Git', 'cmd'),
       ],
       w.join(programFiles, 'Git', 'cmd'),
       w.join(programFiles, 'nodejs'),
+      // Cloudflare's MSI (and winget's Cloudflare.cloudflared).
+      w.join(programFilesX86, 'cloudflared'),
+      w.join(programFiles, 'cloudflared'),
     ];
   }
 

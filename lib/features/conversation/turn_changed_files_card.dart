@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/app/app_theme.dart';
 import 'package:codefusion/features/conversation/code_block_bubble.dart';
 import 'package:codefusion/features/conversation/file_reference.dart';
@@ -76,6 +77,7 @@ class TurnChangedFilesCard extends StatelessWidget {
                         style: const TextStyle(
                           fontSize: 11.5,
                           fontFamily: 'monospace',
+                          fontFamilyFallback: monoFallback,
                         ),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -98,6 +100,7 @@ class TurnChangedFilesCard extends StatelessWidget {
                       style: const TextStyle(
                         fontSize: 11,
                         fontFamily: 'monospace',
+                        fontFamilyFallback: monoFallback,
                       ),
                     ),
                     const SizedBox(width: 6),

@@ -1,7 +1,9 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/features/conversation/chat_display_items.dart';
 import 'package:codefusion/features/conversation/code_block_bubble.dart';
 import 'package:codefusion/features/conversation/file_reference.dart';
 import 'package:codefusion/features/conversation/message_bubble.dart';
+import 'package:core/core.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// "Read 5 files": a run of consecutive Read tool calls folded into one line.
@@ -18,6 +20,7 @@ class ReadGroupTile extends StatelessWidget {
     final label = files.length == 1 ? '1 file' : '${files.length} files';
     final style = TextStyle(
       fontFamily: 'monospace',
+      fontFamilyFallback: monoFallback,
       fontSize: 11.5,
       color: scheme.onSurfaceVariant,
     );
@@ -64,7 +67,7 @@ class ReadGroupTile extends StatelessWidget {
                               child: Tooltip(
                                 message: path,
                                 child: Text(
-                                  path.split('/').last,
+                                  FileNames.of(path),
                                   style: style.copyWith(fontSize: 11),
                                   overflow: TextOverflow.ellipsis,
                                 ),

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:codefusion_host/src/runners/flutter_machine_session.dart';
 import 'package:core/core.dart';
 import 'package:core/io.dart';
+import 'package:path/path.dart' as p;
 
 /// What a runner action did, with a line for the log when there is one.
 typedef RunnerActionResult = ({bool ok, String? message});
@@ -217,17 +218,24 @@ class ProcessEngine {
     if (_isFlutterRun(config.executable, args) &&
         !args.contains('--pid-file')) {
       final safeId = config.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-      pidFilePath =
-          '${Directory.systemTemp.path}/codefusion_flutter_$safeId.pid';
+      pidFilePath = p.join(
+        Directory.systemTemp.path,
+        'codefusion_flutter_$safeId.pid',
+      );
       args.addAll(['--pid-file', pidFilePath]);
     }
     final Process process;
     try {
+      // Finds `flutter.bat`, `npm.cmd` and `gradlew.bat` on Windows, and
+      // keeps `cmd.exe` from reading their arguments as shell syntax.
+      final command = ProcessCommand.resolve(config.executable, args);
       process = await Process.start(
-        config.executable,
-        args,
+        command.executable,
+        command.arguments,
         workingDirectory: config.workingDirectory,
-        environment: config.environment.isEmpty ? null : config.environment,
+        environment: command.environmentFor(
+          config.environment.isEmpty ? null : config.environment,
+        ),
         runInShell: false,
       );
     } on ProcessException catch (e) {
@@ -262,8 +270,9 @@ class ProcessEngine {
   }
 
   static bool _isFlutterRun(String executable, List<String> args) {
-    final base = executable.split('/').last;
-    return base == 'flutter' && args.contains('run');
+    // `flutter`, `/opt/flutter/bin/flutter` or `C:\flutter\bin\flutter.bat`.
+    final base = p.basenameWithoutExtension(FileNames.of(executable));
+    return base.toLowerCase() == 'flutter' && args.contains('run');
   }
 
   /// Actions that run as their own process instead of acting on the app.

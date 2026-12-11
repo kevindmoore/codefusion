@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:codefusion/app/app_theme.dart';
+import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
@@ -25,16 +26,18 @@ class HostConnectionBanner extends StatelessWidget {
         final String label;
         final bool busy;
         if (store.isRediscovering.value) {
-          label = "Your Mac's tunnel moved. Looking up its new address…";
+          label =
+              "Your ${PlatformInfo.computer}'s tunnel moved. Looking up its new address…";
           busy = true;
         } else if (store.isConnecting.value) {
-          label = 'Connecting to your Mac…';
+          label = 'Connecting to your ${PlatformInfo.computer}…';
           busy = true;
         } else if (error != null) {
-          label = "Can't reach your Mac. Retrying automatically.";
+          label =
+              "Can't reach your ${PlatformInfo.computer}. Retrying automatically.";
           busy = false;
         } else {
-          label = 'Connecting to your Mac…';
+          label = 'Connecting to your ${PlatformInfo.computer}…';
           busy = true;
         }
         final scheme = Theme.of(context).colorScheme;

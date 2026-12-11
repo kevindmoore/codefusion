@@ -4,6 +4,8 @@ import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/projects/projects_panel.dart';
 import 'package:codefusion/features/workspace/docking_workspace.dart';
 import 'package:core/core.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -255,8 +257,24 @@ void main() {
       expect(find.text('LifeOS v8.761.0 detected'), findsOneWidget);
       expect(find.text('No implicit shell'), findsOneWidget);
 
-      // Custom PlatformMenuBar is present
-      expect(find.byType(PlatformMenuBar), findsOneWidget);
+      // macOS: the menu bar. Elsewhere (tests run as Android): no menu
+      // bar, but the menus' shortcuts are bound, with Ctrl.
+      if (defaultTargetPlatform == TargetPlatform.macOS) {
+        expect(find.byType(PlatformMenuBar), findsOneWidget);
+      } else {
+        expect(find.byType(PlatformMenuBar), findsNothing);
+        bool isCtrlK(ShortcutActivator a) =>
+            a is SingleActivator &&
+            a.trigger == LogicalKeyboardKey.keyK &&
+            a.control &&
+            !a.meta;
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is CallbackShortcuts && w.bindings.keys.any(isCtrlK),
+          ),
+          findsOneWidget,
+        );
+      }
 
       // Add Project dialog Browse button populates path
       await tester.tap(find.byTooltip('Add Project'));

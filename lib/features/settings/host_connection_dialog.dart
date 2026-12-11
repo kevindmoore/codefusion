@@ -1,7 +1,7 @@
 import 'package:codefusion/app/platform_info.dart';
+import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/settings/connect_scan_screen.dart';
 import 'package:codefusion/services/connect_link.dart';
-import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/services/host_endpoint_service.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -180,9 +180,9 @@ class _HostConnectionDialogState extends State<_HostConnectionDialog> {
                     Expanded(
                       child: Text(
                         _alternates.isEmpty
-                            ? 'Encrypted end to end to the Mac you scanned.'
-                            : 'Encrypted end to end to the Mac you scanned. '
-                                  'Uses the relay when the Mac\'s Wi-Fi '
+                            ? 'Encrypted end to end to the ${PlatformInfo.computer} you scanned.'
+                            : 'Encrypted end to end to the ${PlatformInfo.computer} you scanned. '
+                                  'Uses the relay when the ${PlatformInfo.computer}\'s Wi-Fi '
                                   'address can\'t be reached.',
                         style: TextStyle(
                           fontSize: 12,
@@ -207,7 +207,7 @@ class _HostConnectionDialogState extends State<_HostConnectionDialog> {
                         'TLS for this address (such as Cloudflare) can read '
                         'the connection. '
                         '${_canScan ? 'Scan the QR code' : 'Use the QR code'} '
-                        'for end-to-end encryption to your Mac.',
+                        'for end-to-end encryption to your ${PlatformInfo.computer}.',
                         style: TextStyle(
                           fontSize: 12,
                           color: scheme.onSurfaceVariant,
@@ -226,7 +226,8 @@ class _HostConnectionDialogState extends State<_HostConnectionDialog> {
                 enableSuggestions: false,
                 decoration: InputDecoration(
                   labelText: 'Access token',
-                  helperText: 'From ~/.codefusion/host_token on the Host Mac',
+                  helperText:
+                      'From ~/.codefusion/host_token on the Host ${PlatformInfo.computer}',
                   border: const OutlineInputBorder(),
                   isDense: true,
                   suffixIcon: IconButton(

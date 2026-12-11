@@ -23,6 +23,118 @@ predates them; `flutter analyze/test/build` could not run in the sandbox.
 
 ## Done since the last commit
 
+### A turn that stopped a background task never ended (2026-12-11)
+
+- Seen on Windows: a Bash command timed out after 2 minutes and Claude
+  moved it to the background; the agent stopped it with `TaskStop` and
+  answered, but the chat kept "thinking". `ClaudeInputLifetime` read the
+  `task_id` in TaskStop's result as a newly started task, so stdin never
+  closed (not at the `result`, not by the idle fallback) and `claude`
+  waited forever. Now only `backgroundTaskId` / `isAsync` start a task,
+  and a successful TaskStop / KillShell removes the one it names. 5 new
+  tests from the real message sequence; providers 56 pass.
+
+### Windows packaging (2026-12-11, see `docs/PACKAGING.md`)
+
+- `packaging/windows/codefusion.iss`: per-user Inno Setup installer
+  (`%LOCALAPPDATA%\Programs\CodeFusion`, Start menu, uninstaller, in-place
+  updates by a fixed AppId). Before replacing or removing files it stops
+  the bundled Host, matched by its full path, so a dev Host keeps running.
+- `tool/release_windows.ps1`: release build, `dart build cli` Host into
+  `CodeFusionHost\`, a `/health` check of the bundled Host (spare port,
+  throwaway data folder), signing (Azure Trusted Signing or a certificate
+  thumbprint; `-Unsigned` to skip), installer, SHA-256, Windows notes.
+  `-Draft` adds the installer to the version's existing draft (from the
+  Mac script) or makes one. Never publishes.
+- Verified on this PC: `-Unsigned` run made a 16 MB
+  `CodeFusion-0.1.0-Setup.exe`; a silent install to a temp folder has the
+  expected layout; uninstalling stopped a running bundled Host and removed
+  the folder. **Not yet:** a signed build (no signing account yet), the
+  installed app starting its bundled Host (needs the dev Host stopped),
+  SmartScreen on another PC.
+- README "Download" covers Windows. Inno Setup 6.7.3 was installed for
+  this user with winget.
+- Fixes after the first real use: the CPU check failed in a 32-bit
+  PowerShell (`PROCESSOR_ARCHITECTURE=x86`); it now reads the OS CPU and
+  also checks the built Host's PE header is x64. No signing set up now
+  builds unsigned with a warning instead of stopping. Signing happens on a
+  copy (`build\windows_release\`): signing Flutter's output in place left
+  a signature that a later unsigned build shipped. Verified: no-flag runs
+  in 64- and 32-bit PowerShell (exit 0), a signed run with a temporary
+  self-signed cert (signs all three; trust check rejects the test root, as
+  expected; cert removed afterwards), the half-set-up Azure and `-Draft`
+  without `gh` errors, and install → Host `/health` → uninstall.
+- Azure signing fixed before first use: signtool takes the metadata file
+  as `/dmdf` (the script passed `/dmd`). The plugin and the client tools'
+  newer signtool are found automatically, so only
+  `CODEFUSION_SIGN_METADATA` is needed. Full setup steps for both options
+  are in `docs/PACKAGING.md` → Signing.
+- Windows fixes from hand testing: Setup didn't see an installed
+  `cloudflared`. A Windows program keeps the PATH its starter had, so the
+  Host missed tools installed since; `ToolLocator` now also searches the
+  registry's current system + user `Path` (`WindowsCommands.registryPath`)
+  and `Program Files (x86)\cloudflared`. The cloudflared install hints say
+  `winget install --id Cloudflare.cloudflared` on Windows. Code text falls
+  back to Cascadia Mono / Consolas (`monoFallback`): `monospace` names no
+  font on Windows. The runner's displayed name and window title are now
+  "CodeFusion" (`codefusion.exe` keeps its file name). The QR code was not
+  a bug: it appears once Same Wi-Fi, the tunnel or a relay is on (all are
+  off by default); both were checked working on Windows.
+- Setup installs more by itself, because a new PC has none of the tools a
+  Mac often has. Windows: Git (`Git.Git`), cloudflared
+  (`Cloudflare.cloudflared`) and the Antigravity CLI
+  (`Google.AntigravityCLI`, untested: its command name is assumed `agy`)
+  through winget; OpenCode through npm, installing Node.js
+  (`OpenJS.NodeJS.LTS`) with winget first when npm is missing. macOS:
+  cloudflared through Homebrew. "Project tools" rows now have Install
+  buttons too. The tool finder now accepts app execution aliases
+  (`winget.exe` in WindowsApps), which Dart can't stat through.
+- Git commands retry for up to 3 s while another program (GitHub Desktop,
+  GitKraken) holds `.git/index.lock`, then say what to do. A stale lock
+  had blocked staging; staging all 178 changed files in a copy of the
+  repo worked. The Host's start-up line about the access token no longer
+  tells desktop users to enter it.
+- Changes panel: the "Comparison Mode" dropdown is gone. The top list
+  always shows uncommitted changes (vs HEAD, plus untracked files) and the
+  Staged list shows the index. The old default ("all assignment changes",
+  vs an older baseline) listed already committed files such as `ci.yml`,
+  whose Stage button then did nothing. The list is compared with HEAD, not
+  with the Host's baseline: on a branch other than main that baseline is
+  the merge-base with main, which also listed everything committed on the
+  branch.
+
+### Windows: one class for OS commands; app side of the port (2026-12-11)
+
+- `PlatformCommands` (`packages/core`, `PosixCommands` / `WindowsCommands`):
+  open a link (`open` / `rundll32`, http(s) only), show a file (Finder /
+  Explorer), port listeners (`lsof` / `netstat`, language-independent),
+  process name (`ps` / `tasklist`), stop (signals / `taskkill /T`),
+  background start (`sh … exec` / direct), default shell, application
+  folder and "open with". 18 tests.
+- `HostLauncher` uses it (no more `lsof`, `ps`, `/bin/sh`, `HOME`) and
+  finds a bundled Host at `CodeFusionHost\bin\codefusion_host.exe` next to
+  the Windows `.exe`. Off macOS "stop Host on quit" runs in Dart
+  (`AppLifecycleListener.onExitRequested`). New macOS + Windows start tests.
+- Shortcuts: `AppShortcuts` (`lib/app`) gives Cmd on macOS, Ctrl elsewhere,
+  and the hint text (`⌘K` / `Ctrl+K`) for tooltips and the shortcuts
+  dialog. Off macOS the menu bar's shortcuts are bound with
+  `CallbackShortcuts`, and Add Project, New Conversation, Review Changes
+  and Reset Layout were added to the command palette.
+- Update check runs on Windows release builds and opens the page there.
+- External editor: the Host opens a picked Windows `.exe`, but only from
+  Program Files / `%LOCALAPPDATA%\Programs`, and never a shell or script
+  interpreter (`pwsh`, `bash`, `node`, `python`…), which would run the
+  file. IntelliJ/VS Code found via Toolbox scripts / `PATH`, `.cmd`
+  launchers via `ProcessCommand`. The picker opens Program Files.
+- `LoginShellPath` returns the inherited `PATH` on Windows; the control
+  panel uses `core` (fixed: it lost the Windows `Path` and made a second
+  one).
+- Verified on Windows: core 50, providers 51, Host 369, app 379, control
+  panel 11 tests pass; analyze clean everywhere. `flutter build windows`
+  compiled but could not copy over the running app. **Not yet tried by
+  hand:** the bundled-Host start (no Windows release bundle exists yet),
+  stop-on-quit, Ctrl shortcuts, opening an editor / Explorer.
+
 ### Broken pipe to a dead child no longer escapes (2026-12-10)
 
 - CI (Linux) failed `adapter_process_test` with an uncaught

@@ -4,6 +4,7 @@ import 'package:codefusion/app/di.dart';
 import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/services/macos_bookmark_service.dart';
+import 'package:core/core.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -76,7 +77,7 @@ class _AddProjectDialogState extends State<_AddProjectDialog> {
                       if (selected != null && selected.isNotEmpty) {
                         _pathCtrl.text = selected;
                         if (_nameCtrl.text.trim().isEmpty) {
-                          _nameCtrl.text = selected.split('/').last;
+                          _nameCtrl.text = FileNames.of(selected);
                         }
                         if (widget.pickDirectory == null &&
                             getIt.isRegistered<MacosBookmarkService>()) {

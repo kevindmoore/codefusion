@@ -6,16 +6,16 @@ import 'package:codefusion/features/conversation/conversation_composer.dart';
 import 'package:codefusion/features/conversation/conversation_empty_state.dart';
 import 'package:codefusion/features/conversation/conversation_model_picker.dart';
 import 'package:codefusion/features/conversation/conversation_scroll_buttons.dart';
+import 'package:codefusion/features/conversation/conversation_usage_panel.dart';
 import 'package:codefusion/features/conversation/message_bubble.dart';
 import 'package:codefusion/features/conversation/provider_auth_prompt_dialog.dart';
 import 'package:codefusion/features/conversation/read_group_tile.dart';
 import 'package:codefusion/features/conversation/thinking_indicator.dart';
 import 'package:codefusion/features/conversation/tool_run_tile.dart';
 import 'package:codefusion/features/conversation/transcript_grouper.dart';
-import 'package:codefusion/features/conversation/turn_edited_files.dart';
 import 'package:codefusion/features/conversation/turn_changed_files_card.dart';
+import 'package:codefusion/features/conversation/turn_edited_files.dart';
 import 'package:codefusion/features/conversation/turn_status_chip.dart';
-import 'package:codefusion/features/conversation/conversation_usage_panel.dart';
 import 'package:codefusion/features/home/state/workspace_message_queue.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
@@ -193,7 +193,8 @@ class _ConversationPanelState extends State<ConversationPanel> {
       });
       final failed = [
         for (var i = 0; i < files.length; i++)
-          if (results[i].error != null) '${files[i].name}: ${results[i].error}',
+          if (results[i].error != null)
+            '${FileNames.of(files[i].name)}: ${results[i].error}',
       ];
       if (failed.isNotEmpty) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(

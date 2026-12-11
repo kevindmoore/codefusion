@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
 import 'package:host_client/host_client.dart';
@@ -247,6 +248,7 @@ class _RunnerLogsPanelState extends State<RunnerLogsPanel> {
               '$label${entry.line}',
               style: TextStyle(
                 fontFamily: 'monospace',
+                fontFamilyFallback: monoFallback,
                 fontSize: 11,
                 color: entry.isError
                     ? Theme.of(context).colorScheme.error
@@ -289,6 +291,7 @@ class _RunnerLogsPanelState extends State<RunnerLogsPanel> {
           line,
           style: TextStyle(
             fontFamily: 'monospace',
+            fontFamilyFallback: monoFallback,
             fontSize: 11,
             color: isError ? Theme.of(context).colorScheme.error : null,
           ),

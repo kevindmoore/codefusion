@@ -1,3 +1,5 @@
+import 'package:core/core.dart';
+
 /// A file path mentioned in chat text, split from any `:line[:column]`
 /// suffix. Used to decide which inline code spans name a file, and what the
 /// copy button next to a file link puts on the clipboard.
@@ -39,7 +41,7 @@ class FileReference {
     final suffix = _lineSuffix.firstMatch(token);
     final path = suffix == null ? token : token.substring(0, suffix.start);
     final line = suffix == null ? null : int.tryParse(suffix.group(1)!);
-    final name = path.split('/').last;
+    final name = FileNames.of(path);
     if (name.isEmpty) return null;
     // Dotfiles such as `.gitignore` or `.env`.
     if (_dotfile.hasMatch(name) && !name.substring(1).contains('.')) {

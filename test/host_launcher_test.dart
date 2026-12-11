@@ -4,6 +4,7 @@ import 'package:codefusion/services/host_launch_state.dart';
 import 'package:codefusion/services/host_launcher.dart';
 import 'package:codefusion/services/host_service_channel.dart';
 import 'package:codefusion/services/login_shell_path.dart';
+import 'package:core/io.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _hostExe = '/Apps/CodeFusion.app/Contents/Helpers/bin/codefusion_host';
@@ -139,6 +140,10 @@ void main() {
     sleep: sim.sleep,
     native: native,
     environment: {'HOME': home.path},
+    platform: PosixCommands(
+      env: PlatformEnv(environment: {'HOME': home.path}, isWindows: false),
+      isMacOS: true,
+    ),
   );
 
   group('stop', () {
@@ -272,6 +277,88 @@ void main() {
       expect(l.startedPid, isNull);
       expect(native.stopOnQuit.last, isNull);
       expect(l.state.value, HostLaunchState.stopped);
+    });
+
+    test('macOS starts the Host through sh, logging to the data folder, '
+        'with the login PATH', () async {
+      final starts = <(String, List<String>, Map<String, String>)>[];
+      final l = HostLauncher(
+        hostUri: Uri.parse('ws://127.0.0.1:7499'),
+        bundledHostPath: _hostExe,
+        loginShellPath: LoginShellPath(
+          environment: const {'SHELL': '/bin/zsh', 'HOME': ''},
+          runner: (_, _, _) async => (exitCode: 0, stdout: ''),
+        ),
+        healthCheck: sim.health,
+        startProcess: (exe, args, env, dir) {
+          starts.add((exe, args, env));
+          return sim.start(exe, args, env, dir);
+        },
+        listeningPids: sim.listening,
+        processCommand: sim.command,
+        portInUse: (_, _) async => sim.portBusy,
+        clock: () => sim.now,
+        sleep: sim.sleep,
+        native: native,
+        platform: PosixCommands(
+          env: PlatformEnv(environment: {'HOME': home.path}, isWindows: false),
+          isMacOS: true,
+        ),
+        environment: {'HOME': home.path},
+      );
+      expect(await l.ensureRunning(), isTrue);
+      final (exe, args, env) = starts.single;
+      expect(exe, '/bin/sh');
+      expect(args, containsAllInOrder(['${home.path}/.codefusion/host.log']));
+      expect(args.last, _hostExe);
+      expect(env, contains('PATH'));
+    });
+
+    test('Windows starts the .exe itself with the inherited PATH, and '
+        'recognizes it in tasklist', () async {
+      final starts = <(String, List<String>, Map<String, String>)>[];
+      final windowsEnv = {'USERPROFILE': home.path};
+      const exe = r'C:\Apps\CodeFusion\CodeFusionHost\bin\codefusion_host.exe';
+      final l = HostLauncher(
+        hostUri: Uri.parse('ws://127.0.0.1:7499'),
+        bundledHostPath: exe,
+        healthCheck: sim.health,
+        startProcess: (e, args, env, dir) async {
+          starts.add((e, args, env));
+          final pid = await sim.start(e, args, env, dir);
+          // tasklist names the image, not the path.
+          final p = sim.procs[pid]!;
+          sim.procs[pid] = _Proc(
+            'CODEFUSION_HOST.EXE',
+            listens: p.listens,
+            readyAt: p.readyAt,
+          );
+          return pid;
+        },
+        listeningPids: sim.listening,
+        terminate: sim.terminate,
+        forceKill: sim.forceKill,
+        processCommand: sim.command,
+        portInUse: (_, _) async => sim.portBusy,
+        clock: () => sim.now,
+        sleep: sim.sleep,
+        native: native,
+        platform: WindowsCommands(
+          env: PlatformEnv(environment: windowsEnv, isWindows: true),
+        ),
+        environment: windowsEnv,
+      );
+      expect(await l.ensureRunning(), isTrue);
+      final (started, args, env) = starts.single;
+      expect(started, exe);
+      expect(args, isEmpty);
+      expect(env.containsKey('PATH'), isFalse);
+      expect(env['CODEFUSION_HOST_PORT'], '7499');
+
+      // The started pid still counts as ours, so a stop includes it.
+      final pid = l.startedPid!;
+      expect(await l.stop(), isTrue);
+      expect(sim.terminated, contains(pid));
     });
   });
 }

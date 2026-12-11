@@ -1,4 +1,5 @@
 import 'package:codefusion/features/conversation/attachment_too_large.dart';
+import 'package:core/core.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 
@@ -57,12 +58,16 @@ class AttachmentResolver {
     if (!uploadFiles) return file.path;
     final size = await file.length();
     if (size > maxBytes) {
-      throw AttachmentTooLarge(file.name, size, maxBytes: maxBytes);
+      throw AttachmentTooLarge(
+        FileNames.of(file.name),
+        size,
+        maxBytes: maxBytes,
+      );
     }
     final Uint8List bytes = await file.readAsBytes();
     return upload(
       conversationId: conversationId,
-      fileName: file.name,
+      fileName: FileNames.of(file.name),
       bytes: bytes,
     );
   }

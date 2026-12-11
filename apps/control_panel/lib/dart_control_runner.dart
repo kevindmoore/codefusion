@@ -2,24 +2,27 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:codefusion_control/control_script.dart';
+import 'package:core/io.dart';
 
 /// Pure-Dart cross-platform controller for starting, stopping, and checking
 /// the CodeFusion Host ("server") and desktop app without relying on `zsh`,
-/// `curl`, or shell scripts.
+/// `curl`, or shell scripts. Platform commands go through
+/// [PlatformCommands].
 class DartControlRunner {
   DartControlRunner(
     this.checkout, {
     String? homeDir,
     Map<String, String>? environment,
-  }) : _homeDir =
-           homeDir ??
-           Platform.environment['HOME'] ??
-           Platform.environment['USERPROFILE'] ??
-           Directory.systemTemp.path,
-       _baseEnv = environment ?? Platform.environment;
+    PlatformCommands? platform,
+  }) : _platform = platform ?? PlatformCommands.current,
+       _baseEnv = environment ?? Platform.environment {
+    final home = homeDir ?? _platform.env.home;
+    _homeDir = home.isEmpty ? Directory.systemTemp.path : home;
+  }
 
   final String checkout;
-  final String _homeDir;
+  final PlatformCommands _platform;
+  late final String _homeDir;
   final Map<String, String> _baseEnv;
 
   static const _maxLogBytes = 5 * 1024 * 1024;
@@ -88,8 +91,16 @@ class DartControlRunner {
       env.addAll(parseDotEnv(dotEnv.readAsStringSync()));
     }
     final extraBins = _candidateBinDirs();
-    final pathSep = Platform.isWindows ? ';' : ':';
-    final currentPath = env['PATH'] ?? '';
+    final pathSep = _platform.env.pathListSeparator;
+    // Windows spells it `Path`, and a copied map no longer ignores case:
+    // keep whichever spelling is there, so there is exactly one.
+    final pathKey = _platform.env.isWindows
+        ? env.keys.firstWhere(
+            (k) => k.toUpperCase() == 'PATH',
+            orElse: () => 'PATH',
+          )
+        : 'PATH';
+    final currentPath = env[pathKey] ?? '';
     final existing = currentPath.split(pathSep).where((p) => p.isNotEmpty);
     final merged = <String>[...existing];
     for (final dir in extraBins) {
@@ -97,7 +108,7 @@ class DartControlRunner {
         merged.add(dir);
       }
     }
-    env['PATH'] = merged.join(pathSep);
+    env[pathKey] = merged.join(pathSep);
     return env;
   }
 
@@ -118,20 +129,17 @@ class DartControlRunner {
     ];
   }
 
-  String _resolveTool(String name, Map<String, String> env) {
-    final names = Platform.isWindows
-        ? ['$name.bat', '$name.exe', name]
-        : [name];
-    final pathSep = Platform.isWindows ? ';' : ':';
-    for (final dir in (env['PATH'] ?? '').split(pathSep)) {
-      if (dir.isEmpty) continue;
-      for (final candidate in names) {
-        final full = '$dir$_sep$candidate';
-        if (File(full).existsSync()) return full;
-      }
-    }
-    return names.first;
-  }
+  /// How to start [name] with [args] using [env]'s `PATH`; on Windows
+  /// `flutter.bat` runs through `cmd.exe` safely (see [ProcessCommand]).
+  ProcessCommand _command(
+    String name,
+    List<String> args,
+    Map<String, String> env,
+  ) => ProcessCommand.resolve(
+    name,
+    args,
+    platform: PlatformEnv(environment: env, isWindows: _platform.env.isWindows),
+  );
 
   int _port(Map<String, String> env) =>
       int.tryParse(env['CODEFUSION_HOST_PORT'] ?? '') ?? 7420;
@@ -205,16 +213,19 @@ class DartControlRunner {
       return (exitCode: 0, output: 'The Host is already running.');
     }
     rotateLogIfNeeded(_hostLogFile);
-    final dart = _resolveTool('dart', env);
+    final dart = _command('dart', const [
+      'run',
+      'bin/codefusion_host.dart',
+    ], env);
     final hostEnv = <String, String>{
       ...env,
       'CODEFUSION_HOST_LOG': _hostLogFile.path,
     };
     final proc = await Process.start(
-      dart,
-      const ['run', 'bin/codefusion_host.dart'],
+      dart.executable,
+      dart.arguments,
       workingDirectory: '$checkout${_sep}services${_sep}host',
-      environment: hostEnv,
+      environment: dart.environmentFor(hostEnv),
       mode: ProcessStartMode.detached,
       runInShell: false,
     );
@@ -236,7 +247,7 @@ class DartControlRunner {
     final port = _port(env);
     final pid = _readPid(_hostPidFile);
     if (pid != null) {
-      Process.killPid(pid);
+      _platform.stop(pid);
       _deleteQuietly(_hostPidFile);
     }
     if (await checkHostHealth(port)) {
@@ -263,12 +274,12 @@ class DartControlRunner {
     if (await _isPidAlive(_readPid(_appPidFile))) {
       return (exitCode: 0, output: 'App is already starting.');
     }
-    final flutter = _resolveTool('flutter', env);
+    final flutter = _command('flutter', ['run', '-d', _flutterDevice], env);
     final proc = await Process.start(
-      flutter,
-      ['run', '-d', _flutterDevice],
+      flutter.executable,
+      flutter.arguments,
       workingDirectory: checkout,
-      environment: env,
+      environment: flutter.environmentFor(env),
       mode: ProcessStartMode.detached,
       runInShell: false,
     );
@@ -279,7 +290,7 @@ class DartControlRunner {
   Future<ScriptResult> _stopApp() async {
     final pid = _readPid(_appPidFile);
     if (pid != null) {
-      Process.killPid(pid);
+      _platform.stop(pid);
       _deleteQuietly(_appPidFile);
     }
     await _killAppBinary();
@@ -303,26 +314,8 @@ class DartControlRunner {
     } catch (_) {}
   }
 
-  Future<bool> _isPidAlive(int? pid) async {
-    if (pid == null) return false;
-    try {
-      if (Platform.isWindows) {
-        final r = await Process.run('tasklist', [
-          '/FI',
-          'PID eq $pid',
-          '/NH',
-        ], runInShell: false);
-        return r.exitCode == 0 && '${r.stdout}'.contains('$pid');
-      }
-      final r = await Process.run('/bin/kill', [
-        '-0',
-        '$pid',
-      ], runInShell: false);
-      return r.exitCode == 0;
-    } catch (_) {
-      return false;
-    }
-  }
+  Future<bool> _isPidAlive(int? pid) async =>
+      pid != null && await _platform.processName(pid) != null;
 
   Future<bool> _isAppRunning() async {
     try {
@@ -372,26 +365,8 @@ class DartControlRunner {
   }
 
   Future<void> _killListeningOnPort(int port) async {
-    try {
-      if (Platform.isWindows) {
-        final r = await Process.run('netstat', ['-ano'], runInShell: false);
-        final re = RegExp(r':$port\s+\S+\s+LISTENING\s+(\d+)');
-        for (final m in re.allMatches('${r.stdout}')) {
-          final pid = int.tryParse(m.group(1) ?? '');
-          if (pid != null) Process.killPid(pid);
-        }
-        return;
-      }
-      final r = await Process.run('lsof', [
-        '-ti',
-        'tcp:$port',
-        '-sTCP:LISTEN',
-      ], runInShell: false);
-      if (r.exitCode != 0) return;
-      for (final line in '${r.stdout}'.split('\n')) {
-        final pid = int.tryParse(line.trim());
-        if (pid != null) Process.killPid(pid);
-      }
-    } catch (_) {}
+    for (final pid in await _platform.listeningPids(port)) {
+      _platform.stop(pid);
+    }
   }
 }

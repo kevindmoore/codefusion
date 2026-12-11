@@ -88,7 +88,7 @@ class ProviderUsageService {
       }
       return ProviderUsageParsers.codex(await result.future.timeout(timeout));
     } finally {
-      process.kill();
+      ProcessStopper.stop(process);
     }
   }
 
@@ -108,7 +108,7 @@ class ProviderUsageService {
     try {
       exitCode = await process.exitCode.timeout(timeout);
     } on TimeoutException {
-      process.kill(ProcessSignal.sigkill);
+      ProcessStopper.stop(process, force: true);
       rethrow;
     }
     final err = (await stderrText).trim();

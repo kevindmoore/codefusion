@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/features/conversation/code_block_bubble.dart';
 import 'package:codefusion/features/conversation/file_reference.dart';
 import 'package:material_ui/material_ui.dart';
@@ -196,6 +197,7 @@ class FormattedMessageText extends StatelessWidget {
             text: code,
             style: base.copyWith(
               fontFamily: 'monospace',
+              fontFamilyFallback: monoFallback,
               fontSize: (base.fontSize ?? 13.5) - 1,
               backgroundColor: codeBg,
               color: codeColor,

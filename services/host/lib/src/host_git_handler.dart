@@ -146,7 +146,7 @@ class HostGitHandler {
         if (!dir.existsSync()) return {'entries': const <Object?>[]};
         final entries = <Map<String, Object?>>[];
         for (final entity in dir.listSync(followLinks: false)) {
-          final name = entity.path.split('/').last;
+          final name = p.basename(entity.path);
           if (name.startsWith('.') ||
               name == 'build' ||
               name == 'node_modules') {

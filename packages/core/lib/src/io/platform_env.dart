@@ -13,10 +13,9 @@ class PlatformEnv {
   PlatformEnv({
     Map<String, String>? environment,
     bool? isWindows,
-    bool Function(String path)? isExecutableFile,
+    this._isExecutableFile,
   }) : env = environment ?? Platform.environment,
-       isWindows = isWindows ?? Platform.isWindows,
-       _isExecutableFile = isExecutableFile;
+       isWindows = isWindows ?? Platform.isWindows;
 
   /// This process's environment.
   static final current = PlatformEnv();
@@ -47,6 +46,27 @@ class PlatformEnv {
   /// [segments] joined under [home], e.g. `inHome(['.claude', 'settings.json'])`.
   String inHome(List<String> segments) =>
       paths.joinAll([home.isEmpty ? '.' : home, ...segments]);
+
+  /// Per-user folders the AI tools' own installers put them in, searched
+  /// after `PATH`: an install may not add its folder to `PATH`, and a
+  /// running Host keeps the `PATH` it started with.
+  List<String> get toolInstallDirs {
+    final local = env['LOCALAPPDATA'] ?? '';
+    final appData = env['APPDATA'] ?? '';
+    return [
+      inHome(['.local', 'bin']),
+      if (isWindows) ...[
+        if (local.isNotEmpty)
+          paths.join(local, 'Programs', 'OpenAI', 'Codex', 'bin'),
+        if (appData.isNotEmpty) paths.join(appData, 'npm'),
+      ] else ...[
+        inHome(['.npm-global', 'bin']),
+        inHome(['.opencode', 'bin']),
+        '/opt/homebrew/bin',
+        '/usr/local/bin',
+      ],
+    ];
+  }
 
   /// Where CodeFusion keeps its data (`~/.codefusion`), unless
   /// `CODEFUSION_DATA_DIR` names another folder (a second, test Host).
@@ -130,7 +150,12 @@ class PlatformEnv {
     final stat = File(path).statSync();
     if (stat.type != FileSystemEntityType.file &&
         stat.type != FileSystemEntityType.link) {
-      return false;
+      // An app execution alias (`winget.exe` in
+      // %LOCALAPPDATA%\Microsoft\WindowsApps) is a link whose target this
+      // process may not read, so following it finds nothing; it still runs.
+      return isWindows &&
+          FileSystemEntity.typeSync(path, followLinks: false) ==
+              FileSystemEntityType.link;
     }
     // Windows has no execute bit: the extension decides (see _candidates).
     return isWindows || stat.mode & 0x49 != 0;

@@ -5,21 +5,31 @@ import 'package:codefusion_host/src/process_engine.dart';
 import 'package:core/core.dart';
 import 'package:test/test.dart';
 
+import 'support/fake_tool.dart';
+
 void main() {
+  // macOS/Linux: SIGUSR1/SIGUSR2 plus the `r`/`R` keystroke; Windows has no
+  // such signals, so there the keystroke alone has to do it.
   test('executeAction sends SIGUSR1/SIGUSR2 and flushes stdin', () async {
     final tempDir = Directory.systemTemp.createTempSync('cf_proc_test_');
     addTearDown(() => tempDir.deleteSync(recursive: true));
 
     final script = File('${tempDir.path}/target.dart');
-    final pidFile = File('${tempDir.path}/target.pid');
-    script.writeAsStringSync('''
+    script.writeAsStringSync(r'''
+import 'dart:convert';
 import 'dart:io';
 void main() async {
-  File('${pidFile.path}').writeAsStringSync('\$pid');
-  ProcessSignal.sigusr1.watch().listen((_) => stdout.writeln('GOT_USR1'));
-  ProcessSignal.sigusr2.watch().listen((_) => stdout.writeln('GOT_USR2'));
+  if (!Platform.isWindows) {
+    ProcessSignal.sigusr1.watch().listen((_) => stdout.writeln('GOT_USR1'));
+    ProcessSignal.sigusr2.watch().listen((_) => stdout.writeln('GOT_USR2'));
+  }
+  stdin.transform(utf8.decoder).transform(const LineSplitter()).listen((l) {
+    if (l.trim() == 'r') stdout.writeln('GOT_USR1');
+    if (l.trim() == 'R') stdout.writeln('GOT_USR2');
+  });
   stdout.writeln('READY');
   await Future<void>.delayed(const Duration(seconds: 10));
+  exit(0);
 }
 ''');
 
@@ -97,12 +107,7 @@ void main(List<String> args) async {
   }
 }
 ''');
-      flutter = '${dir.path}/flutter';
-      File(flutter).writeAsStringSync(
-        '#!/bin/sh\nexec "${Platform.resolvedExecutable}" '
-        '"${dir.path}/fake_flutter.dart" "\$@"\n',
-      );
-      await Process.run('chmod', ['+x', flutter]);
+      flutter = FakeTool.dart(dir, 'flutter', '${dir.path}/fake_flutter.dart');
       engine = ProcessEngine();
       logs = [];
       engine.logs.listen(logs.add);

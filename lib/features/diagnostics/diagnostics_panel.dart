@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -94,6 +95,7 @@ class DiagnosticsPanel extends StatelessWidget {
                           entry.line,
                           style: TextStyle(
                             fontFamily: 'monospace',
+                            fontFamilyFallback: monoFallback,
                             fontSize: 11,
                             color: entry.isError
                                 ? Theme.of(context).colorScheme.error

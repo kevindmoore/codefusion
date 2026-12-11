@@ -145,7 +145,7 @@ void main() {
     final store = WorkspaceStore(FakeHostClient(connected: false));
     await tester.pumpWidget(_app(PairingOnboarding(store: store)));
 
-    expect(find.text('Pair with your Mac'), findsOneWidget);
+    expect(find.text('Pair with your computer'), findsOneWidget);
     expect(find.text('Scan QR Code'), findsOneWidget);
     expect(find.text('Enter address instead'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -185,7 +185,7 @@ void main() {
       final store = await pumpBanner(tester, client);
       store.connectionError.value = 'Could not reach the Host.';
       await tester.pump();
-      expect(find.textContaining("Can't reach your Mac"), findsOneWidget);
+      expect(find.textContaining("Can't reach your computer"), findsOneWidget);
 
       await tester.tap(find.text('Retry'));
       await tester.pump();
@@ -210,7 +210,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('settings-unpair')));
     await tester.pumpAndSettle();
-    expect(find.text('Unpair from this Mac?'), findsOneWidget);
+    expect(find.text('Unpair from this computer?'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Unpair'));
     await tester.pumpAndSettle();
 

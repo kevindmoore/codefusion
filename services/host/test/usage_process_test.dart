@@ -1,6 +1,3 @@
-@TestOn('mac-os || linux')
-library;
-
 import 'dart:async';
 import 'dart:io';
 
@@ -8,6 +5,8 @@ import 'package:codefusion_host/src/usage/claude_limits_store.dart';
 import 'package:codefusion_host/src/usage/provider_usage_service.dart';
 import 'package:core/core.dart';
 import 'package:test/test.dart';
+
+import 'support/fake_tool.dart';
 
 void main() {
   late Directory dir;
@@ -31,17 +30,24 @@ void main() {
   });
 
   test('a slow `agy usage` is killed when it times out', () async {
+    // A program under the wrapper script, like node under npm's agy.cmd:
+    // ending only the wrapper would leave it running to write the marker.
     final marker = File('${dir.path}/still-running');
-    final agy = File('${dir.path}/agy')
-      ..writeAsStringSync('#!/bin/sh\nsleep 1\ntouch "${marker.path}"\n');
-    await Process.run('chmod', ['+x', agy.path], runInShell: false);
+    File('${dir.path}/slow.dart').writeAsStringSync('''
+import 'dart:io';
+void main() async {
+  await Future<void>.delayed(const Duration(seconds: 2));
+  File(r'${marker.path}').writeAsStringSync('');
+}
+''');
+    final agy = FakeTool.dart(dir, 'agy', '${dir.path}/slow.dart');
     final service = ProviderUsageService(
       claudeLimits: ClaudeLimitsStore(file: File('${dir.path}/c.json')),
-      agyPath: agy.path,
-      timeout: const Duration(milliseconds: 200),
+      agyPath: agy,
+      timeout: const Duration(milliseconds: 1500),
     );
     await expectLater(service.antigravity(), throwsA(isA<TimeoutException>()));
-    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    await Future<void>.delayed(const Duration(seconds: 3));
     expect(marker.existsSync(), isFalse);
   });
 }

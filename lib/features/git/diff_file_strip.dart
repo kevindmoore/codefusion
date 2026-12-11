@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/app/app_theme.dart';
 import 'package:core/core.dart';
 import 'package:flutter/gestures.dart';
@@ -118,6 +119,7 @@ class _DiffFileStripState extends State<DiffFileStrip> {
                           style: TextStyle(
                             fontSize: 12,
                             fontFamily: 'monospace',
+                            fontFamilyFallback: monoFallback,
                             fontWeight: f.path == widget.selectedPath
                                 ? FontWeight.w600
                                 : FontWeight.normal,
@@ -131,6 +133,7 @@ class _DiffFileStripState extends State<DiffFileStrip> {
                         style: TextStyle(
                           fontSize: 11,
                           fontFamily: 'monospace',
+                          fontFamilyFallback: monoFallback,
                           color: cf.added,
                         ),
                       ),
@@ -140,6 +143,7 @@ class _DiffFileStripState extends State<DiffFileStrip> {
                         style: TextStyle(
                           fontSize: 11,
                           fontFamily: 'monospace',
+                          fontFamilyFallback: monoFallback,
                           color: cf.removed,
                         ),
                       ),
@@ -162,6 +166,7 @@ class _DiffFileStripState extends State<DiffFileStrip> {
                     style: const TextStyle(
                       fontSize: 11,
                       fontFamily: 'monospace',
+                      fontFamilyFallback: monoFallback,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -233,6 +238,7 @@ class _DiffFileStripState extends State<DiffFileStrip> {
                                   style: TextStyle(
                                     fontSize: 11,
                                     fontFamily: 'monospace',
+                                    fontFamilyFallback: monoFallback,
                                     fontWeight: isSelected
                                         ? FontWeight.w600
                                         : FontWeight.normal,
@@ -247,6 +253,7 @@ class _DiffFileStripState extends State<DiffFileStrip> {
                                   style: TextStyle(
                                     fontSize: 10,
                                     fontFamily: 'monospace',
+                                    fontFamilyFallback: monoFallback,
                                     color: cf.added,
                                   ),
                                 ),
@@ -256,6 +263,7 @@ class _DiffFileStripState extends State<DiffFileStrip> {
                                   style: TextStyle(
                                     fontSize: 10,
                                     fontFamily: 'monospace',
+                                    fontFamilyFallback: monoFallback,
                                     color: cf.removed,
                                   ),
                                 ),

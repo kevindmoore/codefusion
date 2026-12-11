@@ -21,7 +21,10 @@ void main() {
       final file = File('${dir.path}/host_token');
       final first = await HostAccessToken.loadOrCreate(file);
       expect(first.length, greaterThanOrEqualTo(40));
-      expect(file.statSync().modeString(), 'rw-------');
+      // Windows has no Unix modes; the profile folder's ACL keeps it private.
+      if (!Platform.isWindows) {
+        expect(file.statSync().modeString(), 'rw-------');
+      }
       expect(await HostAccessToken.loadOrCreate(file), first);
     });
 

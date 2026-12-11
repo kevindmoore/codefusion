@@ -25,11 +25,17 @@ class LoginShellPath {
   LoginShellPath({
     Map<String, String>? environment,
     ShellRunner? runner,
+    bool? isWindows,
     this.timeout = const Duration(seconds: 5),
   }) : _env = environment ?? Platform.environment,
-       _runner = runner ?? _run;
+       _runner = runner ?? _run,
+       _isWindows = isWindows ?? Platform.isWindows;
 
   final Map<String, String> _env;
+
+  /// Windows has no login shell: an app started from the Start menu
+  /// already has the user's `PATH`, so it is used as it is.
+  final bool _isWindows;
   final ShellRunner _runner;
   final Duration timeout;
   Future<String>? _resolved;
@@ -99,6 +105,7 @@ class LoginShellPath {
   }
 
   Future<String> _resolve() async {
+    if (_isWindows) return _env['PATH'] ?? _env['Path'] ?? '';
     final env = _env['SHELL'];
     final shell = (env == null || env.isEmpty) ? '/bin/zsh' : env;
     String? login;

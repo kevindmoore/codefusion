@@ -7,50 +7,59 @@ import 'package:host_client/host_client.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
-  testWidgets('the phone keyboard does not take focus from the commit message',
-      (tester) async {
-    tester.view.physicalSize = const Size(420, 1100);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+  testWidgets(
+    'the phone keyboard does not take focus from the commit message',
+    (tester) async {
+      tester.view.physicalSize = const Size(420, 1100);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
 
-    final store = WorkspaceStore(HostClient(Uri.parse('ws://127.0.0.1:1/ws')));
-    store.changedFiles.value = const [
-      GitChangedFile(path: 'lib/a.dart', status: 'M', additions: 1, deletions: 1),
-    ];
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: ChangedFilesPanel(store: store, onFileSelected: () {}),
+      final store = WorkspaceStore(
+        HostClient(Uri.parse('ws://127.0.0.1:1/ws')),
+      );
+      store.changedFiles.value = const [
+        GitChangedFile(
+          path: 'lib/a.dart',
+          status: 'M',
+          additions: 1,
+          deletions: 1,
         ),
-      ),
-    );
-    await tester.pump();
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ChangedFilesPanel(store: store, onFileSelected: () {}),
+          ),
+        ),
+      );
+      await tester.pump();
 
-    bool scrollingLayout() => find
-        .ancestor(
-          of: find.byType(GitCommitBar),
-          matching: find.byType(SingleChildScrollView),
-        )
-        .evaluate()
-        .isNotEmpty;
-    final field = find.descendant(
-      of: find.byType(GitCommitBar),
-      matching: find.byType(EditableText),
-    );
-    final tallLayout = !scrollingLayout();
+      bool scrollingLayout() => find
+          .ancestor(
+            of: find.byType(GitCommitBar),
+            matching: find.byType(SingleChildScrollView),
+          )
+          .evaluate()
+          .isNotEmpty;
+      final field = find.descendant(
+        of: find.byType(GitCommitBar),
+        matching: find.byType(EditableText),
+      );
+      final tallLayout = !scrollingLayout();
 
-    await tester.tap(field);
-    await tester.pump();
-    expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+      await tester.tap(field);
+      await tester.pump();
+      expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
 
-    // The keyboard opens and the panel gets much shorter.
-    tester.view.viewInsets = const FakeViewPadding(bottom: 800);
-    await tester.pumpAndSettle();
+      // The keyboard opens and the panel gets much shorter.
+      tester.view.viewInsets = const FakeViewPadding(bottom: 800);
+      await tester.pumpAndSettle();
 
-    // The short layout really was used, so the bar did move between trees.
-    expect(tallLayout && scrollingLayout(), isTrue);
-    expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
-    await tester.enterText(field, 'Fix login');
-    expect(store.commitDraftMessage.value, 'Fix login');
-  });
+      // The short layout really was used, so the bar did move between trees.
+      expect(tallLayout && scrollingLayout(), isTrue);
+      expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+      await tester.enterText(field, 'Fix login');
+      expect(store.commitDraftMessage.value, 'Fix login');
+    },
+  );
 }

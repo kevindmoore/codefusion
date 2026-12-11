@@ -15,6 +15,7 @@ dependencies:
   drift: ^2.32.0
   intelligence:
     path: ../../packages/intelligence
+  ffi: ^2.1.0
   path: ^1.9.1
   persistence:
     path: ../../packages/persistence

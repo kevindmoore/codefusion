@@ -22,7 +22,7 @@ void main() {
     expect(find.text('Connect phone'), findsOneWidget);
     expect(find.text('Show QR code'), findsOneWidget);
     expect(find.text('Change'), findsOneWidget);
-    expect(find.text('Pair with Mac'), findsNothing);
+    expect(find.text('Pair with your computer'), findsNothing);
     // The old pairing code the phone's scanner could not read is gone.
     expect(find.text('Mobile Remote Pairing'), findsNothing);
     debugDefaultTargetPlatformOverride = null;
@@ -33,7 +33,7 @@ void main() {
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     await _pump(tester);
-    expect(find.text('Pair with Mac'), findsOneWidget);
+    expect(find.text('Pair with your computer'), findsOneWidget);
     expect(find.textContaining('Settings → Connect phone'), findsOneWidget);
     expect(find.text('Show QR code'), findsNothing);
     expect(find.text('Connect phone'), findsNothing);

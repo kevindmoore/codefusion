@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/features/conversation/permission_always_buttons.dart';
 import 'package:codefusion/features/conversation/permission_exact_rule_card.dart';
 import 'package:codefusion/features/conversation/permission_summary.dart';
@@ -139,6 +140,7 @@ class _PermissionCommandBoxState extends State<PermissionCommandBox> {
     const style = TextStyle(
       fontSize: 12,
       fontFamily: 'monospace',
+      fontFamilyFallback: monoFallback,
       height: 1.35,
     );
     return LayoutBuilder(

@@ -1,5 +1,7 @@
 import 'package:codefusion/app/app_theme.dart';
+import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
+import 'package:codefusion/features/settings/setup_install_dialog.dart';
 import 'package:core/core.dart';
 import 'package:flutter/services.dart';
 import 'package:host_client/host_client.dart';
@@ -64,10 +66,23 @@ class _SetupDialogState extends State<SetupDialog> {
       if (!mounted) return;
       setState(() => _items = status.items);
     } catch (e) {
-      if (mounted) setState(() => _error = 'Could not check this Mac: $e');
+      if (mounted) {
+        setState(
+          () => _error = 'Could not check this ${PlatformInfo.computer}: $e',
+        );
+      }
     } finally {
       if (mounted) setState(() => _checking = false);
     }
+  }
+
+  Future<void> _install(SetupItem item) async {
+    final ran = await showSetupInstallDialog(
+      context,
+      widget.store.client,
+      item,
+    );
+    if (ran && mounted) await _check();
   }
 
   Future<void> _finish() async {
@@ -108,9 +123,9 @@ class _SetupDialogState extends State<SetupDialog> {
               Text(
                 widget.firstRun
                     ? 'CodeFusion drives AI coding tools you install and sign '
-                          'in to. Here is what this Mac has. You need at least '
+                          'in to. Here is what this ${PlatformInfo.computer} has. You need at least '
                           'one AI tool; the rest are optional.'
-                    : 'What this Mac has for CodeFusion.',
+                    : 'What this ${PlatformInfo.computer} has for CodeFusion.',
                 style: const TextStyle(fontSize: 12),
               ),
               const SizedBox(height: 8),
@@ -129,18 +144,20 @@ class _SetupDialogState extends State<SetupDialog> {
                 ),
               if (_items != null) ...[
                 const _Heading('AI coding tools'),
-                for (final i in of(SetupItemKind.provider)) _SetupRow(item: i),
+                for (final i in of(SetupItemKind.provider))
+                  _SetupRow(item: i, onInstall: () => _install(i)),
                 const _Heading('Local models'),
                 for (final i in of(SetupItemKind.modelServer))
                   _SetupRow(item: i),
-                const _Heading('Project tools (install these yourself)'),
-                for (final i in of(SetupItemKind.tool)) _SetupRow(item: i),
+                const _Heading('Project tools'),
+                for (final i in of(SetupItemKind.tool))
+                  _SetupRow(item: i, onInstall: () => _install(i)),
                 if (readyProviders == 0)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(
-                      'No AI coding tool was found. Install one from its '
-                      'page above, then press Check again.',
+                      'No AI coding tool was found. Install one above, '
+                      'then press Check again.',
                       style: TextStyle(
                         fontSize: 12,
                         color: context.cfColors.warning,
@@ -191,9 +208,12 @@ class _Heading extends StatelessWidget {
 }
 
 class _SetupRow extends StatelessWidget {
-  const _SetupRow({required this.item});
+  const _SetupRow({required this.item, this.onInstall});
 
   final SetupItem item;
+
+  /// Runs [SetupItem.installCommand]; only rows that have one show Install.
+  final VoidCallback? onInstall;
 
   @override
   Widget build(BuildContext context) {
@@ -230,16 +250,33 @@ class _SetupRow extends StatelessWidget {
       ),
       trailing: item.state == SetupItemState.ready
           ? null
-          : TextButton.icon(
-              icon: const Icon(Icons.copy, size: 14),
-              label: const Text('Install page', style: TextStyle(fontSize: 11)),
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: item.docsUrl));
-                if (!context.mounted) return;
-                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                  SnackBar(content: Text('Copied ${item.docsUrl}')),
-                );
-              },
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (item.installCommand != null && onInstall != null)
+                  FilledButton.tonal(
+                    key: ValueKey('setup-install-${item.id}'),
+                    onPressed: onInstall,
+                    child: const Text(
+                      'Install',
+                      style: TextStyle(fontSize: 11),
+                    ),
+                  ),
+                TextButton.icon(
+                  icon: const Icon(Icons.copy, size: 14),
+                  label: const Text(
+                    'Install page',
+                    style: TextStyle(fontSize: 11),
+                  ),
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: item.docsUrl));
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                      SnackBar(content: Text('Copied ${item.docsUrl}')),
+                    );
+                  },
+                ),
+              ],
             ),
     );
   }

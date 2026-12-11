@@ -1,3 +1,4 @@
+import 'package:codefusion_host/src/permissions/permission_path.dart';
 import 'package:codefusion_host/src/permissions/redirect_policy.dart';
 import 'package:codefusion_host/src/permissions/shell_command_parser.dart';
 import 'package:codefusion_host/src/permissions/symlink_resolver.dart';
@@ -253,9 +254,13 @@ class PermissionRuleMatcher {
     required bool deny,
     String? root,
   }) {
-    final (tool, spec) = _parse(rule);
+    final (tool, rawSpec) = _parse(rule);
     if (tool != toolName) return false;
-    if (spec == null) return true;
+    if (rawSpec == null) return true;
+    final spec = PermissionPath.slashes(rawSpec);
+    path = PermissionPath.slashes(path);
+    home = home == null ? null : PermissionPath.slashes(home);
+    root = root == null ? null : PermissionPath.slashes(root);
     final glob = _pathGlob(spec, home);
     if (deny) {
       if (glob.hasMatch(path) || glob.hasMatch(_normalize(path, home))) {
@@ -267,10 +272,10 @@ class PermissionRuleMatcher {
     }
     var absolutePath = _expandHome(path, home);
     var absoluteSpec = _expandHome(spec, home);
-    if (!absolutePath.startsWith('/')) {
+    if (!PermissionPath.isAbsolute(absolutePath)) {
       if (root == null) return !deny;
       absolutePath = '${_withSlash(root)}$absolutePath';
-      if (!absoluteSpec.startsWith('/')) {
+      if (!PermissionPath.isAbsolute(absoluteSpec)) {
         absoluteSpec = '${_withSlash(root)}$absoluteSpec';
       }
     }
@@ -305,7 +310,10 @@ class PermissionRuleMatcher {
   static String _normalize(String path, String? home) {
     var p = path;
     if (p.startsWith('~/') && home != null) p = '$home${p.substring(1)}';
-    final absolute = p.startsWith('/');
+    // A drive (`C:`) is the root on Windows: `..` never climbs above it.
+    final drive = PermissionPath.drive(p);
+    if (drive.isNotEmpty) p = p.substring(drive.length);
+    final absolute = drive.isNotEmpty || p.startsWith('/');
     final out = <String>[];
     for (final part in p.split('/')) {
       if (part.isEmpty || part == '.') continue;
@@ -320,7 +328,7 @@ class PermissionRuleMatcher {
       out.add(part);
     }
     final joined = out.join('/');
-    return absolute ? '/$joined' : joined;
+    return absolute ? '$drive/$joined' : joined;
   }
 
   static RegExp _pathGlob(String spec, String? home) {
@@ -340,7 +348,12 @@ class PermissionRuleMatcher {
       }
     }
     buffer.write(r'$');
-    return RegExp(buffer.toString());
+    // Windows file names ignore case, so a deny rule for `C:/Users/me/.ssh`
+    // must also catch `c:/users/me/.ssh`.
+    return RegExp(
+      buffer.toString(),
+      caseSensitive: !PermissionPath.caseInsensitive,
+    );
   }
 
   /// `Tool(spec)` to `(Tool, spec)`; a bare `Tool` has no spec.

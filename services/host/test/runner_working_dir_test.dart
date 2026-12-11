@@ -9,6 +9,8 @@ import 'package:drift/native.dart';
 import 'package:persistence/persistence.dart';
 import 'package:test/test.dart';
 
+import 'support/fake_tool.dart';
+
 void main() {
   late CodeFusionDatabase db;
   late Directory dir;
@@ -48,7 +50,12 @@ void main() {
       id: 'r',
       projectId: 'p',
       name: 'r',
-      executable: '/bin/echo',
+      executable: FakeTool.write(
+        dir,
+        'echo_args',
+        sh: r'echo "$@"',
+        cmd: 'echo %*',
+      ),
       arguments: const ['hi'],
       workingDirectory: workingDirectory,
     ).toJson(),

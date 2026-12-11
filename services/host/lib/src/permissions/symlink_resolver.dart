@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:codefusion_host/src/permissions/permission_path.dart';
 import 'package:path/path.dart' as p;
 
 /// Finds where an absolute path really points once symlinks are followed,
@@ -18,13 +19,32 @@ class SymlinkResolver {
   /// The real location of the absolute [path], or `null` when it cannot be
   /// worked out (a symlink loop, an unreadable folder). Callers treat `null`
   /// as "not covered".
+  ///
+  /// The result uses `/` on every platform ([PermissionPath]). On Windows,
+  /// a path given without a drive (`/tmp/x`) comes back without one when it
+  /// stays on the current drive, so it still compares with rules written
+  /// the same way.
   static String? resolve(String path) {
-    if (!p.isAbsolute(path)) return null;
+    final input = PermissionPath.slashes(path);
+    if (!PermissionPath.isAbsolute(input)) return null;
+    String? resolved;
     try {
-      return _resolve(p.normalize(path), 0);
+      resolved = _resolve(p.normalize(path), 0);
     } on FileSystemException {
       return null;
     }
+    if (resolved == null) return null;
+    final out = PermissionPath.slashes(resolved);
+    if (PermissionPath.drive(input).isNotEmpty) return out;
+    final outDrive = PermissionPath.drive(out);
+    final currentDrive = PermissionPath.drive(
+      PermissionPath.slashes(Directory.current.path),
+    );
+    if (outDrive.isNotEmpty &&
+        outDrive.toUpperCase() == currentDrive.toUpperCase()) {
+      return out.substring(2);
+    }
+    return out;
   }
 
   static String? _resolve(String path, int links) {

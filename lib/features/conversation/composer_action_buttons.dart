@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_shortcuts.dart';
 import 'package:codefusion/app/platform_info.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -31,13 +32,15 @@ class ComposerActionButtons extends StatelessWidget {
     final compactIcons = iconOnly && running;
     final gap = SizedBox(width: compactIcons ? 2 : 6);
     final sendTip = onQueue == null
-        ? (mobile ? 'Send' : 'Send (⌘↩)')
+        ? (mobile ? 'Send' : 'Send (${AppShortcuts.hint('↩')})')
         : (mobile
               ? 'Stop the current turn and send this now'
-              : 'Stop the current turn and send this now (⌘↩)');
+              : 'Stop the current turn and send this now '
+                    '(${AppShortcuts.hint('↩')})');
     final queueTip = mobile
         ? 'Send after this task finishes'
-        : 'Send after this task finishes (⇧⌘↩)';
+        : 'Send after this task finishes '
+              '(${AppShortcuts.hint('↩', shift: true)})';
     final stopStyle = OutlinedButton.styleFrom(
       visualDensity: VisualDensity.compact,
       padding: const EdgeInsets.symmetric(horizontal: 12),

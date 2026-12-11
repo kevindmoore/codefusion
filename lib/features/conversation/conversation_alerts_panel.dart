@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/features/conversation/clamped_text.dart';
 import 'package:codefusion/features/conversation/permission_card.dart';
 import 'package:codefusion/features/conversation/permission_summary.dart';
@@ -297,6 +298,7 @@ class _ErrorAlertCard extends StatelessWidget {
     final mono = TextStyle(
       fontSize: 11,
       fontFamily: 'monospace',
+      fontFamilyFallback: monoFallback,
       color: fgColor,
     );
 

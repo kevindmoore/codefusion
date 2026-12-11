@@ -9,20 +9,22 @@ import 'package:host_client/host_client.dart';
 import 'package:persistence/persistence.dart';
 import 'package:test/test.dart';
 
+import 'support/fake_tool.dart';
+
 /// A stand-in for `cloudflared` that prints a quick-tunnel address like the
 /// real one (on stderr) and then stays running until it is killed.
-File _fakeCloudflared(Directory dir, {String body = ''}) {
-  final file = File('${dir.path}/fake_cloudflared')
-    ..writeAsStringSync(
-      '#!/bin/sh\n'
-      'echo "$body" >&2\n'
+String _fakeCloudflared(Directory dir) => FakeTool.write(
+  dir,
+  'fake_cloudflared',
+  sh:
       'echo "args: \$@" > "${dir.path}/args.txt"\n'
       'echo "INF |  https://quiet-wolf-demo.trycloudflare.com  |" >&2\n'
-      'exec sleep 60\n',
-    );
-  Process.runSync('chmod', ['+x', file.path]);
-  return file;
-}
+      'exec sleep 60',
+  cmd:
+      'echo args: %*> "${dir.path}\\args.txt"\n'
+      'echo INF ^|  https://quiet-wolf-demo.trycloudflare.com  ^| 1>&2\n'
+      '${FakeTool.cmdSleep(60)}',
+);
 
 Future<void> _until(bool Function() done) async {
   final deadline = DateTime.now().add(const Duration(seconds: 10));
@@ -43,7 +45,7 @@ void main() {
       final tunnel = TunnelConnector(
         port: 7421,
         log: HostLog.none(),
-        executable: fake.path,
+        executable: fake,
       )..start();
       addTearDown(tunnel.stop);
       return _until(() => tunnel.status == 'connected').then((_) {
@@ -71,21 +73,28 @@ void main() {
     });
 
     test('restarts after cloudflared exits and stop() kills it', () async {
-      final fake = File('${dir.path}/exits')
-        ..writeAsStringSync('#!/bin/sh\necho oops >&2\nexit 3\n');
-      Process.runSync('chmod', ['+x', fake.path]);
+      final fake = FakeTool.write(
+        dir,
+        'exits',
+        sh: 'echo oops >&2\nexit 3',
+        cmd: 'echo oops 1>&2\nexit /b 3',
+      );
       final tunnel = TunnelConnector(
         port: 7421,
         log: HostLog.none(),
-        executable: fake.path,
+        executable: fake,
         restartDelay: const Duration(milliseconds: 50),
       )..start();
       await _until(() => tunnel.status == 'offline');
       expect(tunnel.lastError, contains('exit 3'));
       // Swapping in a working script shows the retry loop starts it again.
-      File('${dir.path}/exits').writeAsStringSync(
-        '#!/bin/sh\necho "https://back-again.trycloudflare.com" >&2\n'
-        'exec sleep 60\n',
+      FakeTool.write(
+        dir,
+        'exits',
+        sh: 'echo "https://back-again.trycloudflare.com" >&2\nexec sleep 60',
+        cmd:
+            'echo https://back-again.trycloudflare.com 1>&2\n'
+            '${FakeTool.cmdSleep(60)}',
       );
       await _until(() => tunnel.status == 'connected');
       expect(tunnel.publicUri?.host, 'back-again.trycloudflare.com');
@@ -112,7 +121,7 @@ void main() {
         identityFile: File('${dir.path}/host_identity.json'),
         remoteConfigFile: File('${dir.path}/remote.json'),
         lanAddress: InternetAddress.loopbackIPv4,
-        tunnelExecutable: _fakeCloudflared(dir).path,
+        tunnelExecutable: _fakeCloudflared(dir),
         // Never the real public board from a test.
         beaconBoard: BeaconBoard(
           transport: (method, uri, {body}) async {

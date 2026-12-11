@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_shortcuts.dart';
 import 'package:codefusion/app/app_theme.dart';
 import 'package:codefusion/app/di.dart';
 import 'package:codefusion/features/home/presentation/brand_title.dart';
@@ -36,12 +37,12 @@ PreferredSizeWidget buildHomeAppBar({
       if (!isCompact) ...[
         // A search glass, not a terminal icon: this finds commands.
         IconButton(
-          tooltip: 'Command Palette (⌘K)',
+          tooltip: 'Command Palette (${AppShortcuts.hint('K')})',
           icon: const Icon(Icons.search),
           onPressed: onOpenCommandPalette,
         ),
         IconButton(
-          tooltip: 'Keyboard Shortcuts (⌘/)',
+          tooltip: 'Keyboard Shortcuts (${AppShortcuts.hint('/')})',
           icon: const Icon(Icons.keyboard_outlined),
           onPressed: onOpenShortcuts,
         ),
@@ -113,7 +114,7 @@ PreferredSizeWidget buildHomeAppBar({
         Padding(
           padding: const EdgeInsets.only(right: 8),
           child: IconButton(
-            tooltip: 'Settings (⌘,)',
+            tooltip: 'Settings (${AppShortcuts.hint(',')})',
             icon: const Icon(Icons.settings_outlined),
             onPressed: onOpenSettings,
           ),

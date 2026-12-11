@@ -76,8 +76,10 @@ void main() {
     );
   });
 
+  // Windows has no execute bit to keep.
   test(
     'an executable script stays executable, and no temp file is left',
+    testOn: '!windows',
     () async {
       final f = File('${dir.path}/run.sh')..writeAsStringSync('echo hi\n');
       await Process.run('chmod', ['755', f.path]);

@@ -104,4 +104,106 @@ void main() {
       expect(l.onMessage(result), isTrue);
     },
   );
+
+  group('a task stopped with TaskStop', () {
+    // The real sequence from a stuck Windows turn: a Bash command timed
+    // out after 2 minutes and was moved to the background, then the agent
+    // stopped it and wrote its answer. No task_notification came.
+    Map<String, Object?> autoBackgrounded() => {
+      'type': 'user',
+      'message': {
+        'content': [
+          {'type': 'tool_result', 'tool_use_id': 'toolu_bash'},
+        ],
+      },
+      'tool_use_result': {
+        'stdout': '',
+        'backgroundTaskId': 'bjg3ayzq0',
+        'timedOutAfterMs': 120000,
+      },
+    };
+    Map<String, Object?> stopCall(String tool, Map<String, Object?> input) => {
+      'type': 'assistant',
+      'message': {
+        'content': [
+          {
+            'type': 'tool_use',
+            'id': 'toolu_stop',
+            'name': tool,
+            'input': input,
+          },
+        ],
+      },
+    };
+    Map<String, Object?> stopResult({bool error = false}) => {
+      'type': 'user',
+      'message': {
+        'content': [
+          {
+            'type': 'tool_result',
+            'tool_use_id': 'toolu_stop',
+            if (error) 'is_error': true,
+          },
+        ],
+      },
+      'tool_use_result': {
+        'message': 'Successfully stopped task: bjg3ayzq0',
+        'task_id': 'bjg3ayzq0',
+      },
+    };
+
+    test('ends the turn at the next result', () {
+      final l = ClaudeInputLifetime();
+      l.onMessage(autoBackgrounded());
+      expect(l.backgroundTasks, {'bjg3ayzq0'});
+
+      l.onMessage(stopCall('TaskStop', {'task_id': 'bjg3ayzq0'}));
+      l.onMessage(stopResult());
+      expect(l.backgroundTasks, isEmpty);
+
+      l.onMessage({'type': 'assistant'});
+      expect(l.onMessage(result), isTrue);
+    });
+
+    test('is not re-added by the task_id in TaskStop\'s result', () {
+      final l = ClaudeInputLifetime();
+      // Even without the tool_use (e.g. it came before this run), the
+      // stop result alone must not register a running task.
+      l.onMessage(stopResult());
+      expect(l.backgroundTasks, isEmpty);
+      expect(l.onMessage(result), isTrue);
+    });
+
+    test('a failed stop keeps waiting for the task', () {
+      final l = ClaudeInputLifetime();
+      l.onMessage(autoBackgrounded());
+      l.onMessage(stopCall('TaskStop', {'task_id': 'bjg3ayzq0'}));
+      l.onMessage(stopResult(error: true));
+      expect(l.backgroundTasks, {'bjg3ayzq0'});
+      expect(l.onMessage(result), isFalse);
+    });
+
+    test('KillShell (older Claude Code) counts too', () {
+      final l = ClaudeInputLifetime();
+      l.onMessage(autoBackgrounded());
+      l.onMessage(stopCall('KillShell', {'shell_id': 'bjg3ayzq0'}));
+      l.onMessage(stopResult());
+      expect(l.onMessage(result), isTrue);
+    });
+  });
+
+  test('an async agent result with only task_id is still tracked', () {
+    final l = ClaudeInputLifetime();
+    l.onMessage({
+      'type': 'user',
+      'message': {
+        'content': [
+          {'type': 'tool_result', 'tool_use_id': 'toolu_agent'},
+        ],
+      },
+      'tool_use_result': {'isAsync': true, 'task_id': 'agent_7'},
+    });
+    expect(l.backgroundTasks, {'agent_7'});
+    expect(l.onMessage(result), isFalse);
+  });
 }

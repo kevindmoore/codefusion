@@ -16,12 +16,12 @@ import 'package:codefusion/features/home/state/usage_tracker.dart';
 import 'package:codefusion/features/home/state/viewed_conversations.dart';
 import 'package:codefusion/features/home/state/workspace_agent_events.dart';
 import 'package:codefusion/features/home/state/workspace_conversation_actions.dart';
+import 'package:codefusion/features/home/state/workspace_git_actions.dart';
 import 'package:codefusion/features/home/state/workspace_message_queue.dart';
 import 'package:codefusion/features/home/state/workspace_permission_events.dart';
+import 'package:codefusion/features/home/state/workspace_runner_actions.dart';
 import 'package:codefusion/features/home/state/workspace_sync_events.dart';
 import 'package:codefusion/features/home/state/workspace_transcript_cache.dart';
-import 'package:codefusion/features/home/state/workspace_git_actions.dart';
-import 'package:codefusion/features/home/state/workspace_runner_actions.dart';
 import 'package:codefusion/features/terminals/terminal_store.dart';
 import 'package:codefusion/services/host_endpoint_service.dart';
 import 'package:codefusion/services/notification_service.dart';
@@ -40,8 +40,8 @@ export 'review_comment.dart';
 export 'workspace_agent_events.dart';
 export 'workspace_conversation_actions.dart';
 export 'workspace_git_actions.dart';
-export 'workspace_project_actions.dart';
 export 'workspace_pairing_actions.dart';
+export 'workspace_project_actions.dart';
 export 'workspace_runner_actions.dart';
 export 'workspace_transcript_cache.dart';
 
@@ -164,8 +164,10 @@ class WorkspaceStore {
     } catch (_) {}
   }
 
+  /// The change list always shows uncommitted work (working tree and index
+  /// vs HEAD); there is no picker for other comparisons.
   final comparisonMode = signal<GitComparisonMode>(
-    GitComparisonMode.allAssignment,
+    GitComparisonMode.uncommitted,
   );
   final activeBaseline = signal<GitBaseline?>(null);
   final changedFiles = signal<List<GitChangedFile>>([]);

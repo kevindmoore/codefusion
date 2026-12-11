@@ -141,6 +141,9 @@ class CodeFusionHostService {
           routerBaseUrl: () async => (await routing.configStore.load()).baseUrl,
         ),
     stateFile: setupStateFile,
+    // Installer output is live only: a reconnecting app re-checks instead.
+    emitEvent: (method, payload) =>
+        _emitEvent(method, payload, resumable: false),
     log: log,
   );
   late final runners = HostRunnerHandler(
@@ -479,6 +482,7 @@ class CodeFusionHostService {
   }
 
   Future<void> stop() async {
+    setup.installer.dispose();
     await _forwarder.cancel();
     await terminalManager.dispose();
     await processEngine.dispose();

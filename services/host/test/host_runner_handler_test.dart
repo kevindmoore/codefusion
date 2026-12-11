@@ -8,6 +8,8 @@ import 'package:host_client/host_client.dart';
 import 'package:persistence/persistence.dart';
 import 'package:test/test.dart';
 
+import 'support/fake_tool.dart';
+
 void main() {
   late CodeFusionDatabase db;
   late CodeFusionHostService host;
@@ -36,8 +38,12 @@ void main() {
     id: 'r-sleep',
     projectId: project.id,
     name: 'Sleeper',
-    executable: '/bin/sleep',
-    arguments: const ['30'],
+    executable: FakeTool.write(
+      dir,
+      'sleeper',
+      sh: 'exec sleep 30',
+      cmd: FakeTool.cmdSleep(30),
+    ),
   );
 
   Future<ProcessStatus> statusOf(String id) async {
@@ -73,14 +79,17 @@ void main() {
 
   test('analyze runs for a stopped runner when its config is sent', () async {
     // A stand-in `flutter` that only answers `analyze`.
-    final flutter = File('${dir.path}/flutter')
-      ..writeAsStringSync('#!/bin/sh\necho "No issues found! (\$1)"\n');
-    await Process.run('chmod', ['+x', flutter.path]);
+    final flutter = FakeTool.write(
+      dir,
+      'flutter',
+      sh: r'echo "No issues found! ($1)"',
+      cmd: 'echo No issues found! (%~1)',
+    );
     final runner = RunnerConfig(
       id: 'r-app',
       projectId: project.id,
       name: 'App',
-      executable: flutter.path,
+      executable: flutter,
       arguments: const ['run', '--machine'],
       moduleId: 'flutter',
     );

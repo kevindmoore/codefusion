@@ -2,6 +2,7 @@ import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/services/demo/demo_host_client.dart';
 import 'package:codefusion/services/host_endpoint_service.dart';
 import 'package:codefusion/services/host_launcher.dart';
+import 'package:codefusion/services/local_host_token.dart';
 import 'package:codefusion/services/macos_bookmark_service.dart';
 import 'package:codefusion/services/notification_service.dart';
 import 'package:codefusion/services/tunnel_rediscovery.dart';
@@ -47,7 +48,8 @@ void configureDependencies({
     if (demo) return DemoHostClient();
     final client = HostClient(
       uri,
-      accessToken: accessToken,
+      // The desktop reads a local Host's token when it has none saved.
+      accessToken: accessToken ?? LocalHostToken.read(uri),
       hostKey: hostKey,
       alternateUris: alternateUris,
     );

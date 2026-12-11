@@ -1,3 +1,4 @@
+import 'package:codefusion/app/platform_info.dart';
 import 'package:core/core.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -76,7 +77,7 @@ class _LocalModelSectionState extends State<LocalModelSection> {
         ),
         const SizedBox(height: 4),
         Text(
-          'Small turns run on a model on this Mac through OpenCode, so they '
+          'Small turns run on a model on this ${PlatformInfo.computer} through OpenCode, so they '
           'use no plan allowance. Pick a large coding model here and a '
           'small, fast one as the router model above. If the server '
           "doesn't have it when a turn starts, Auto uses the routing table.",

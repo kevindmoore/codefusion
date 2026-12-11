@@ -1,4 +1,5 @@
 import 'package:core/core.dart';
+import 'package:core/io.dart';
 import 'package:file_selector/file_selector.dart';
 
 /// The editor files open in, stored on the project as a tool id the Host
@@ -22,17 +23,22 @@ abstract final class ExternalEditor {
   }
 
   /// The name to show for [toolId]: a preset's name, or the picked app's
-  /// name without `.app`.
+  /// file name without `.app` / `.exe`.
   static String label(String toolId) {
     if (presets[toolId] case final name?) return name;
     if (toolId.startsWith(appPrefix)) {
-      final file = toolId.substring(appPrefix.length).split('/').last;
-      return file.toLowerCase().endsWith('.app')
+      // Split on both separators: a Windows path may be shown on a Mac or
+      // a phone.
+      final file = toolId.substring(appPrefix.length).split(_separators).last;
+      final lower = file.toLowerCase();
+      return lower.endsWith('.app') || lower.endsWith('.exe')
           ? file.substring(0, file.length - 4)
           : file;
     }
     return toolId;
   }
+
+  static final _separators = RegExp(r'[/\\]');
 
   /// The tool id for an application at [appPath].
   static String forApplication(String appPath) => '$appPrefix$appPath';
@@ -42,15 +48,20 @@ abstract final class ExternalEditor {
   static Future<String?> Function() pickApplication = _pickApplication;
 
   static Future<String?> _pickApplication() async {
+    final platform = PlatformCommands.current;
     final file = await openFile(
-      acceptedTypeGroups: const [
+      acceptedTypeGroups: [
         XTypeGroup(
           label: 'Applications',
-          extensions: ['app'],
-          uniformTypeIdentifiers: ['com.apple.application-bundle'],
+          // Windows: only programs; the Host refuses batch files and
+          // script interpreters (see ExternalToolService.applicationPath).
+          extensions: platform.env.isWindows
+              ? const ['exe']
+              : platform.applicationExtensions,
+          uniformTypeIdentifiers: const ['com.apple.application-bundle'],
         ),
       ],
-      initialDirectory: '/Applications',
+      initialDirectory: platform.applicationsFolder,
       confirmButtonText: 'Use as Editor',
     );
     return file?.path;

@@ -197,7 +197,7 @@ class ModelDiscoveryService {
       // A child that inherited the pipe can hold it open after the exit.
       return (exitCode: code, stdout: await out.timeout(timeout));
     } on TimeoutException {
-      process.kill(ProcessSignal.sigkill);
+      ProcessStopper.stop(process, force: true);
       return null;
     } catch (_) {
       return null;

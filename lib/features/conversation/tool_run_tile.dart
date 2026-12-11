@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/features/conversation/chat_display_items.dart';
 import 'package:codefusion/features/conversation/message_bubble.dart';
 import 'package:material_ui/material_ui.dart';
@@ -44,6 +45,7 @@ class ToolRunTile extends StatelessWidget {
               run.label,
               style: TextStyle(
                 fontFamily: 'monospace',
+                fontFamilyFallback: monoFallback,
                 fontSize: 11.5,
                 color: scheme.onSurfaceVariant,
               ),
@@ -57,6 +59,7 @@ class ToolRunTile extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontFamily: 'monospace',
+                      fontFamilyFallback: monoFallback,
                       fontSize: 11,
                       color: scheme.outline,
                     ),

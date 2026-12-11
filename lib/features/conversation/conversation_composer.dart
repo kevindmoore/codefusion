@@ -1,5 +1,6 @@
 import 'package:codefusion/features/conversation/composer_action_buttons.dart';
 import 'package:codefusion/features/conversation/send_shortcuts.dart';
+import 'package:core/core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -150,7 +151,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
                       InputChip(
                         avatar: const Icon(Icons.attach_file, size: 12),
                         label: Text(
-                          path.split('/').last,
+                          FileNames.of(path),
                           style: const TextStyle(fontSize: 11),
                         ),
                         visualDensity: VisualDensity.compact,

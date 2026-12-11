@@ -43,6 +43,9 @@ void main() {
 
   test('after a Host restart the same client still gets new events', () async {
     var host = await startHost();
+    // Windows can't delete the folder while a database in it is open.
+    final dbs = [host.db];
+    addTearDown(() => Future.wait(dbs.map((db) => db.close())));
     final port = host.port;
     final uri = Uri.parse('ws://127.0.0.1:$port');
     final phone = HostClient(uri);
@@ -71,6 +74,7 @@ void main() {
     await until(() => lost == 1, 'the phone to notice the drop');
 
     host = await startHost(port: port);
+    dbs.add(host.db);
     await phone.connect();
     final mac2 = HostClient(uri);
     await mac2.connect();

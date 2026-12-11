@@ -4,9 +4,45 @@ import 'package:codefusion_host/src/unified_diff_parser.dart' as diff_parser;
 import 'package:core/core.dart';
 
 class GitEngine {
-  Future<ProcessResult> _git(String dir, List<String> args) {
-    return Process.run('git', args, workingDirectory: dir, runInShell: false);
+  /// Runs git in [dir]. Another git program (an editor, GitHub Desktop,
+  /// GitKraken) briefly holds `.git/index.lock` while it refreshes, and a
+  /// command that needs the index then fails at once without changing
+  /// anything; it is tried again for up to [lockWait]. A lock still there
+  /// after that is reported with what to do about it.
+  Future<ProcessResult> _git(String dir, List<String> args) async {
+    final deadline = DateTime.now().add(lockWait);
+    while (true) {
+      final res = await Process.run(
+        'git',
+        args,
+        workingDirectory: dir,
+        runInShell: false,
+      );
+      if (res.exitCode == 0 || !isIndexLocked('${res.stderr}')) return res;
+      if (DateTime.now().isAfter(deadline)) {
+        return ProcessResult(
+          res.pid,
+          res.exitCode,
+          res.stdout,
+          '${res.stderr}\n$indexLockedHint',
+        );
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    }
   }
+
+  /// How long [_git] waits for another program's index lock.
+  static const lockWait = Duration(seconds: 3);
+
+  static const indexLockedHint =
+      'Another git program is using this repository. Try again in a '
+      'moment. If it keeps failing, no git command is running, and the '
+      'other programs are closed, delete .git/index.lock (a git program '
+      'that crashed left it behind).';
+
+  /// Whether git's [stderr] says another process holds the index lock.
+  static bool isIndexLocked(String stderr) =>
+      stderr.contains('index.lock') && stderr.contains('File exists');
 
   static const _emptyTreeSha = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 

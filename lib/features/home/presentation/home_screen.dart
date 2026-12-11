@@ -1,9 +1,12 @@
 import 'dart:convert';
 import 'dart:io' show Platform;
 
+import 'package:codefusion/app/app_shortcuts.dart';
 import 'package:codefusion/app/di.dart';
 import 'package:codefusion/app/platform_info.dart';
+import 'package:codefusion/app/window_menu_bar.dart';
 import 'package:codefusion/features/home/presentation/command_palette_dialog.dart';
+import 'package:codefusion/features/home/presentation/demo_banner.dart';
 import 'package:codefusion/features/home/presentation/home_app_bar.dart';
 import 'package:codefusion/features/home/presentation/home_platform_menus.dart';
 import 'package:codefusion/features/home/presentation/host_connection_banner.dart';
@@ -11,16 +14,17 @@ import 'package:codefusion/features/home/presentation/keyboard_shortcuts_dialog.
 import 'package:codefusion/features/home/presentation/mobile_workspace.dart';
 import 'package:codefusion/features/home/presentation/workspace_panel_registry.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
-import 'package:codefusion/features/settings/settings_window.dart';
-import 'package:codefusion/features/home/presentation/demo_banner.dart';
+import 'package:codefusion/features/projects/projects_panel.dart';
 import 'package:codefusion/features/settings/pairing_onboarding.dart';
+import 'package:codefusion/features/settings/settings_window.dart';
 import 'package:codefusion/features/settings/setup_dialog.dart';
 import 'package:codefusion/features/workspace/docking_workspace.dart';
 import 'package:codefusion/features/workspace/minimized_panels_bar.dart';
 import 'package:codefusion/features/workspace/panel_rail.dart';
 import 'package:codefusion/services/host_launcher.dart';
 import 'package:codefusion/services/notification_service.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:host_client/host_client.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
@@ -311,7 +315,14 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _openCommandPalette(BuildContext context) async {
     final store = getIt<WorkspaceStore>();
     final onPhone = HomeScreen.isMobileDevice();
+    // Every menu bar item is here too: Windows and Linux have no menu bar.
     final commands = <(String, VoidCallback)>[
+      if (!onPhone) ...[
+        ('Add Project...', () => showAddProjectDialog(context, store)),
+        ('New Conversation', () => startNewConversation(store)),
+        ('Review Changes', _reviewChanges),
+        ('Reset Workspace Layout', _resetLayout),
+      ],
       ('Focus Projects Panel', () => _focusPanel('projects')),
       ('Focus AI Conversation', () => _focusPanel('conversation')),
       ('Focus Changed Files', () => _focusPanel('changes')),
@@ -325,6 +336,8 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!onPhone) ('Diagnostics', () => _focusPanel('diagnostics')),
       ('Settings', _openSettings),
       ('Keyboard Shortcuts', () => showKeyboardShortcutsDialog(context)),
+      if (defaultTargetPlatform == TargetPlatform.windows)
+        ('About CodeFusion', () => showCodeFusionAboutDialog(context)),
       (
         'Toggle Light / Dark Theme',
         () => store.isDarkTheme.value = !store.isDarkTheme.value,
@@ -372,24 +385,39 @@ class _HomeScreenState extends State<HomeScreen> {
       registry.removeWhere((id, _) => HomeScreen._macOnlyPanels.contains(id));
     }
 
-    return PlatformMenuBar(
-      menus: buildHomePlatformMenus(
-        context: context,
-        store: store,
-        openSettings: _openSettings,
-        openCommandPalette: () => _openCommandPalette(context),
-        focusPanel: _focusPanel,
-        reviewChanges: _reviewChanges,
-        resetLayout: _resetLayout,
-      ),
-      child: LayoutBuilder(
+    final menus = buildHomePlatformMenus(
+      context: context,
+      store: store,
+      openSettings: _openSettings,
+      openCommandPalette: () => _openCommandPalette(context),
+      focusPanel: _focusPanel,
+      reviewChanges: _reviewChanges,
+      resetLayout: _resetLayout,
+    );
+    // macOS shows the menus in its menu bar, which also handles their
+    // shortcuts. Elsewhere the same shortcuts are bound here (a Material
+    // menu bar only displays them), and every menu item is in the command
+    // palette. The Focus catches the keys while nothing else has focus.
+    Widget withMenus(Widget child) =>
+        defaultTargetPlatform == TargetPlatform.macOS
+        ? PlatformMenuBar(menus: menus, child: child)
+        : CallbackShortcuts(
+            bindings: AppShortcuts.bindingsFor(menus),
+            child: Focus(autofocus: true, skipTraversal: true, child: child),
+          );
+    // Windows also gets an in-window menu bar above the app bar, except in
+    // a narrow window, which uses the command palette like a phone.
+    final windowsMenuBar = defaultTargetPlatform == TargetPlatform.windows;
+
+    return withMenus(
+      LayoutBuilder(
         builder: (context, constraints) {
           final isCompact =
               HomeScreen.isMobileDevice() ||
               constraints.maxWidth < _compactBreakpoint;
           _tablet = !isCompact && constraints.maxWidth < _tabletBreakpoint;
           _compact = isCompact;
-          return Scaffold(
+          final scaffold = Scaffold(
             appBar: buildHomeAppBar(
               context: context,
               store: store,
@@ -440,6 +468,13 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ],
                   ),
+          );
+          if (!windowsMenuBar || isCompact) return scaffold;
+          return Column(
+            children: [
+              WindowMenuBar(menus: menus),
+              Expanded(child: scaffold),
+            ],
           );
         },
       ),

@@ -1,4 +1,5 @@
 import 'package:codefusion/app/app.dart';
+import 'package:codefusion/app/app_shortcuts.dart';
 import 'package:codefusion/app/di.dart';
 import 'package:codefusion/features/memory/memory_panel.dart';
 import 'package:codefusion/features/settings/settings_panel.dart';
@@ -7,6 +8,8 @@ import 'package:codefusion/features/workspace/docking_workspace.dart';
 import 'package:codefusion/features/workspace/panel_rail.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
+final _settingsTip = 'Settings (${AppShortcuts.hint(',')})';
 
 void main() {
   setUp(() async {
@@ -30,7 +33,7 @@ void main() {
       'AI Conversation',
       'Terminal',
       'Memory',
-      'Settings (⌘,)',
+      _settingsTip,
     ]) {
       expect(
         find.descendant(of: rail, matching: find.byTooltip(title)),
@@ -59,7 +62,7 @@ void main() {
 
     // Settings opens in its own window, not as a docked tab.
     await tester.tap(
-      find.descendant(of: rail, matching: find.byTooltip('Settings (⌘,)')),
+      find.descendant(of: rail, matching: find.byTooltip(_settingsTip)),
     );
     await tester.pumpAndSettle();
     expect(
@@ -77,7 +80,7 @@ void main() {
     await tester.tap(
       find.descendant(
         of: find.byType(AppBar),
-        matching: find.byTooltip('Settings (⌘,)'),
+        matching: find.byTooltip(_settingsTip),
       ),
     );
     await tester.pumpAndSettle();

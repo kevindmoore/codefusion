@@ -23,9 +23,10 @@ void main() {
     // write to freely, so the "secrets" folder would count as safe.
     final base = Directory('${Directory.current.path}/.dart_tool')
       ..createSync(recursive: true);
-    tmp = Directory(
-      base.createTempSync('cf_symlink_').resolveSymbolicLinksSync(),
-    );
+    // With `/` on Windows too: the shell commands below use these paths,
+    // and Git Bash reads `\` as an escape.
+    final real = base.createTempSync('cf_symlink_').resolveSymbolicLinksSync();
+    tmp = Directory(Platform.isWindows ? real.replaceAll(r'\', '/') : real);
     project = '${tmp.path}/project';
     secrets = '${tmp.path}/home/.ssh';
     Directory('$project/lib').createSync(recursive: true);

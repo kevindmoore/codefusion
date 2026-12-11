@@ -44,7 +44,7 @@ Future<void> _run(Directory dataDir, String logPath, HostLog log) async {
   final db = CodeFusionDatabase(
     NativeDatabase(File('${dataDir.path}/codefusion.db')),
   );
-  final tokenFile = File('${dataDir.path}/host_token');
+  final tokenFile = File('${dataDir.path}${Platform.pathSeparator}host_token');
   final accessToken = await HostAccessToken.loadOrCreate(
     tokenFile,
     override: Platform.environment['CODEFUSION_HOST_TOKEN'],
@@ -80,13 +80,19 @@ Future<void> _run(Directory dataDir, String logPath, HostLog log) async {
   stdout.writeln(
     Platform.environment['CODEFUSION_HOST_TOKEN']?.trim().isNotEmpty == true
         ? 'Access token: from CODEFUSION_HOST_TOKEN'
-        : 'Access token: ${tokenFile.path} (enter it in Connect to Host)',
+        : 'Access token: ${tokenFile.path}. CodeFusion on this computer '
+              'reads it itself; a phone gets it from the QR code in '
+              'Settings > Connect phone.',
   );
 
   // SIGINT from a terminal; SIGTERM from the app ("Restart Host", or quit
-  // with "keep running" off), launchd or pkill.
+  // with "keep running" off), launchd or pkill. Windows can't watch SIGTERM
+  // (it throws); there SIGHUP is the Host's console window closing.
   var stopping = false;
-  for (final signal in [ProcessSignal.sigint, ProcessSignal.sigterm]) {
+  final signals = Platform.isWindows
+      ? [ProcessSignal.sigint, ProcessSignal.sighup]
+      : [ProcessSignal.sigint, ProcessSignal.sigterm];
+  for (final signal in signals) {
     signal.watch().listen((_) async {
       if (stopping) return;
       stopping = true;

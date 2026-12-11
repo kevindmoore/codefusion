@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:core/io.dart';
 import 'package:signals/signals_flutter.dart';
 
 /// A newer CodeFusion published on GitHub Releases.
@@ -10,7 +11,7 @@ typedef AvailableUpdate = ({String version, Uri page});
 /// Where the update check is in its work, for the Settings row.
 enum UpdateCheckState { idle, checking, upToDate, available, failed }
 
-/// Checks GitHub Releases for a newer Mac app. Only *published* releases
+/// Checks GitHub Releases for a newer desktop app. Only *published* releases
 /// count: GitHub's "latest release" skips drafts and pre-releases, so
 /// nothing reaches users until the owner presses Publish.
 ///
@@ -115,7 +116,6 @@ class UpdateChecker {
   }
 
   static Future<void> _openInBrowser(Uri page) async {
-    if (!Platform.isMacOS) return;
-    await Process.run('/usr/bin/open', [page.toString()]);
+    await PlatformCommands.current.openUrl(page);
   }
 }

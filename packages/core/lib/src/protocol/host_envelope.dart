@@ -90,6 +90,14 @@ abstract final class HostMethods {
   static const runnerDelete = 'runner.delete';
   static const setupStatus = 'setup.status';
   static const setupComplete = 'setup.complete';
+
+  /// `{'id'}`: runs the vendor installer for a setup row, streaming its
+  /// output as [eventSetupInstallOutput]. Answers when it ends:
+  /// `{'exitCode', 'cancelled', 'item': SetupItem JSON, 'signIn'}`.
+  static const setupInstall = 'setup.install';
+
+  /// `{'id'}`: stops a running [setupInstall].
+  static const setupInstallCancel = 'setup.installCancel';
   static const runnerStatuses = 'runner.statuses';
 
   /// Shells in a project's folder. Open payload: `{'projectId', 'cols',
@@ -155,6 +163,9 @@ abstract final class HostMethods {
 
   /// `{'terminalId', 'data'}`: raw terminal output, escape codes included.
   static const eventTerminalOutput = 'terminal.output';
+
+  /// `{'id', 'text'}`: output from a running [setupInstall].
+  static const eventSetupInstallOutput = 'setup.installOutput';
 
   /// `{'terminalId', 'exitCode'}`: the shell ended.
   static const eventTerminalExit = 'terminal.exit';

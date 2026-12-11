@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/app/app_theme.dart';
 import 'package:codefusion/app/di.dart';
 import 'package:codefusion/app/platform_info.dart';
@@ -39,10 +40,10 @@ class _SettingsPanelState extends State<SettingsPanel> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Unpair from this Mac?'),
-        content: const Text(
-          'This phone disconnects and forgets the Mac\'s address and access '
-          'token. Nothing on the Mac is changed. To use it again, scan its '
+        title: Text('Unpair from this ${PlatformInfo.computer}?'),
+        content: Text(
+          'This phone disconnects and forgets the ${PlatformInfo.computer}\'s address and access '
+          'token. Nothing on the ${PlatformInfo.computer} is changed. To use it again, scan its '
           'QR code once more.',
         ),
         actions: [
@@ -91,13 +92,19 @@ class _SettingsPanelState extends State<SettingsPanel> {
               ),
               title: Text(
                 widget.store.hostUri.value.toString(),
-                style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontFamily: 'monospace',
+                  fontFamilyFallback: monoFallback,
+                ),
                 overflow: TextOverflow.ellipsis,
               ),
               trailing: OutlinedButton(
                 onPressed: () =>
                     showHostConnectionDialog(context, widget.store),
-                child: Text(mobile ? 'Pair with Mac' : 'Change'),
+                child: Text(
+                  mobile ? 'Pair with your ${PlatformInfo.computer}' : 'Change',
+                ),
               ),
             ),
             if (mobile && widget.store.isPaired)
@@ -111,13 +118,13 @@ class _SettingsPanelState extends State<SettingsPanel> {
                   ),
                   onPressed: _confirmUnpair,
                   icon: const Icon(Icons.link_off, size: 16),
-                  label: const Text('Unpair from this Mac'),
+                  label: Text('Unpair from this ${PlatformInfo.computer}'),
                 ),
               ),
             if (mobile)
               Text(
-                'To connect: on your Mac open CodeFusion → Settings → '
-                'Connect phone, then tap Pair with Mac here and scan the '
+                'To connect: on your ${PlatformInfo.computer} open CodeFusion → Settings → '
+                'Connect phone, then tap Pair with your ${PlatformInfo.computer} here and scan the '
                 'QR code.',
                 style: TextStyle(
                   fontSize: 11,

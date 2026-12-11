@@ -122,6 +122,10 @@ Also check `claude_settings_composer.dart`, which writes into the user's
 
 ## Phase 5: packaging and release
 
+**Done (2026-12-11), except signing credentials and winget:** Inno Setup,
+per-user; `tool/release_windows.ps1`; see the Windows section of
+`docs/PACKAGING.md`.
+
 1. **Installer.** MSIX (clean installs and updates; can go in the Microsoft
    Store later) or Inno Setup (a plain `.exe` installer). MSIX's sandbox may
    limit starting arbitrary CLIs, so try it early; Inno Setup is the safe

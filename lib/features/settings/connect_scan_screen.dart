@@ -1,3 +1,4 @@
+import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/services/connect_link.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -56,7 +57,7 @@ class _ConnectScanScreenState extends State<ConnectScanScreen> {
     }
     setState(
       () => _hint =
-          'That is not a CodeFusion connect code. On your Mac, open '
+          'That is not a CodeFusion connect code. On your ${PlatformInfo.computer}, open '
           'Settings → Connect phone → Show QR code.',
     );
   }
@@ -103,7 +104,7 @@ class _ConnectScanScreenState extends State<ConnectScanScreen> {
               children: [
                 Text(
                   _hint ??
-                      'Point the camera at the QR code on your Mac. Pinch or '
+                      'Point the camera at the QR code on your ${PlatformInfo.computer}. Pinch or '
                           'use the slider to zoom in.',
                   textAlign: TextAlign.center,
                   style: const TextStyle(

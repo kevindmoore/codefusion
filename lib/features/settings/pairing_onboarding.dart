@@ -1,3 +1,4 @@
+import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/settings/connect_scan_screen.dart';
 import 'package:codefusion/features/settings/host_connection_dialog.dart';
@@ -62,19 +63,22 @@ class _PairingOnboardingState extends State<PairingOnboarding> {
                 Icon(Icons.phonelink, size: 48, color: scheme.primary),
                 const SizedBox(height: 16),
                 Text(
-                  'Pair with your Mac',
+                  'Pair with your ${PlatformInfo.computer}',
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 const SizedBox(height: 8),
                 Text(
                   'CodeFusion on your phone controls the agents running on '
-                  'your Mac. Pair once and it reconnects by itself.',
+                  'your ${PlatformInfo.computer}. Pair once and it reconnects by itself.',
                   textAlign: TextAlign.center,
                   style: muted,
                 ),
                 const SizedBox(height: 20),
-                _Step(n: 1, text: 'Open CodeFusion on your Mac.'),
+                _Step(
+                  n: 1,
+                  text: 'Open CodeFusion on your ${PlatformInfo.computer}.',
+                ),
                 _Step(n: 2, text: 'Go to Settings → Connect phone.'),
                 _Step(n: 3, text: 'Tap Scan QR Code below and scan it.'),
                 const SizedBox(height: 20),
@@ -106,7 +110,7 @@ class _PairingOnboardingState extends State<PairingOnboarding> {
                 ),
                 const Divider(height: 32),
                 Text(
-                  'No Mac handy? Look around a sample project first.',
+                  'No ${PlatformInfo.computer} handy? Look around a sample project first.',
                   textAlign: TextAlign.center,
                   style: muted,
                 ),

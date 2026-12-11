@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/features/home/state/agent_question.dart';
 import 'package:codefusion/features/home/state/pending_permission.dart';
 import 'package:material_ui/material_ui.dart';
@@ -113,7 +114,11 @@ class _QuestionCardState extends State<QuestionCard> {
               // Nothing readable to ask; show what came so it can be skipped.
               SelectableText(
                 widget.permission.description,
-                style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontFamily: 'monospace',
+                  fontFamilyFallback: monoFallback,
+                ),
               )
             else
               for (var i = 0; i < _questions.length; i++) ...[

@@ -306,7 +306,9 @@ void main() {
         'approved': true,
         'answers': {'How should I handle deletions?': 'Give me a list'},
       });
-      expect(await answer, {'How should I handle deletions?': 'Give me a list'});
+      expect(await answer, {
+        'How should I handle deletions?': 'Give me a list',
+      });
       expect(
         events.where((e) => e.$1 == HostMethods.eventPermissionResolved),
         hasLength(1),
@@ -400,11 +402,7 @@ void main() {
 
   test('Send now with nothing running just sends', () async {
     final r = routes(codexRouter());
-    final res = await r.send({
-      ...send('hi'),
-      'model': null,
-      'interrupt': true,
-    });
+    final res = await r.send({...send('hi'), 'model': null, 'interrupt': true});
     expect(res['interrupted'], isNull);
     await _until(() => !r.turnQueue.isBusy('c'));
     expect(claude.requests.single.prompt, 'hi');

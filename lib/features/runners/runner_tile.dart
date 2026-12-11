@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/app/app_theme.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
@@ -235,6 +236,7 @@ class RunnerTile extends StatelessWidget {
               recent,
               style: TextStyle(
                 fontFamily: 'monospace',
+                fontFamilyFallback: monoFallback,
                 fontSize: 11,
                 color: errors.isNotEmpty ? scheme.error : null,
               ),

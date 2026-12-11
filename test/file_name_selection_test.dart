@@ -173,7 +173,7 @@ void main() {
     captureClipboard(tester);
     final dir = Directory.systemTemp.createTempSync('cf_files_sel_');
     addTearDown(() => dir.deleteSync(recursive: true));
-    final file = File('${dir.path}/sample.dart')
+    final file = File('${dir.path}${Platform.pathSeparator}sample.dart')
       ..writeAsStringSync('void main() {}\n');
 
     final store = WorkspaceStore(FakeHostClient(connected: false));

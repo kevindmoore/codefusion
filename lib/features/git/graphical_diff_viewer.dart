@@ -1,3 +1,4 @@
+import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/app/app_theme.dart';
 import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/conversation/code_block_bubble.dart';
@@ -98,7 +99,7 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
             child: Text(
               baseline == null
                   ? 'Select a Git project or click Review Changes to inspect diffs.'
-                  : 'No modified or untracked files since ${baseline.branch} (${baseline.baseSha.substring(0, 7)}).',
+                  : 'No uncommitted changes on ${baseline.branch}.',
             ),
           );
         }
@@ -147,6 +148,7 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
                     filePath,
                     style: const TextStyle(
                       fontFamily: 'monospace',
+                      fontFamilyFallback: monoFallback,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                     ),
@@ -283,6 +285,7 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
                                     hunk.header,
                                     style: TextStyle(
                                       fontFamily: 'monospace',
+                                      fontFamilyFallback: monoFallback,
                                       fontSize: 11,
                                       color: Theme.of(context)
                                           .colorScheme
@@ -357,6 +360,7 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
     };
     final gutterStyle = TextStyle(
       fontFamily: 'monospace',
+      fontFamilyFallback: monoFallback,
       fontSize: 11,
       color: Theme.of(context).colorScheme.outline,
     );
@@ -393,7 +397,11 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
                 ),
                 Text(
                   prefix,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontFamilyFallback: monoFallback,
+                    fontSize: 12,
+                  ),
                 ),
                 const SizedBox(width: 6),
                 Expanded(
@@ -460,7 +468,11 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                 child: Text(
                   isAdd ? '' : '${line.oldLineNumber ?? ''}  ${line.content}',
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontFamilyFallback: monoFallback,
+                    fontSize: 12,
+                  ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -472,7 +484,11 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                 child: Text(
                   isDel ? '' : '${line.newLineNumber ?? ''}  ${line.content}',
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontFamilyFallback: monoFallback,
+                    fontSize: 12,
+                  ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),

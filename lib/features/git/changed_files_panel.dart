@@ -49,66 +49,6 @@ class _ChangedFilesPanelState extends State<ChangedFilesPanel> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-          child: SignalBuilder(
-            builder: (context) {
-              return DropdownButtonFormField<GitComparisonMode>(
-                initialValue: widget.store.comparisonMode.value,
-                isDense: true,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Comparison Mode',
-                  border: OutlineInputBorder(),
-                  contentPadding: EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                ),
-                items: const [
-                  DropdownMenuItem(
-                    value: GitComparisonMode.allAssignment,
-                    child: Text(
-                      'All Assignment Changes',
-                      style: TextStyle(fontSize: 12),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  DropdownMenuItem(
-                    value: GitComparisonMode.uncommitted,
-                    child: Text(
-                      'Uncommitted Changes',
-                      style: TextStyle(fontSize: 12),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  DropdownMenuItem(
-                    value: GitComparisonMode.staged,
-                    child: Text(
-                      'Staged Changes',
-                      style: TextStyle(fontSize: 12),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  DropdownMenuItem(
-                    value: GitComparisonMode.unstaged,
-                    child: Text(
-                      'Unstaged Changes',
-                      style: TextStyle(fontSize: 12),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-                onChanged: (mode) {
-                  if (mode != null) {
-                    widget.store.comparisonMode.value = mode;
-                    widget.store.refreshChangedFiles();
-                  }
-                },
-              );
-            },
-          ),
-        ),
-        Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,

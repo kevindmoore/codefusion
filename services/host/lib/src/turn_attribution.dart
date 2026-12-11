@@ -90,12 +90,21 @@ Set<String> editedPaths(String? toolName, String? toolInput, String folder) {
   return {for (final p in paths) _relative(p, folder)};
 }
 
+/// [path] relative to [folder], with `/` like git's paths. On Windows, tools
+/// name files `C:\repo\a.txt`, and the drive and folders ignore case.
 String _relative(String path, String folder) {
+  final windows = Platform.isWindows;
+  String slashes(String s) => windows ? s.replaceAll(r'\', '/') : s;
+  final target = slashes(path);
   for (final root in {folder, _resolved(folder)}) {
-    final prefix = root.endsWith('/') ? root : '$root/';
-    if (path.startsWith(prefix)) return path.substring(prefix.length);
+    final r = slashes(root);
+    final prefix = r.endsWith('/') ? r : '$r/';
+    final inside = windows
+        ? target.toLowerCase().startsWith(prefix.toLowerCase())
+        : target.startsWith(prefix);
+    if (inside) return target.substring(prefix.length);
   }
-  return path;
+  return target;
 }
 
 String _resolved(String folder) {

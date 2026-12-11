@@ -42,14 +42,14 @@ void main() {
 
     await tester.pumpWidget(const AppRestarter(child: App()));
     await tester.pumpAndSettle();
-    expect(find.text('Pair with your Mac'), findsOneWidget);
+    expect(find.text('Pair with your computer'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('pairing-demo')));
     await tester.pumpAndSettle();
 
     expect(isDemoMode, isTrue);
     expect(getIt<HostClient>(), isA<DemoHostClient>());
-    expect(find.text('Pair with your Mac'), findsNothing);
+    expect(find.text('Pair with your computer'), findsNothing);
     expect(find.byKey(const ValueKey('leave-demo')), findsOneWidget);
     expect(await HostEndpointService().loadDemoMode(), isTrue);
 

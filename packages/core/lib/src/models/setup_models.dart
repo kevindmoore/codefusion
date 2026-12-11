@@ -47,6 +47,10 @@ abstract class SetupItem with _$SetupItem {
 
     /// For a provider: the provider kind name it backs (`claudeCode`, …).
     String? provider,
+
+    /// The command the Host would run to install it ([HostMethods.setupInstall]),
+    /// shown to the user first; `null` when it can't install it here.
+    String? installCommand,
   }) = _SetupItem;
 
   factory SetupItem.fromJson(Map<String, Object?> json) =>
