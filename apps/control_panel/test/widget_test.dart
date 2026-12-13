@@ -281,15 +281,6 @@ SINGLE='value'
     );
   });
 
-  test('a zombie flutter run counts as exited, not starting', () {
-    bool alive(String stat, [int code = 0]) =>
-        DartControlRunner.isRunningState(stat, exitCode: code);
-    expect(alive('S   \n'), isTrue);
-    expect(alive('R+'), isTrue);
-    expect(alive('Z   \n'), isFalse);
-    expect(alive('', 1), isFalse);
-  });
-
   test('status forgets an app pid file whose process is gone', () async {
     final home = await Directory.systemTemp.createTemp('cf_panel_');
     addTearDown(() => home.delete(recursive: true));

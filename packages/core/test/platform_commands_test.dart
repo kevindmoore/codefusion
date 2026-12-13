@@ -140,12 +140,22 @@ Active Connections
     });
 
     test('macOS uses ps', () async {
-      final run = _Runner(stdout: '/Apps/bin/codefusion_host\n');
+      final run = _Runner(stdout: 'S    /Apps/bin/codefusion_host\n');
       expect(await _mac(run).processName(1), '/Apps/bin/codefusion_host');
+      expect(run.calls.single.$2, ['-p', '1', '-o', 'stat=', '-o', 'comm=']);
       run
         ..stdout = ''
         ..exitCode = 1;
       expect(await _mac(run).processName(1), isNull);
+    });
+
+    test('a zombie (exited, not yet collected) is no process', () async {
+      final run = _Runner(stdout: 'Z    <defunct>\n');
+      expect(await _mac(run).processName(1), isNull);
+      expect(
+        PosixCommands.parsePsStatComm('Ss   /Applications/My App/bin/x\n'),
+        '/Applications/My App/bin/x',
+      );
     });
   });
 

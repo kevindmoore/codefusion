@@ -157,9 +157,25 @@ class PosixCommands extends PlatformCommands {
 
   @override
   Future<String?> processName(int pid) async {
-    final result = await _tryRun(('/bin/ps', ['-p', '$pid', '-o', 'comm=']));
+    final result = await _tryRun((
+      '/bin/ps',
+      ['-p', '$pid', '-o', 'stat=', '-o', 'comm='],
+    ));
     if (result == null || result.exitCode != 0) return null;
-    final command = '${result.stdout}'.trim();
+    return parsePsStatComm('${result.stdout}');
+  }
+
+  /// The command from `ps -o stat= -o comm=` output (`S  /bin/thing`), or
+  /// `null` for no process or a zombie (`Z  <defunct>`): one that exited
+  /// but whose parent hasn't collected it. Counting a zombie as running
+  /// kept CodeFusion Control saying "Starting…" for days.
+  static String? parsePsStatComm(String output) {
+    final line = output.trim();
+    if (line.isEmpty) return null;
+    final match = RegExp(r'^(\S+)\s+(.+)$').firstMatch(line);
+    if (match == null) return null;
+    if (match.group(1)!.startsWith('Z')) return null;
+    final command = match.group(2)!.trim();
     return command.isEmpty ? null : command;
   }
 

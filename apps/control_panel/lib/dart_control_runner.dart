@@ -56,13 +56,6 @@ class DartControlRunner {
     return result;
   }
 
-  /// Whether `ps -o stat=` output describes a live process: it exists, and
-  /// isn't a zombie (state `Z`), which has exited but not been reaped.
-  static bool isRunningState(String psStat, {required int exitCode}) {
-    final stat = psStat.trim();
-    return exitCode == 0 && stat.isNotEmpty && !stat.startsWith('Z');
-  }
-
   /// Rotates [logFile] to `<path>.1` when it reaches [maxBytes].
   static void rotateLogIfNeeded(File logFile, {int maxBytes = _maxLogBytes}) {
     if (!logFile.existsSync()) return;
@@ -329,31 +322,10 @@ class DartControlRunner {
     } catch (_) {}
   }
 
-  Future<bool> _isPidAlive(int? pid) async {
-    if (pid == null) return false;
-    try {
-      if (Platform.isWindows) {
-        final r = await Process.run('tasklist', [
-          '/FI',
-          'PID eq $pid',
-          '/NH',
-        ], runInShell: false);
-        return r.exitCode == 0 && '${r.stdout}'.contains('$pid');
-      }
-      // `kill -0` also succeeds for a zombie: a `flutter run` that exited
-      // but that this panel (its parent) never reaped. That kept the app
-      // "Starting…" for days with every app button disabled.
-      final r = await Process.run('/bin/ps', [
-        '-o',
-        'stat=',
-        '-p',
-        '$pid',
-      ], runInShell: false);
-      return isRunningState('${r.stdout}', exitCode: r.exitCode);
-    } catch (_) {
-      return false;
-    }
-  }
+  /// A zombie (a `flutter run` that exited but this panel never collected)
+  /// counts as gone: [PlatformCommands.processName] skips it.
+  Future<bool> _isPidAlive(int? pid) async =>
+      pid != null && await _platform.processName(pid) != null;
 
   /// `pgrep -f` pattern for the desktop app's process. macOS: any
   /// CodeFusion.app (the debug build in this checkout, a release build, or

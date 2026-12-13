@@ -47,7 +47,12 @@ void main() {
 
   test("Codex in its installer's folder, not on PATH, is found", () async {
     final adapter = CodexAdapter(environment: env);
-    expect(await adapter.isAvailable(), isFalse);
+    // Homebrew's folders are searched whatever HOME is, so a Mac with Codex
+    // from Homebrew already finds it: nothing left to show here.
+    if (await adapter.isAvailable()) {
+      markTestSkipped('Codex is installed in a system folder on this machine');
+      return;
+    }
     install(
       Platform.isWindows
           ? '${home.path}/local/Programs/OpenAI/Codex/bin'
