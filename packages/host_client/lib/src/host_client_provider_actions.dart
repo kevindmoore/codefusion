@@ -43,6 +43,21 @@ extension HostClientProviderActions on HostClient {
     ];
   }
 
+  /// The slash commands [provider] offers in [workingDirectory].
+  Future<List<SlashCommand>> listProviderCommands(
+    ProviderKind provider,
+    String workingDirectory,
+  ) async {
+    final res = await request(HostMethods.providerCommands, {
+      'provider': provider.name,
+      'workingDirectory': workingDirectory,
+    });
+    return [
+      for (final item in (res['commands'] as List? ?? const []))
+        if (item is Map) SlashCommand.fromJson(item.cast<String, Object?>()),
+    ];
+  }
+
   Future<({Conversation conversation, String handoffPrompt})> switchProvider({
     required Conversation conversation,
     required ProviderKind toProvider,

@@ -14,6 +14,7 @@ export 'src/models/routing_cells.dart';
 export 'src/models/routing_decision.dart';
 export 'src/models/runner.dart';
 export 'src/models/setup_models.dart';
+export 'src/models/slash_command.dart';
 export 'src/models/terminal_info.dart';
 export 'src/models/provider_usage.dart';
 export 'src/models/usage_snapshot.dart';

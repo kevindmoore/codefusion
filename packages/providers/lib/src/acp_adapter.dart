@@ -11,7 +11,7 @@ import 'package:providers/src/turn_process_registry.dart';
 
 /// Shared Agent Client Protocol (ACP v1) stdio JSON-RPC adapter.
 /// Powers Antigravity (`agy acp`) and OpenCode (`opencode acp`).
-class AcpProviderAdapter implements AiProviderAdapter {
+class AcpProviderAdapter implements AiProviderAdapter, SlashCommandSource {
   AcpProviderAdapter({
     required this.kind,
     required this.displayName,
@@ -291,7 +291,11 @@ class AcpProviderAdapter implements AiProviderAdapter {
             // session so resumed turns don't repeat it in history.
             {
               'type': 'text',
-              'text': resumed ? request.prompt : request.promptWithContext,
+              // A slash command must start the text, or the agent reads it
+              // as an ordinary message.
+              'text': resumed || SlashCommand.nameOf(request.prompt) != null
+                  ? request.prompt
+                  : request.promptWithContext,
             },
           ],
         });
@@ -502,6 +506,108 @@ class AcpProviderAdapter implements AiProviderAdapter {
       return 'Permission denied in CodeFusion: $first';
     }
     return first.isEmpty ? 'Tool failed' : first;
+  }
+
+  /// Opens a session in [workingDirectory] and reads the agent's
+  /// `available_commands_update`, sent unprompted after `session/new`. No
+  /// prompt is sent, so no model turn is run.
+  @override
+  Future<List<SlashCommand>> listCommands(
+    String workingDirectory, {
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final command = ProcessCommand.resolve(
+      executablePath,
+      arguments,
+      platform: _platform,
+      extraDirs: _platform.toolInstallDirs,
+    );
+    final process = await Process.start(
+      command.executable,
+      command.arguments,
+      workingDirectory: workingDirectory,
+      environment: command.environmentFor(
+        ProviderEnvironment.forChild(environment),
+      ),
+      includeParentEnvironment: false,
+      runInShell: false,
+    );
+    unawaited(process.stdin.done.catchError((Object _) {}));
+    unawaited(process.stderr.drain<void>().catchError((Object _) {}));
+    final found = Completer<List<SlashCommand>>();
+    void send(int id, String method, Map<String, Object?> params) {
+      try {
+        process.stdin.writeln(
+          jsonEncode({
+            'jsonrpc': '2.0',
+            'id': id,
+            'method': method,
+            'params': params,
+          }),
+        );
+      } catch (_) {}
+    }
+
+    final lines = process.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen(
+          (line) {
+            final trimmed = line.trim();
+            if (!trimmed.startsWith('{') || found.isCompleted) return;
+            try {
+              final msg = (jsonDecode(trimmed) as Map).cast<String, Object?>();
+              if (msg['id'] == 1) {
+                send(2, 'session/new', {
+                  'cwd': workingDirectory,
+                  'mcpServers': const <Object?>[],
+                });
+                return;
+              }
+              final commands = parseAvailableCommands(msg);
+              if (commands != null) found.complete(commands);
+            } catch (_) {}
+          },
+          onDone: () {
+            if (!found.isCompleted) found.complete(const []);
+          },
+        );
+    try {
+      send(1, 'initialize', {
+        'protocolVersion': 1,
+        'clientCapabilities': {
+          'fs': {'readTextFile': false, 'writeTextFile': false},
+          'terminal': false,
+        },
+        'clientInfo': {'name': 'codefusion', 'version': '0.1.0'},
+      });
+      return await found.future.timeout(timeout, onTimeout: () => const []);
+    } finally {
+      await lines.cancel();
+      ProcessStopper.stop(process);
+    }
+  }
+
+  /// The commands in an ACP `available_commands_update` notification, or
+  /// `null` when [msg] is something else.
+  static List<SlashCommand>? parseAvailableCommands(Map<String, Object?> msg) {
+    if (msg['method'] != 'session/update') return null;
+    final params = (msg['params'] as Map?)?.cast<String, Object?>();
+    final update = (params?['update'] as Map?)?.cast<String, Object?>();
+    if (update?['sessionUpdate'] != 'available_commands_update') return null;
+    final raw = (update?['availableCommands'] as List?) ?? const [];
+    return [
+      for (final item in raw)
+        if (item is Map && item['name'] is String && item['name'] != '')
+          SlashCommand(
+            name: item['name'] as String,
+            description: (item['description'] as String? ?? '').trim(),
+            argumentHint: switch (item['input']) {
+              {'hint': final String hint} => hint.trim(),
+              _ => '',
+            },
+          ),
+    ];
   }
 
   @override

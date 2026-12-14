@@ -53,27 +53,12 @@ class ProjectsPanel extends StatelessWidget {
               ),
               SignalBuilder(
                 builder: (context) {
-                  final showHidden = store.showHiddenConversations.value;
-                  return IconButton(
-                    tooltip: showHidden ? 'Hide Hidden' : 'Show Hidden',
-                    icon: Icon(
-                      showHidden ? Icons.visibility : Icons.visibility_off,
-                      size: 18,
-                    ),
-                    onPressed: () =>
-                        store.showHiddenConversations.value = !showHidden,
-                  );
-                },
-              ),
-              SignalBuilder(
-                builder: (context) {
                   final showArchived = store.showArchivedConversations.value;
                   return IconButton(
                     tooltip: showArchived ? 'Hide Archived' : 'Show Archived',
-                    icon: Icon(
-                      showArchived ? Icons.unarchive : Icons.archive_outlined,
-                      size: 18,
-                    ),
+                    isSelected: showArchived,
+                    icon: const Icon(Icons.inventory_2_outlined, size: 18),
+                    selectedIcon: const Icon(Icons.inventory_2, size: 18),
                     onPressed: () =>
                         store.showArchivedConversations.value = !showArchived,
                   );
@@ -87,7 +72,6 @@ class ProjectsPanel extends StatelessWidget {
             builder: (context) {
               final projectList = store.filteredProjects.value;
               store.conversationsByProject.value;
-              store.showHiddenConversations.value;
               store.showArchivedConversations.value;
               store.providerFilter.value;
 
@@ -197,10 +181,10 @@ class ProjectsPanel extends StatelessWidget {
                                           ),
                                         );
                                       case 'archive':
-                                        store.updateProject(
-                                          project.copyWith(
-                                            isArchived: !project.isArchived,
-                                          ),
+                                        _setProjectArchived(
+                                          context,
+                                          project,
+                                          archived: !project.isArchived,
                                         );
                                       case 'delete':
                                         showDialog<void>(
@@ -278,94 +262,98 @@ class ProjectsPanel extends StatelessWidget {
                                 title: Text(
                                   conv.title,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontStyle: conv.isHidden
-                                        ? FontStyle.italic
-                                        : null,
-                                  ),
+                                  style: const TextStyle(fontSize: 12),
                                 ),
                                 subtitle: Text(
                                   '${conv.provider.displayName}${conv.model != null ? ' • ${conv.model}' : ''}${conv.isArchived ? ' • archived' : ''}',
                                   style: const TextStyle(fontSize: 10),
                                 ),
-                                trailing: HoverReveal.actions(
-                                  revealed: revealed,
-                                  child: PopupMenuButton<String>(
-                                    iconSize: 16,
-                                    onSelected: (action) {
-                                      switch (action) {
-                                        case 'rename':
-                                          showDialog<void>(
-                                            context: context,
-                                            builder: (_) => RenameTitleDialog(
-                                              dialogTitle:
-                                                  'Rename Conversation',
-                                              initialTitle: conv.title,
-                                              onSave: (title) =>
-                                                  store.updateConversation(
-                                                    conv.copyWith(title: title),
-                                                  ),
-                                            ),
-                                          );
-                                        case 'hide':
-                                          store.updateConversation(
-                                            conv.copyWith(
-                                              isHidden: !conv.isHidden,
-                                            ),
-                                          );
-                                        case 'archive':
-                                          store.updateConversation(
-                                            conv.copyWith(
-                                              isArchived: !conv.isArchived,
-                                            ),
-                                          );
-                                        case 'pin':
-                                          store.updateConversation(
-                                            conv.copyWith(
-                                              isPinned: !conv.isPinned,
-                                            ),
-                                          );
-                                        case 'delete':
-                                          store.deleteConversation(
-                                            project.id,
-                                            conv.id,
-                                          );
-                                      }
-                                    },
-                                    itemBuilder: (_) => [
-                                      const PopupMenuItem(
-                                        value: 'rename',
-                                        child: Text('Rename'),
-                                      ),
-                                      PopupMenuItem(
-                                        value: 'pin',
-                                        child: Text(
-                                          conv.isPinned ? 'Unpin' : 'Pin',
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (conv.isArchived)
+                                      IconButton(
+                                        tooltip: 'Unarchive',
+                                        icon: const Icon(
+                                          Icons.unarchive_outlined,
+                                          size: 16,
                                         ),
+                                        onPressed: () =>
+                                            _setConversationArchived(
+                                              context,
+                                              conv,
+                                              archived: false,
+                                            ),
                                       ),
-                                      PopupMenuItem(
-                                        value: 'hide',
-                                        child: Text(
-                                          conv.isHidden
-                                              ? 'Restore Hidden'
-                                              : 'Hide',
-                                        ),
+                                    HoverReveal.actions(
+                                      revealed: revealed,
+                                      child: PopupMenuButton<String>(
+                                        tooltip: 'Conversation Actions',
+                                        iconSize: 16,
+                                        onSelected: (action) {
+                                          switch (action) {
+                                            case 'rename':
+                                              showDialog<void>(
+                                                context: context,
+                                                builder: (_) =>
+                                                    RenameTitleDialog(
+                                                      dialogTitle:
+                                                          'Rename Conversation',
+                                                      initialTitle: conv.title,
+                                                      onSave: (title) => store
+                                                          .updateConversation(
+                                                            conv.copyWith(
+                                                              title: title,
+                                                            ),
+                                                          ),
+                                                    ),
+                                              );
+                                            case 'archive':
+                                              _setConversationArchived(
+                                                context,
+                                                conv,
+                                                archived: !conv.isArchived,
+                                              );
+                                            case 'pin':
+                                              store.updateConversation(
+                                                conv.copyWith(
+                                                  isPinned: !conv.isPinned,
+                                                ),
+                                              );
+                                            case 'delete':
+                                              store.deleteConversation(
+                                                project.id,
+                                                conv.id,
+                                              );
+                                          }
+                                        },
+                                        itemBuilder: (_) => [
+                                          const PopupMenuItem(
+                                            value: 'rename',
+                                            child: Text('Rename'),
+                                          ),
+                                          PopupMenuItem(
+                                            value: 'pin',
+                                            child: Text(
+                                              conv.isPinned ? 'Unpin' : 'Pin',
+                                            ),
+                                          ),
+                                          PopupMenuItem(
+                                            value: 'archive',
+                                            child: Text(
+                                              conv.isArchived
+                                                  ? 'Unarchive'
+                                                  : 'Archive',
+                                            ),
+                                          ),
+                                          const PopupMenuItem(
+                                            value: 'delete',
+                                            child: Text('Delete Conversation'),
+                                          ),
+                                        ],
                                       ),
-                                      PopupMenuItem(
-                                        value: 'archive',
-                                        child: Text(
-                                          conv.isArchived
-                                              ? 'Restore Archived'
-                                              : 'Archive',
-                                        ),
-                                      ),
-                                      const PopupMenuItem(
-                                        value: 'delete',
-                                        child: Text('Delete Conversation'),
-                                      ),
-                                    ],
-                                  ),
+                                    ),
+                                  ],
                                 ),
                                 selected:
                                     store.selectedConversationId.value ==
@@ -377,6 +365,7 @@ class ProjectsPanel extends StatelessWidget {
                               ),
                             ),
                           ),
+                      if (!project.isCollapsed) _archivedLink(project.id),
                     ],
                   ],
                 ),
@@ -386,6 +375,74 @@ class ProjectsPanel extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  /// "N archived · Show" / "Hide archived" toggle under a project's chats.
+  /// It stays visible in both states, so archived chats can always be
+  /// brought back.
+  Widget _archivedLink(String projectId) {
+    final count = store.archivedConversationCount(projectId);
+    if (count == 0) return const SizedBox.shrink();
+    final showing = store.showArchivedConversations;
+    return Padding(
+      padding: const EdgeInsets.only(left: 24),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          key: ValueKey('toggle-archived-$projectId'),
+          icon: const Icon(Icons.inventory_2_outlined, size: 14),
+          label: Text(
+            showing.value ? 'Hide archived' : '$count archived · Show',
+            style: const TextStyle(fontSize: 11),
+          ),
+          onPressed: () => showing.value = !showing.value,
+        ),
+      ),
+    );
+  }
+
+  void _setConversationArchived(
+    BuildContext context,
+    Conversation conv, {
+    required bool archived,
+  }) {
+    store.updateConversation(conv.copyWith(isArchived: archived));
+    if (archived) {
+      _showUndo(
+        context,
+        'Archived "${conv.title}"',
+        () => store.updateConversation(conv.copyWith(isArchived: false)),
+      );
+    }
+  }
+
+  void _setProjectArchived(
+    BuildContext context,
+    Project project, {
+    required bool archived,
+  }) {
+    store.updateProject(project.copyWith(isArchived: archived));
+    if (archived) {
+      _showUndo(
+        context,
+        'Archived "${project.name}"',
+        () => store.updateProject(project.copyWith(isArchived: false)),
+      );
+    }
+  }
+
+  /// Auto-dismissing confirmation with an Undo action.
+  void _showUndo(BuildContext context, String message, VoidCallback undo) {
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          persist: false,
+          duration: const Duration(seconds: 5),
+          action: SnackBarAction(label: 'Undo', onPressed: undo),
+        ),
+      );
   }
 
   IconData _statusIcon(ConversationStatus status) => switch (status) {

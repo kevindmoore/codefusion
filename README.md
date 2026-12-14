@@ -58,8 +58,9 @@ engineering rules for contributors are in [`AGENTS.md`](AGENTS.md).
 
 ## Download
 
-Get the latest release from the
-[Releases page](https://github.com/kevindmoore/codefusion/releases):
+The desktop apps are on the
+[Releases page](https://github.com/kevindmoore/codefusion/releases); the
+phone apps are in the App Store and Google Play:
 
 - **Mac:** open **CodeFusion-x.y.z.dmg** and drag CodeFusion to
   Applications. It is signed and notarized, so it opens without warnings.
@@ -69,6 +70,11 @@ Get the latest release from the
   user only (no administrator prompt) and adds CodeFusion to the Start
   menu. Needs 64-bit **Windows 10** (1809) or **11**, and
   [Git for Windows](https://git-scm.com/download/win).
+- **iPhone and iPad:** [CodeFusion AI Harness on the App Store](https://apps.apple.com/us/app/codefusion-ai-harness/id6845757406).
+- **Android:** [CodeFusion on Google Play](https://play.google.com/store/apps/details?id=com.mastertechsoftware.codefusion).
+- The phone apps control the Mac (or Windows PC) app; they don't run AI
+  tools themselves. Without a computer to pair with, **Try the demo** on the
+  pairing screen shows a sample project.
 - You still need **git** and at least one AI tool (see below). On first
   launch the setup screen shows what it found.
 - The app tells you when a newer version is published: a green download
@@ -150,8 +156,11 @@ your Mac. The choice is saved per project.
 1. On the Mac, open **Settings → Connect phone** to show a QR code. Switch on
    **Same Wi-Fi** (phone and Mac on one network) and/or **Free Cloudflare
    tunnel** (works from anywhere; needs `cloudflared` installed).
-2. On the phone, run the app (`flutter run` on a connected Android or iOS
-   device) and tap **Pair with Mac** in Settings, then scan the code.
+2. On the phone, install the app from the
+   [App Store](https://apps.apple.com/us/app/codefusion-ai-harness/id6845757406)
+   or [Google Play](https://play.google.com/store/apps/details?id=com.mastertechsoftware.codefusion)
+   (or build it with `flutter run` on a connected device), tap **Pair with
+   Mac** in Settings, then scan the code.
 
 You can also run your own relay or an SSH tunnel to a server of yours. All of
 it is end-to-end encrypted, and the tunnel and relay never see your content. The details, and the trade-offs of each route, are in

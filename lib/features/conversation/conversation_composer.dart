@@ -1,5 +1,7 @@
 import 'package:codefusion/features/conversation/composer_action_buttons.dart';
 import 'package:codefusion/features/conversation/send_shortcuts.dart';
+import 'package:codefusion/features/conversation/slash_command_menu.dart';
+import 'package:codefusion/features/conversation/speech_input_button.dart';
 import 'package:core/core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,7 +25,21 @@ class ConversationComposer extends StatefulWidget {
     this.onRemoveQueued,
     this.onStop,
     this.compact = false,
+    this.speechEngine,
+    this.loadCommands,
+    this.commandsKey = '',
   });
+
+  /// The provider's slash commands, listed while a `/command` is typed.
+  /// Null: no list.
+  final Future<List<SlashCommand>> Function()? loadCommands;
+
+  /// Changes when [loadCommands] would load something else (another
+  /// provider or folder).
+  final String commandsKey;
+
+  /// The recognizer behind the mic button; tests pass a fake.
+  final SpeechEngine? speechEngine;
 
   /// Stops the running turn. Null when nothing is running.
   final VoidCallback? onStop;
@@ -122,6 +138,41 @@ class _ConversationComposerState extends State<ConversationComposer> {
     final onQueue = _keepingFocus(widget.onQueue);
     final onSubmit = _keepingFocus(widget.onSubmit)!;
     final pickers = widget.pickers;
+    final loadCommands = widget.loadCommands;
+    final input = Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(
+          child: TextField(
+            controller: controller,
+            focusNode: _field,
+            minLines: 1,
+            maxLines: compact ? 4 : 8,
+            style: const TextStyle(fontSize: 13, height: 1.5),
+            decoration: InputDecoration(
+              hintText: 'Assign development work...',
+              // A wrapped hint would make the box taller on phones.
+              hintMaxLines: 1,
+              hintStyle: TextStyle(color: scheme.outline, fontSize: 13),
+              filled: false,
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(vertical: 6),
+            ),
+            onSubmitted: (_) => onSubmit(),
+          ),
+        ),
+        // Dictation into the box; tapping it keeps the cursor there.
+        ExcludeFocus(
+          child: SpeechInputButton(
+            controller: controller,
+            engine: widget.speechEngine,
+          ),
+        ),
+      ],
+    );
     return Container(
       margin: compact
           ? const EdgeInsets.fromLTRB(8, 4, 8, 8)
@@ -188,24 +239,16 @@ class _ConversationComposerState extends State<ConversationComposer> {
                   ],
                 ),
               ),
-            TextField(
-              controller: controller,
-              focusNode: _field,
-              minLines: 1,
-              maxLines: compact ? 4 : 8,
-              style: const TextStyle(fontSize: 13, height: 1.5),
-              decoration: InputDecoration(
-                hintText: 'Assign development work...',
-                hintStyle: TextStyle(color: scheme.outline, fontSize: 13),
-                filled: false,
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(vertical: 6),
+            if (loadCommands == null)
+              input
+            else
+              SlashCommandMenu(
+                controller: controller,
+                loadCommands: loadCommands,
+                commandsKey: widget.commandsKey,
+                maxHeight: compact ? 160 : 240,
+                child: input,
               ),
-              onSubmitted: (_) => onSubmit(),
-            ),
             const SizedBox(height: 8),
             LayoutBuilder(
               builder: (context, box) => Row(

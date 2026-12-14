@@ -23,6 +23,22 @@ extension WorkspaceConversationActions on WorkspaceStore {
     return null;
   }
 
+  /// The folder [conv]'s turns run in: its worktree, else its project's.
+  String? workingDirectoryOf(Conversation conv) =>
+      conv.worktreePath ?? projectById(conv.projectId)?.rootPath;
+
+  /// The slash commands [conv]'s provider offers in its folder; empty when
+  /// the Host is not connected or can't say.
+  Future<List<SlashCommand>> slashCommandsFor(Conversation conv) async {
+    final dir = workingDirectoryOf(conv);
+    if (dir == null || !client.isConnected) return const [];
+    try {
+      return await client.listProviderCommands(conv.provider, dir);
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Project? projectById(String? id) {
     if (id == null) return null;
     for (final p in projects.value) {

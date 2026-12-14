@@ -286,7 +286,9 @@ class HostAgentHandler {
     if (isAuto) {
       model = null;
       effort = null;
-      if (router != null) {
+      // A slash command belongs to the provider the conversation is on;
+      // routing it elsewhere would run `/compact` on a session it can't see.
+      if (router != null && SlashCommand.nameOf(text) == null) {
         final installed = await availability.snapshot();
         final earlier = await _auto.earlierRequest(convId);
         final decision = await router.decide(

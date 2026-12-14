@@ -15,6 +15,7 @@ import 'package:codefusion_host/src/host_log.dart';
 import 'package:codefusion_host/src/host_log_handler.dart';
 import 'package:codefusion_host/src/host_pairing_handler.dart';
 import 'package:codefusion_host/src/host_path_policy.dart';
+import 'package:codefusion_host/src/provider_command_service.dart';
 import 'package:codefusion_host/src/host_project_handler.dart';
 import 'package:codefusion_host/src/host_provider_handler.dart';
 import 'package:codefusion_host/src/model_discovery_service.dart';
@@ -101,6 +102,11 @@ class CodeFusionHostService {
   final ModuleRegistry moduleRegistry;
   final LifeOsAdapter lifeOsAdapter;
   final ModelDiscoveryService modelDiscovery;
+
+  /// Kept across requests, so its cache lasts.
+  late final ProviderCommandService providerCommands = ProviderCommandService(
+    providerRegistry: providerRegistry,
+  );
   final String? hostLogPath;
   late final HostLog log = HostLog(hostLogPath);
   final HostPermissionHandler permissions;
@@ -402,6 +408,8 @@ class CodeFusionHostService {
         return HostProviderHandler(
           providerRegistry: providerRegistry,
           modelDiscovery: modelDiscovery,
+          commands: providerCommands,
+          pathPolicy: pathPolicy,
         ).handle(method, payload);
 
       case HostMethods.agentCancel:

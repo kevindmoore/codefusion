@@ -33,6 +33,9 @@ abstract final class HostMethods {
   static const providerList = 'provider.list';
   static const providerModels = 'provider.models';
 
+  /// The slash commands a provider offers in a project folder.
+  static const providerCommands = 'provider.commands';
+
   /// Every provider's account limits, read live where the provider allows.
   static const providerUsage = 'provider.usage';
 

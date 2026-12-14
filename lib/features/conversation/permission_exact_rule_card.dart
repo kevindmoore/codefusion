@@ -31,16 +31,77 @@ class PermissionExactRuleCard extends StatefulWidget {
       command.contains('; ');
 
   /// Splits a shell command into readable steps along top-level `&&`, `||`,
-  /// `|`, `;`, and newlines (ignoring separators inside quotes).
+  /// `|`, `;`, and newlines. Separators inside quotes, backticks and `$(...)`
+  /// don't split, and a heredoc body (`cat > f <<'EOF' ... EOF`) is file
+  /// text, not commands: it stays with the step that writes it, shown as a
+  /// line count.
   static List<String> splitCommandSteps(String command) {
     final steps = <String>[];
     final buf = StringBuffer();
     String? quote;
     var escaped = false;
+    var substitutionDepth = 0;
+    final heredocs = <({String delimiter, bool stripTabs})>[];
     void flush() {
       final s = buf.toString().trim();
       if (s.isNotEmpty) steps.add(s);
       buf.clear();
+    }
+
+    /// Reads `<<[-]WORD` starting at [at] (the first `<`); returns the index
+    /// after the word, or -1 if there is no delimiter.
+    int readHeredocStart(int at) {
+      var j = at + 2;
+      final stripTabs = j < command.length && command[j] == '-';
+      if (stripTabs) j++;
+      while (j < command.length && (command[j] == ' ' || command[j] == '\t')) {
+        j++;
+      }
+      final word = StringBuffer();
+      while (j < command.length && !' \t\n;&|<>()'.contains(command[j])) {
+        final c = command[j];
+        if (c == "'" || c == '"') {
+          final end = command.indexOf(c, j + 1);
+          if (end < 0) return -1;
+          word.write(command.substring(j + 1, end));
+          j = end + 1;
+        } else if (c == r'\' && j + 1 < command.length) {
+          word.write(command[j + 1]);
+          j += 2;
+        } else {
+          word.write(c);
+          j++;
+        }
+      }
+      if (word.isEmpty) return -1;
+      heredocs.add((delimiter: word.toString(), stripTabs: stripTabs));
+      return j;
+    }
+
+    /// Skips the bodies of pending heredocs starting at [from] (just after
+    /// the newline that ends their command line); returns the next index.
+    int skipHeredocBodies(int from) {
+      var j = from;
+      for (final doc in heredocs) {
+        var lines = 0;
+        while (j < command.length) {
+          var end = command.indexOf('\n', j);
+          if (end < 0) end = command.length;
+          var line = command.substring(j, end);
+          j = end < command.length ? end + 1 : end;
+          if (line.endsWith('\r')) line = line.substring(0, line.length - 1);
+          if (doc.stripTabs) line = line.replaceFirst(RegExp(r'^\t+'), '');
+          if (line == doc.delimiter) break;
+          lines++;
+        }
+        if (steps.isNotEmpty) {
+          final label = lines == 1 ? '1 line' : '$lines lines';
+          steps[steps.length - 1] =
+              '${steps.last} … ($label of text) ${doc.delimiter}';
+        }
+      }
+      heredocs.clear();
+      return j;
     }
 
     for (var i = 0; i < command.length; i++) {
@@ -60,12 +121,43 @@ class PermissionExactRuleCard extends StatefulWidget {
         if (ch == quote) quote = null;
         continue;
       }
-      if (ch == "'" || ch == '"') {
+      if (ch == "'" || ch == '"' || ch == '`') {
         quote = ch;
         buf.write(ch);
         continue;
       }
-      if (ch == '\n' || ch == ';') {
+      if (ch == r'$' && i + 1 < command.length && command[i + 1] == '(') {
+        substitutionDepth++;
+        buf.write(r'$(');
+        i++;
+        continue;
+      }
+      if (substitutionDepth > 0) {
+        if (ch == '(') substitutionDepth++;
+        if (ch == ')') substitutionDepth--;
+        buf.write(ch);
+        continue;
+      }
+      if (command.startsWith('<<<', i)) {
+        // A here-string: the text is on this line, nothing to skip.
+        buf.write('<<<');
+        i += 2;
+        continue;
+      }
+      if (command.startsWith('<<', i)) {
+        final after = readHeredocStart(i);
+        if (after > 0) {
+          buf.write(command.substring(i, after));
+          i = after - 1;
+          continue;
+        }
+      }
+      if (ch == '\n') {
+        flush();
+        if (heredocs.isNotEmpty) i = skipHeredocBodies(i + 1) - 1;
+        continue;
+      }
+      if (ch == ';') {
         flush();
         continue;
       }

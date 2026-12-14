@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- The CodeFusion app this panel launches asks for the mic and speech
+	     recognition; macOS checks the launching app's Info.plist for them. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>CodeFusion, launched from here, uses the microphone when you tap the mic to dictate a message to the AI.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>CodeFusion, launched from here, turns your speech into text in the AI chat box when you tap the mic.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleExecutable</key>

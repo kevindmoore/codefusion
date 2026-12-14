@@ -553,6 +553,9 @@ class _ConversationPanelState extends State<ConversationPanel> {
                   : null,
               onRemoveQueued: (i) =>
                   widget.store.removeQueuedMessage(conv.id, i),
+              loadCommands: () => widget.store.slashCommandsFor(conv),
+              commandsKey:
+                  '${conv.provider.name}|${widget.store.workingDirectoryOf(conv)}',
             ),
           ],
         );

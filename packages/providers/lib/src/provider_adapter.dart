@@ -16,3 +16,11 @@ abstract interface class AiProviderAdapter {
 
   Future<void> cancel(String conversationId);
 }
+
+/// An adapter whose provider takes slash commands (`/compact`) as a turn's
+/// prompt.
+abstract interface class SlashCommandSource {
+  /// The commands the provider offers in [workingDirectory]. Asked of the
+  /// CLI itself where it can say, without running a model turn.
+  Future<List<SlashCommand>> listCommands(String workingDirectory);
+}

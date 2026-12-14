@@ -93,7 +93,6 @@ class WorkspaceStore {
   /// automatic reselection (startup, project switch); the phone layout
   /// follows it to the Chat tab.
   final conversationOpenRequests = signal<int>(0);
-  final showHiddenConversations = signal<bool>(false);
   final showArchivedConversations = signal<bool>(false);
   final providerFilter = signal<ProviderKind?>(null);
 
@@ -246,15 +245,23 @@ class WorkspaceStore {
   List<Conversation> visibleConversationsFor(String projectId) {
     final list =
         conversationsByProject.value[projectId] ?? const <Conversation>[];
-    final showHidden = showHiddenConversations.value;
     final showArchived = showArchivedConversations.value;
     final prov = providerFilter.value;
     return list.where((c) {
-      if (!showHidden && c.isHidden) return false;
-      if (!showArchived && c.isArchived) return false;
       if (prov != null && c.provider != prov) return false;
-      return true;
+      return showArchived || !c.isArchived;
     }).toList();
+  }
+
+  /// Archived chats in [projectId] that the provider filter would show,
+  /// so the panel always offers a way to show or hide them.
+  int archivedConversationCount(String projectId) {
+    final list =
+        conversationsByProject.value[projectId] ?? const <Conversation>[];
+    final prov = providerFilter.value;
+    return list
+        .where((c) => c.isArchived && (prov == null || c.provider == prov))
+        .length;
   }
 
   Future<void> connect() async {

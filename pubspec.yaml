@@ -60,6 +60,7 @@ dependencies:
   mobile_scanner: ^7.5.0
   xterm: ^4.0.0
   flutter_local_notifications: ^23.0.4
+  speech_to_text: ^7.5.0
 
 dev_dependencies:
   flutter_test:

@@ -188,6 +188,28 @@ void main() {
     expect(routing.single.text, startsWith('Auto → Claude Opus · high'));
   });
 
+  test('Auto leaves a slash command on the conversation provider', () async {
+    await client.saveRouterConfig(config());
+    final project = await client.addProject('/tmp/cf-auto-slash');
+    final conv = (await client.listConversations(project.id)).first;
+
+    final next = adapter.requests.stream.first;
+    unawaited(
+      client.sendMessage(
+        conv.id,
+        '/compact keep the test plan',
+        executeProvider: true,
+        provider: ProviderKind.claudeCode,
+        workingDirectory: Directory.systemTemp.path,
+        model: RoutingDecision.autoModelId,
+      ),
+    );
+    final req = await next.timeout(const Duration(seconds: 5));
+    expect(req.prompt, '/compact keep the test plan');
+    expect((req.model, req.effort), (null, null));
+    expect(log, ['provider:null/null'], reason: 'no routing decision');
+  });
+
   test('Auto can move a turn to another provider with a handoff', () async {
     await client.saveRouterConfig(
       config().copyWith(

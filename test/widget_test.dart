@@ -45,8 +45,8 @@ void main() {
           Conversation(
             id: 'c2',
             projectId: 'p1',
-            title: 'Hidden Task',
-            isHidden: true,
+            title: 'Archived Task',
+            isArchived: true,
             createdAt: now,
             updatedAt: now,
           ),
@@ -85,12 +85,13 @@ void main() {
         );
       }
 
-      // Hidden conversation is hidden by default; visible when toggled
+      // Archived conversation is hidden by default; visible when toggled
       expect(find.text('Build Phase 2'), findsNWidgets(2));
-      expect(find.text('Hidden Task'), findsNothing);
-      await tester.tap(find.byTooltip('Show Hidden'));
+      expect(find.text('Archived Task'), findsNothing);
+      expect(find.byTooltip('Show Hidden'), findsNothing);
+      await tester.tap(find.byTooltip('Show Archived'));
       await tester.pumpAndSettle();
-      expect(find.text('Hidden Task'), findsOneWidget);
+      expect(find.text('Archived Task'), findsOneWidget);
 
       // Permission prompt can be approved
       expect(find.textContaining('Run flutter test'), findsOneWidget);

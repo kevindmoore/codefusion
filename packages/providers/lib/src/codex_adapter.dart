@@ -9,7 +9,7 @@ import 'package:providers/src/provider_adapter.dart';
 import 'package:providers/src/provider_environment.dart';
 import 'package:providers/src/turn_process_registry.dart';
 
-class CodexAdapter implements AiProviderAdapter {
+class CodexAdapter implements AiProviderAdapter, SlashCommandSource {
   /// [environment] replaces the Host's environment as the base the child's
   /// is built from (tests); paid API keys are removed either way.
   CodexAdapter({this.executablePath = 'codex', this.environment});
@@ -48,28 +48,101 @@ class CodexAdapter implements AiProviderAdapter {
     return controller.stream;
   }
 
-  static List<String> buildArgs(ProviderTurnRequest request) => <String>[
-    'exec',
-    '--json',
-    '--skip-git-repo-check',
-    if (request.model != null) ...['--model', request.model!],
-    if (request.validatedEffort != null) ...[
-      '-c',
-      'model_reasoning_effort=${request.validatedEffort!}',
-    ],
-    // `codex exec` starts a fresh session every turn and has no
-    // system-prompt flag, so context rides in the prompt each time. `--`
-    // keeps a prompt that starts with `-` from being parsed as a flag.
-    '--',
-    request.promptWithContext,
+  /// `codex exec` runs none of the Codex TUI's slash commands, so CodeFusion
+  /// maps these itself: `/review` to `codex exec review`, `/init` to a
+  /// prompt. Codex has nothing to compact or clear: every turn is already a
+  /// fresh session.
+  static const commands = <SlashCommand>[
+    SlashCommand(
+      name: 'review',
+      description:
+          'Review the uncommitted changes, or follow your review instructions',
+      argumentHint: '[instructions]',
+    ),
+    SlashCommand(
+      name: 'init',
+      description: 'Create an AGENTS.md file with instructions for Codex',
+    ),
   ];
+
+  @override
+  Future<List<SlashCommand>> listCommands(String workingDirectory) async =>
+      commands;
+
+  /// What `/init` asks Codex to do.
+  static const initPrompt =
+      'Create an AGENTS.md file in the repository root that guides AI '
+      'coding agents working here. Look through the project first, then '
+      'describe: the layout and where the main code lives; how to build, '
+      'run, analyze and test it (exact commands); coding style and naming '
+      'conventions seen in the code; and anything a contributor must not '
+      'break. Keep it short and specific to this project. If AGENTS.md '
+      'already exists, improve it rather than replacing it.';
+
+  /// [lastMessagePath] is where Codex writes its final message
+  /// (`--output-last-message`), read when the turn's JSON carried no reply.
+  static List<String> buildArgs(
+    ProviderTurnRequest request, {
+    String? lastMessagePath,
+  }) {
+    final command = SlashCommand.nameOf(request.prompt);
+    final arguments = SlashCommand.argumentsOf(request.prompt);
+    final options = <String>[
+      '--json',
+      '--skip-git-repo-check',
+      if (lastMessagePath != null) ...[
+        '--output-last-message',
+        lastMessagePath,
+      ],
+      if (request.model != null) ...['--model', request.model!],
+      if (request.validatedEffort != null) ...[
+        '-c',
+        'model_reasoning_effort=${request.validatedEffort!}',
+      ],
+    ];
+    if (command == 'review') {
+      // Codex refuses a review target together with instructions.
+      return [
+        'exec',
+        'review',
+        ...options,
+        if (arguments.isEmpty) '--uncommitted' else ...['--', arguments],
+      ];
+    }
+    return <String>[
+      'exec',
+      ...options,
+      // `codex exec` starts a fresh session every turn and has no
+      // system-prompt flag, so context rides in the prompt each time. `--`
+      // keeps a prompt that starts with `-` from being parsed as a flag.
+      '--',
+      if (command == 'init')
+        ProviderTurnRequest(
+          conversationId: request.conversationId,
+          workingDirectory: request.workingDirectory,
+          prompt: arguments.isEmpty ? initPrompt : '$initPrompt\n\n$arguments',
+          systemPromptAppend: request.systemPromptAppend,
+        ).promptWithContext
+      else
+        request.promptWithContext,
+    ];
+  }
 
   Future<void> _execute(
     ProviderTurnRequest request,
     StreamController<AgentEvent> controller,
   ) async {
+    // A review's findings may not arrive as an `agent_message`; its last
+    // message file is the fallback.
+    final lastMessageDir = SlashCommand.nameOf(request.prompt) == 'review'
+        ? await Directory.systemTemp.createTemp('codefusion-codex-')
+        : null;
+    final lastMessageFile = lastMessageDir == null
+        ? null
+        : File('${lastMessageDir.path}${Platform.pathSeparator}last.txt');
+    var sawReply = false;
     try {
-      final args = buildArgs(request);
+      final args = buildArgs(request, lastMessagePath: lastMessageFile?.path);
 
       // The prompt is an argument: started safely even as `codex.cmd`.
       final command = ProcessCommand.resolve(
@@ -108,6 +181,7 @@ class CodexAdapter implements AiProviderAdapter {
               model: request.model,
             );
             if (event != null && !controller.isClosed) {
+              if (event.kind == AgentEventKind.textDelta) sawReply = true;
               controller.add(event);
             }
           })
@@ -120,6 +194,20 @@ class CodexAdapter implements AiProviderAdapter {
           .timeout(const Duration(seconds: 5))
           .catchError((_) => const <void>[]);
       _processes.detach(request.conversationId, process);
+      if (!sawReply && lastMessageFile != null && !controller.isClosed) {
+        final text = await lastMessageFile.readAsString().catchError(
+          (Object _) => '',
+        );
+        if (text.trim().isNotEmpty) {
+          controller.add(
+            AgentEvent(
+              conversationId: request.conversationId,
+              kind: AgentEventKind.textDelta,
+              text: text.trim(),
+            ),
+          );
+        }
+      }
       if (!controller.isClosed) {
         final errText = stderrBuf.toString().trim();
         final cancelled = _processes.wasCancelled(request.conversationId);
@@ -158,6 +246,10 @@ class CodexAdapter implements AiProviderAdapter {
         );
         await controller.close();
       }
+    } finally {
+      await lastMessageDir
+          ?.delete(recursive: true)
+          .catchError((Object _) => lastMessageDir);
     }
   }
 

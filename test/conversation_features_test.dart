@@ -276,6 +276,98 @@ void main() {
     expect(store.projects.value, isEmpty);
   });
 
+  testWidgets('ProjectsPanel archives, undoes and unarchives conversations', (
+    tester,
+  ) async {
+    final store = WorkspaceStore(HostClient(Uri.parse('ws://127.0.0.1:1/ws')));
+    final now = DateTime.now().toUtc();
+    store.projects.value = [
+      Project(
+        id: 'p1',
+        name: 'Alpha App',
+        rootPath: '/tmp/alpha',
+        createdAt: now,
+        updatedAt: now,
+      ),
+    ];
+    store.conversationsByProject.value = {
+      'p1': [
+        Conversation(
+          id: 'c1',
+          projectId: 'p1',
+          title: 'Fix login bug',
+          provider: ProviderKind.claudeCode,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      ],
+    };
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: ProjectsPanel(store: store)),
+      ),
+    );
+
+    Future<void> archiveViaMenu() async {
+      await tester.tap(find.byTooltip('Conversation Actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Archive'));
+      await tester.pumpAndSettle();
+    }
+
+    bool archived() =>
+        store.conversationsByProject.value['p1']!.single.isArchived;
+
+    // Archive, then Undo from the snackbar.
+    await archiveViaMenu();
+    expect(archived(), isTrue);
+    expect(find.text('Fix login bug'), findsNothing);
+    expect(find.text('1 archived · Show'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(archived(), isFalse);
+    expect(find.text('Fix login bug'), findsOneWidget);
+    expect(find.text('1 archived · Show'), findsNothing);
+
+    // Archive again, reveal via the "N archived" link, unarchive inline.
+    await archiveViaMenu();
+    await tester.tap(find.text('1 archived · Show'));
+    await tester.pumpAndSettle();
+    expect(find.text('Fix login bug'), findsOneWidget);
+    await tester.tap(find.byTooltip('Unarchive'));
+    await tester.pumpAndSettle();
+    expect(archived(), isFalse);
+    expect(find.byTooltip('Unarchive'), findsNothing);
+
+    // The menu also says Unarchive for archived chats.
+    await archiveViaMenu();
+    await tester.tap(find.byTooltip('Conversation Actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Unarchive').last);
+    await tester.pumpAndSettle();
+    expect(archived(), isFalse);
+
+    // Regression: Show, then Hide, must leave a way to show them again.
+    // There is no separate "Hide" chat option any more.
+    store.showArchivedConversations.value = false;
+    await archiveViaMenu();
+    await tester.tap(find.text('1 archived · Show'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Conversation Actions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hide'), findsNothing);
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
+    expect(find.text('Fix login bug'), findsOneWidget);
+    await tester.tap(find.text('Hide archived'));
+    await tester.pumpAndSettle();
+    expect(find.text('Fix login bug'), findsNothing);
+    await tester.tap(find.text('1 archived · Show'));
+    await tester.pumpAndSettle();
+    expect(find.text('Fix login bug'), findsOneWidget);
+  });
+
   testWidgets('RunnerPanel saves and displays --dart-define-from-file', (
     tester,
   ) async {

@@ -11,7 +11,7 @@ import 'package:providers/src/provider_adapter.dart';
 import 'package:providers/src/provider_environment.dart';
 import 'package:providers/src/turn_process_registry.dart';
 
-class ClaudeCodeAdapter implements AiProviderAdapter {
+class ClaudeCodeAdapter implements AiProviderAdapter, SlashCommandSource {
   /// [environment] replaces the Host's environment as the base the child's
   /// is built from (tests); paid API keys are removed either way.
   ClaudeCodeAdapter({
@@ -537,4 +537,119 @@ class ClaudeCodeAdapter implements AiProviderAdapter {
   @override
   Future<void> cancel(String conversationId) async =>
       _processes.cancel(conversationId);
+
+  /// Asks Claude Code for its commands with the SDK's `initialize` control
+  /// request, which answers before any prompt, so no model turn is run.
+  /// Settings files are off (as for an interactive turn), so the user's
+  /// SessionStart hooks don't fire for a lookup.
+  @override
+  Future<List<SlashCommand>> listCommands(
+    String workingDirectory, {
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final command = ProcessCommand.resolve(executablePath, const [
+      '-p',
+      '--setting-sources',
+      '',
+      '--output-format',
+      'stream-json',
+      '--input-format',
+      'stream-json',
+      '--verbose',
+    ], platform: _platform);
+    final process = await Process.start(
+      command.executable,
+      command.arguments,
+      workingDirectory: workingDirectory,
+      environment: command.environmentFor(
+        ProviderEnvironment.forChild(environment),
+      ),
+      includeParentEnvironment: false,
+      runInShell: false,
+    );
+    unawaited(process.stdin.done.catchError((Object _) {}));
+    unawaited(process.stderr.drain<void>().catchError((Object _) {}));
+    try {
+      process.stdin.writeln(
+        jsonEncode({
+          'type': 'control_request',
+          'request_id': _commandsRequestId,
+          'request': {'subtype': 'initialize'},
+        }),
+      );
+      await process.stdin.flush();
+      final reply = await process.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .map(_decodeObject)
+          .firstWhere(
+            (m) =>
+                m != null &&
+                m['type'] == 'control_response' &&
+                (m['response'] as Map?)?['request_id'] == _commandsRequestId,
+            orElse: () => null,
+          )
+          .timeout(timeout);
+      final response = ((reply?['response'] as Map?)?['response'] as Map?)
+          ?.cast<String, Object?>();
+      return response == null ? const [] : parseCommands(response);
+    } finally {
+      ProcessStopper.stop(process);
+    }
+  }
+
+  static const _commandsRequestId = 'codefusion-commands';
+
+  static Map<String, Object?>? _decodeObject(String line) {
+    final trimmed = line.trim();
+    if (!trimmed.startsWith('{')) return null;
+    try {
+      final raw = jsonDecode(trimmed);
+      return raw is Map ? raw.cast<String, Object?>() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Commands that only change Claude Code's own terminal screen, which
+  /// CodeFusion doesn't show.
+  static const terminalOnlyCommands = {
+    'color',
+    'focus',
+    'heapdump',
+    'doctor',
+    'reload-plugins',
+  };
+
+  /// The commands in an `initialize` [response], minus internal, removed and
+  /// terminal-only ones. The short menu description is preferred.
+  static List<SlashCommand> parseCommands(Map<String, Object?> response) {
+    final raw = (response['commands'] as List?) ?? const [];
+    final commands = <SlashCommand>[];
+    final seen = <String>{};
+    for (final item in raw) {
+      if (item is! Map) continue;
+      final name = item['name'];
+      if (name is! String || name.isEmpty || name.startsWith('_')) continue;
+      if (terminalOnlyCommands.contains(name) || !seen.add(name)) continue;
+      final menu = item['menuDescription'];
+      final full = item['description'];
+      final description = (menu is String && menu.trim().isNotEmpty)
+          ? menu.trim()
+          : (full is String ? full.trim() : '');
+      if (description.startsWith('(removed)') ||
+          description.startsWith('Renamed to')) {
+        continue;
+      }
+      final hint = item['argumentHint'];
+      commands.add(
+        SlashCommand(
+          name: name,
+          description: description,
+          argumentHint: hint is String ? hint.trim() : '',
+        ),
+      );
+    }
+    return commands;
+  }
 }

@@ -4,6 +4,10 @@
 	<dict>
 		<key>NSCameraUsageDescription</key>
 		<string>CodeFusion uses the camera only to scan the QR code that connects this phone to your Host.</string>
+		<key>NSMicrophoneUsageDescription</key>
+		<string>CodeFusion uses the microphone when you tap the mic to dictate a message to the AI.</string>
+		<key>NSSpeechRecognitionUsageDescription</key>
+		<string>CodeFusion turns your speech into text in the AI chat box when you tap the mic.</string>
 		<key>NSLocalNetworkUsageDescription</key>
 		<string>CodeFusion connects to the CodeFusion Host on your Mac when both are on the same Wi-Fi.</string>
 		<key>CADisableMinimumFrameDurationOnPhone</key>
