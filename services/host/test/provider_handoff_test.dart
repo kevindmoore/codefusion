@@ -143,6 +143,12 @@ void main() {
     );
   }
 
+  test('a new Claude chat with no model chosen starts on Opus', () async {
+    expect((await createChat(ProviderKind.claudeCode)).model, 'opus');
+    // Other providers keep their own default.
+    expect((await createChat(ProviderKind.codex)).model, isNull);
+  });
+
   Future<void> sendAndWait(
     Conversation conv,
     String text, {

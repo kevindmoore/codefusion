@@ -54,13 +54,17 @@ class HostConversationHandler {
         final now = DateTime.now().toUtc();
         final providerName =
             payload['provider'] as String? ?? ProviderKind.claudeCode.name;
+        final provider = ProviderKind.values.byName(providerName);
         final conv = Conversation(
           id: nextId('conv'),
           projectId: payload['projectId'] as String,
           title: payload['title'] as String,
-          provider: ProviderKind.values.byName(providerName),
-          // The app's default model for new chats, if it has one.
-          model: payload['model'] as String?,
+          provider: provider,
+          // The app's default model for new chats, if it has one; a Claude
+          // chat otherwise starts on Opus rather than the CLI's own default.
+          model:
+              payload['model'] as String? ??
+              (provider == ProviderKind.claudeCode ? 'opus' : null),
           effort: payload['effort'] as String?,
           worktreePath: payload['worktreePath'] as String?,
           createdAt: now,

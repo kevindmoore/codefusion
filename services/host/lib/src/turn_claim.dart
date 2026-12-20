@@ -7,8 +7,11 @@ class TurnClaim {
   final FolderTurns _owner;
   final String folder;
 
+  /// Turns that ran in the same folder at some point during this one.
+  final _peers = <TurnClaim>{};
+
   /// Another turn ran in the same folder at some point during this one.
-  bool overlapped = false;
+  bool get overlapped => _peers.isNotEmpty;
 
   /// Paths (relative to [folder]) this turn's edit tool calls named.
   final edited = <String>{};
@@ -21,11 +24,14 @@ class TurnClaim {
   }
 
   /// This turn's files out of [windowFiles], everything that changed in the
-  /// folder while it ran.
-  List<GitChangedFile> attribute(List<GitChangedFile> windowFiles) => overlapped
-      ? [
-          for (final f in windowFiles)
-            if (edited.contains(f.path)) f,
-        ]
-      : windowFiles;
+  /// folder while it ran: all of them, less those another overlapping turn's
+  /// edit calls named and this one's didn't. A file changed by a shell
+  /// command names no owner, so it stays: better shown in two chats than in
+  /// none.
+  List<GitChangedFile> attribute(List<GitChangedFile> windowFiles) => [
+    for (final f in windowFiles)
+      if (edited.contains(f.path) ||
+          !_peers.any((p) => p.edited.contains(f.path)))
+        f,
+  ];
 }

@@ -157,7 +157,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('lets the user pick Claude Opus 5.5 and High effort', (
+    testWidgets('starts Claude on Opus; the user can pick Sonnet and High', (
       tester,
     ) async {
       await pump(tester);
@@ -173,16 +173,16 @@ void main() {
         store.defaultChat.value,
         const ChatDefault(
           provider: ProviderKind.claudeCode,
-          model: 'sonnet',
+          model: 'opus',
           effort: 'medium',
         ),
       );
       expect(find.text('Default model'), findsOneWidget);
       expect(find.text('Effort'), findsOneWidget);
 
-      await tester.tap(find.text('Claude Sonnet 5.5'));
+      await tester.tap(find.text('Claude Opus 5.5'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Claude Opus 5.5').last);
+      await tester.tap(find.text('Claude Sonnet 5.5').last);
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Medium'));
@@ -194,7 +194,7 @@ void main() {
         store.defaultChat.value,
         const ChatDefault(
           provider: ProviderKind.claudeCode,
-          model: 'opus',
+          model: 'sonnet',
           effort: 'high',
         ),
       );

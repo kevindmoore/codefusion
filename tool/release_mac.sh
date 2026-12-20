@@ -81,12 +81,17 @@ codesign --verify --strict "$HOST_BIN"
 echo "Host CPU: $(lipo -archs "$HOST_BIN")"
 
 step "Making the DMG"
-rm -rf "$OUT"
+# Only this script's own files: build/release also holds the Android, iOS
+# and Windows builds.
+mkdir -p "$OUT"
+rm -rf "$OUT/dmg" "$DMG" "$DMG.sha256" "$OUT/codefusion.rb" "$OUT/notes.md"
 mkdir -p "$OUT/dmg"
 ditto "$APP" "$OUT/dmg/CodeFusion.app"
 ln -s /Applications "$OUT/dmg/Applications"
-hdiutil create -volname "CodeFusion $VERSION" -srcfolder "$OUT/dmg" \
-  -ov -format UDZO "$DMG" >/dev/null
+# `hdiutil create` is deprecated; `diskutil image` makes the same
+# compressed (UDZO) image, as APFS (fine: the app needs macOS 12).
+diskutil image create from --format UDZO --volumeName "CodeFusion $VERSION" \
+  "$OUT/dmg" "$DMG" >/dev/null
 rm -rf "$OUT/dmg"
 codesign --force --timestamp --sign "$IDENTITY" "$DMG"
 

@@ -167,11 +167,7 @@ class HostGitHandler {
         final entries = <Map<String, Object?>>[];
         for (final entity in dir.listSync(followLinks: false)) {
           final name = p.basename(entity.path);
-          if (name.startsWith('.') ||
-              name == 'build' ||
-              name == 'node_modules') {
-            continue;
-          }
+          if (FileNames.hiddenInBrowser(name)) continue;
           entries.add({
             'path': entity.path,
             'name': name,

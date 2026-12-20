@@ -172,7 +172,10 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Install').last);
     await tester.pump();
     await tester.pump();
-    expect(find.byKey(const ValueKey('setup-install-admin-hint')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('setup-install-admin-hint')),
+      findsNothing,
+    );
   });
 
   testWidgets('Stop cancels the running install', (tester) async {

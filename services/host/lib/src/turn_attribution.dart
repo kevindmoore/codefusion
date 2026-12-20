@@ -11,7 +11,8 @@ part 'turn_claim.dart';
 /// That is only right when nothing else wrote there meanwhile: with several
 /// chats working in one project, a long turn would collect every other
 /// chat's edits too. So turns are tracked per folder, and a turn that
-/// overlapped another keeps only the files its own edit tool calls named.
+/// overlapped another leaves out the files the other turns' edit tool calls
+/// named. Files no turn named (changed by a shell command, say) stay with it.
 class FolderTurns {
   final _active = <String, Set<TurnClaim>>{};
 
@@ -19,11 +20,9 @@ class FolderTurns {
   TurnClaim begin(String folder) {
     final claim = TurnClaim._(this, folder);
     final others = _active.putIfAbsent(folder, () => {});
-    if (others.isNotEmpty) {
-      claim.overlapped = true;
-      for (final o in others) {
-        o.overlapped = true;
-      }
+    for (final o in others) {
+      claim._peers.add(o);
+      o._peers.add(claim);
     }
     others.add(claim);
     return claim;

@@ -25,8 +25,9 @@ extension ProviderKindDisplay on ProviderKind {
 
   List<ModelOption> get fallbackModels => switch (this) {
     ProviderKind.claudeCode => const [
-      (id: 'sonnet', label: 'Claude Sonnet 5.5', levels: _defaultLevels),
+      // First is the default for new chats.
       (id: 'opus', label: 'Claude Opus 5.5', levels: _defaultLevels),
+      (id: 'sonnet', label: 'Claude Sonnet 5.5', levels: _defaultLevels),
       (id: 'fable', label: 'Claude Fable 5.2', levels: _defaultLevels),
       (id: 'haiku', label: 'Claude Haiku 5.5', levels: _defaultLevels),
     ],

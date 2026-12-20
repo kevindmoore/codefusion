@@ -150,7 +150,7 @@ void main() {
 
       // Clean provider display name and concrete model selector are shown
       expect(find.text('Claude'), findsWidgets);
-      expect(find.text('Claude Sonnet 5.5'), findsOneWidget);
+      expect(find.text('Claude Opus 5.5'), findsOneWidget);
 
       await tester.tap(find.text('Review Changes'));
       await tester.pumpAndSettle();

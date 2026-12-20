@@ -13,4 +13,11 @@ class FileNames {
   /// path ends in a separator (a folder).
   static String of(String path) =>
       path.substring(path.lastIndexOf(_separator) + 1);
+
+  /// Whether the Files panel leaves out an entry named [name]. It shows the
+  /// folder as it is on disk, including dot files (`.github`, `.gitignore`)
+  /// and build output; only git's own data and Finder's clutter are left
+  /// out.
+  static bool hiddenInBrowser(String name) =>
+      name == '.git' || name == '.DS_Store';
 }

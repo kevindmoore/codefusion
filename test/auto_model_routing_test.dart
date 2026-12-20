@@ -96,7 +96,7 @@ void main() {
 
     final conv = store.conversationsByProject.value['p1']!.single;
     expect(conv.model, isNull);
-    expect(_inPicker('Claude Sonnet 5.5'), findsOneWidget);
+    expect(_inPicker('Claude Opus 5.5'), findsOneWidget);
   });
 
   testWidgets('the routing decision shows in the conversation before output', (

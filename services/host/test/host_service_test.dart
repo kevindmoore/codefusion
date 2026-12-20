@@ -357,14 +357,38 @@ void main() {
         pathPolicy: HostPathPolicy(rootsProvider: () async => [tempDir.path]),
       );
 
+      // Dot files and build output are listed; git's data and Finder's
+      // `.DS_Store` are not.
+      for (final dir in ['.github', 'build', '.git']) {
+        await Directory('${tempDir.path}/$dir').create();
+      }
+      for (final file in ['.gitignore', '.DS_Store']) {
+        await File('${tempDir.path}/$file').writeAsString('x');
+      }
+      // A file Finder hides (the macOS "hidden" flag) is listed too.
+      if (Platform.isMacOS) {
+        await File('${tempDir.path}/finder_hidden.txt').writeAsString('x');
+        final flagged = await Process.run('chflags', [
+          'hidden',
+          '${tempDir.path}/finder_hidden.txt',
+        ]);
+        expect(flagged.exitCode, 0);
+      }
+
       final listRes = await handler.handle(HostMethods.fsList, {
         'dirPath': tempDir.path,
       });
       final entries = (listRes['entries'] as List).cast<Map>();
-      expect(entries.length, 2);
-      expect(entries.first['name'], 'sub');
+      expect(entries.map((e) => e['name']), [
+        '.github',
+        'build',
+        'sub',
+        '.gitignore',
+        'a.dart',
+        if (Platform.isMacOS) 'finder_hidden.txt',
+      ]);
       expect(entries.first['isDir'], isTrue);
-      expect(entries.last['name'], 'a.dart');
+      expect(entries.last['isDir'], isFalse);
 
       final readRes = await handler.handle(HostMethods.fsRead, {
         'filePath': '${tempDir.path}/a.dart',

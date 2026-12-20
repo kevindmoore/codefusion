@@ -70,10 +70,16 @@ extension WorkspaceGitActions on WorkspaceStore {
     stagedFilePaths.value = staged;
     partiallyStagedPaths.value = staged.intersection(unstaged);
     changedFiles.value = files;
-    if (files.isNotEmpty &&
-        (selectedChangedFilePath.value == null ||
-            !files.any((f) => f.path == selectedChangedFilePath.value))) {
+    final selected = selectedChangedFilePath.value;
+    if (files.isEmpty) return;
+    if (selected == null || !files.any((f) => f.path == selected)) {
       await selectChangedFile(files.first.path);
+    } else {
+      // The open file may have changed on disk with the same path and counts,
+      // so its diff is always fetched again.
+      // Only loads it: the user may pick another file meanwhile.
+      await _loadHunks(selected);
+      diffRevision.value++;
     }
   }
 
@@ -171,6 +177,10 @@ extension WorkspaceGitActions on WorkspaceStore {
 
   Future<void> selectChangedFile(String filePath) async {
     selectedChangedFilePath.value = filePath;
+    await _loadHunks(filePath);
+  }
+
+  Future<void> _loadHunks(String filePath) async {
     final baseline = activeBaseline.value;
     if (baseline != null && client.isConnected) {
       final hunks = await client.getFileDiff(

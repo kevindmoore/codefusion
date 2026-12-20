@@ -6,10 +6,18 @@ import 'package:material_ui/material_ui.dart';
 /// Shows a changed image as pictures: before and after, side by side when
 /// there is room, stacked on a phone. Git has no text diff for images.
 class ImageDiffView extends StatefulWidget {
-  const ImageDiffView({super.key, required this.store, required this.filePath});
+  const ImageDiffView({
+    super.key,
+    required this.store,
+    required this.filePath,
+    this.revision = 0,
+  });
 
   final WorkspaceStore store;
   final String filePath;
+
+  /// Changes when the file may have changed on disk, so the images reload.
+  final int revision;
 
   static const _extensions = {
     'png',
@@ -46,6 +54,7 @@ class _ImageDiffViewState extends State<ImageDiffView> {
   void didUpdateWidget(ImageDiffView old) {
     super.didUpdateWidget(old);
     if (old.filePath != widget.filePath ||
+        old.revision != widget.revision ||
         _mode != widget.store.comparisonMode.value.name) {
       _load();
     }
@@ -61,7 +70,8 @@ class _ImageDiffViewState extends State<ImageDiffView> {
     return FutureBuilder(
       future: _images,
       builder: (context, snap) {
-        if (snap.connectionState != ConnectionState.done) {
+        // A reload keeps showing the previous images instead of a spinner.
+        if (snap.connectionState != ConnectionState.done && !snap.hasData) {
           return const Center(child: CircularProgressIndicator(strokeWidth: 2));
         }
         if (snap.hasError) {

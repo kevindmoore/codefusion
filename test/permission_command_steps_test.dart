@@ -36,14 +36,14 @@ dart run probe.dart''';
     });
 
     test('unquoted, <<- and multiple heredocs', () {
-      expect(
-        steps('cat <<EOF > a\nrm -rf /\nEOF\necho done'),
-        ['cat <<EOF > a … (1 line of text) EOF', 'echo done'],
-      );
-      expect(
-        steps('cat <<-END\n\tls; whoami\n\tEND\npwd'),
-        ['cat <<-END … (1 line of text) END', 'pwd'],
-      );
+      expect(steps('cat <<EOF > a\nrm -rf /\nEOF\necho done'), [
+        'cat <<EOF > a … (1 line of text) EOF',
+        'echo done',
+      ]);
+      expect(steps('cat <<-END\n\tls; whoami\n\tEND\npwd'), [
+        'cat <<-END … (1 line of text) END',
+        'pwd',
+      ]);
       expect(steps('cat <<A <<B\na\nA\nb1\nb2\nB\nls'), [
         'cat <<A <<B … (1 line of text) A … (2 lines of text) B',
         'ls',

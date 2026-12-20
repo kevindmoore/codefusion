@@ -112,6 +112,52 @@ void main() {
   );
 
   test(
+    'another project starts with an unfiltered, unfolded change list',
+    () async {
+      final host = _SlowGitHost();
+      final store = WorkspaceStore(host)
+        ..projects.value = [_project('a'), _project('b')];
+      await store.selectProject('a');
+
+      // Project a: reviewing one turn's file, with lib/ and test/ folded.
+      store
+        ..turnFileFilter.value = {'LICENSE'}
+        ..collapsedChangedDirs.value = {'lib', 'test'}
+        ..collapsedStagedDirs.value = {'lib'}
+        ..selectedChangedFilePath.value = 'LICENSE'
+        ..stagedFilePaths.value = {'README.md'};
+
+      await store.selectProject('b');
+      expect(store.turnFileFilter.value, isNull);
+      expect(store.collapsedChangedDirs.value, isEmpty);
+      expect(store.collapsedStagedDirs.value, isEmpty);
+      expect(store.selectedChangedFilePath.value, isNull);
+      expect(store.stagedFilePaths.value, isEmpty);
+
+      // Opening a chat of another project from the list clears it too.
+      store
+        ..turnFileFilter.value = {'x'}
+        ..collapsedChangedDirs.value = {'lib'};
+      store.conversationsByProject.value = {
+        ...store.conversationsByProject.value,
+        'a': [
+          Conversation(
+            id: 'conv-a',
+            projectId: 'a',
+            title: 'A',
+            createdAt: DateTime.utc(2026),
+            updatedAt: DateTime.utc(2026),
+          ),
+        ],
+      };
+      await store.openConversation('conv-a');
+      expect(store.selectedProjectId.value, 'a');
+      expect(store.turnFileFilter.value, isNull);
+      expect(store.collapsedChangedDirs.value, isEmpty);
+    },
+  );
+
+  test(
     'opening a conversation in another project loads that project\'s runners',
     () async {
       final host = _SlowGitHost()

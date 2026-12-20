@@ -5,6 +5,7 @@ import 'package:codefusion/features/home/state/chat_default.dart';
 import 'package:codefusion/features/home/state/chat_entry.dart';
 import 'package:codefusion/features/home/state/conversation_drafts.dart';
 import 'package:codefusion/features/home/state/conversation_error.dart';
+import 'package:codefusion/features/home/state/files_view_state.dart';
 import 'package:codefusion/features/home/state/git_comparison_mode.dart';
 import 'package:codefusion/features/home/state/host_reconnector.dart';
 import 'package:codefusion/features/home/state/pending_permission.dart';
@@ -34,6 +35,7 @@ import 'package:signals/signals_flutter.dart';
 export 'chat_default.dart';
 export 'chat_entry.dart';
 export 'conversation_error.dart';
+export 'files_view_state.dart';
 export 'git_comparison_mode.dart';
 export 'pending_permission.dart';
 export 'review_comment.dart';
@@ -175,6 +177,16 @@ class WorkspaceStore {
       signal<Map<String, List<GitChangedFile>>>({});
   final selectedChangedFilePath = signal<String?>(null);
   final hunksByFile = signal<Map<String, List<DiffHunk>>>({});
+
+  /// Bumped each time a refresh reloads the open file's diff, so views that
+  /// fetch their own content (the image diff) load it again.
+  final diffRevision = signal<int>(0);
+
+  final _filesViews = <String, FilesViewState>{};
+
+  /// The Files panel's open file and expanded folders for [rootPath].
+  FilesViewState filesViewFor(String rootPath) =>
+      _filesViews.putIfAbsent(rootPath, FilesViewState.new);
   final reviewedFilePaths = signal<Set<String>>({});
   final stagedFilePaths = signal<Set<String>>({});
 
@@ -492,8 +504,7 @@ class WorkspaceStore {
   /// slow repository never holds up the AI conversation.
   Future<void> selectProject(String projectId) async {
     selectedProjectId.value = projectId;
-    activeBaseline.value = null;
-    changedFiles.value = const [];
+    _resetChangeView();
     if (client.isConnected) {
       final convs = await client.listConversations(projectId);
       if (selectedProjectId.value != projectId) return;
@@ -535,9 +546,23 @@ class WorkspaceStore {
       return;
     }
     selectedProjectId.value = projectId;
+    _resetChangeView();
+    if (client.isConnected) unawaited(_loadProjectPanels(projectId));
+  }
+
+  /// Clears Review Changes for another project. The previous project's
+  /// "Turn files" filter and folded folders used to carry over, hiding
+  /// files of the new one: a filter of the old turn's paths, and folders
+  /// with the same name (`lib`, `test`, `android`) left folded.
+  void _resetChangeView() {
     activeBaseline.value = null;
     changedFiles.value = const [];
-    if (client.isConnected) unawaited(_loadProjectPanels(projectId));
+    turnFileFilter.value = null;
+    collapsedChangedDirs.value = {};
+    collapsedStagedDirs.value = {};
+    selectedChangedFilePath.value = null;
+    stagedFilePaths.value = {};
+    partiallyStagedPaths.value = {};
   }
 
   /// Loads the panels beside the conversation. Results for a project the user

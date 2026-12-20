@@ -125,16 +125,28 @@ class MessageBubble extends StatelessWidget {
                 if (summary.detail.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        summary.detail,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
-                          fontFamilyFallback: monoFallback,
-                          fontSize: 11,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            summary.detail,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontFamilyFallback: monoFallback,
+                              fontSize: 11,
+                            ),
+                          ),
                         ),
-                      ),
+                        // The command or path, whole, in one click.
+                        SelectionContainer.disabled(
+                          child: CopyIconButton(
+                            text: summary.detail,
+                            tooltip: 'Copy',
+                            dense: true,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
               ],

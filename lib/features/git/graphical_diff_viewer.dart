@@ -236,6 +236,7 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
                   key: ValueKey('image-$filePath'),
                   store: widget.store,
                   filePath: filePath,
+                  revision: widget.store.diffRevision.value,
                 ),
               )
             else if (hunks.isEmpty)

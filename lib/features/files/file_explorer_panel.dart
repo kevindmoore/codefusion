@@ -6,7 +6,8 @@ import 'package:codefusion/app/di.dart';
 import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/conversation/code_block_bubble.dart';
 import 'package:codefusion/features/conversation/file_reference.dart';
-import 'package:codefusion/features/git/syntax_highlighter.dart';
+import 'package:codefusion/features/files/markdown_file_view.dart';
+import 'package:codefusion/features/files/source_text_view.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/services/macos_bookmark_service.dart';
 import 'package:core/core.dart';
@@ -30,10 +31,19 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
 
   String _query = '';
   String? _lastProjectRoot;
-  String? _selectedFilePath;
+
+  /// The open file and expanded folders live in the store, so they survive
+  /// leaving this panel.
+  FilesViewState _view = FilesViewState();
+  String? get _selectedFilePath => _view.openFile;
+  set _selectedFilePath(String? path) => _view.openFile = path;
+  Set<String> get _expandedDirs => _view.expandedDirs;
+
   String? _accessError;
   List<String> _lines = const [];
-  final Set<String> _expandedDirs = {};
+
+  /// Markdown files show rendered unless the user asks for the source.
+  bool _showMarkdownSource = false;
   final Map<String, List<_FsEntry>> _dirCache = {};
   final Set<String> _loadingDirs = {};
   bool _isCompact = false;
@@ -118,9 +128,7 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
       final entries = <_FsEntry>[];
       for (final entity in dir.listSync(followLinks: false)) {
         final name = FileNames.of(entity.path);
-        if (name.startsWith('.') || name == 'build' || name == 'node_modules') {
-          continue;
-        }
+        if (FileNames.hiddenInBrowser(name)) continue;
         entries.add((
           path: entity.path,
           name: name,
@@ -225,7 +233,13 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
         lines = await widget.store.client.readFileLines(path);
       } else {
         final file = File(path);
-        if (!file.existsSync()) return;
+        if (!file.existsSync()) {
+          // A restored file may have been deleted since.
+          if (mounted && _selectedFilePath == path) {
+            setState(() => _selectedFilePath = null);
+          }
+          return;
+        }
         lines = file.readAsLinesSync();
       }
       if (mounted) {
@@ -235,11 +249,15 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
         });
         _pushFileBackEntry();
       }
-    } on FileSystemException catch (e) {
+    } catch (e) {
+      // A link may point at a folder or a missing file; the Host reports
+      // those as request errors, not FileSystemExceptions.
       if (mounted) {
         setState(() {
           _selectedFilePath = path;
-          _lines = ['Cannot read file: ${e.message}'];
+          _lines = [
+            'Cannot read file: ${e is FileSystemException ? e.message : e}',
+          ];
         });
         _pushFileBackEntry();
       }
@@ -256,15 +274,22 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
         }
         if (_lastProjectRoot != project.rootPath) {
           _lastProjectRoot = project.rootPath;
-          _selectedFilePath = null;
           _removeFileBackEntry();
+          _view = widget.store.filesViewFor(project.rootPath);
           _lines = const [];
           _accessError = null;
-          _expandedDirs.clear();
           _dirCache.clear();
+          // Reopen the file that was open when the panel was last shown.
+          final reopen = _selectedFilePath;
+          if (reopen != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _selectedFilePath == reopen) {
+                unawaited(_openFile(reopen));
+              }
+            });
+          }
         }
         final treeRows = _buildTreeRows(project.rootPath, 0);
-        final isDark = Theme.of(context).brightness == Brightness.dark;
 
         return LayoutBuilder(
           builder: (context, constraints) {
@@ -322,6 +347,9 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
               ],
             );
 
+            final isMarkdown =
+                _selectedFilePath != null &&
+                MarkdownFileView.isMarkdownPath(_selectedFilePath!);
             final viewerPane = _selectedFilePath == null
                 ? const Center(child: Text('Select a file to view source.'))
                 : Column(
@@ -354,6 +382,22 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
                                 maxLines: 1,
                               ),
                             ),
+                            if (isMarkdown)
+                              IconButton(
+                                tooltip: _showMarkdownSource
+                                    ? 'Show Preview'
+                                    : 'Show Source',
+                                icon: Icon(
+                                  _showMarkdownSource
+                                      ? Icons.article_outlined
+                                      : Icons.code,
+                                  size: 16,
+                                ),
+                                onPressed: () => setState(
+                                  () => _showMarkdownSource =
+                                      !_showMarkdownSource,
+                                ),
+                              ),
                             CopyIconButton(
                               text: _selectedFilePath!,
                               tooltip: FileReference.copyTooltip,
@@ -369,47 +413,21 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
                           ],
                         ),
                       ),
-                      Expanded(
-                        child: SelectionArea(
-                          child: ListView.builder(
-                            padding: const EdgeInsets.all(8),
-                            itemCount: _lines.length,
-                            itemBuilder: (_, i) => Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                SelectionContainer.disabled(
-                                  child: SizedBox(
-                                    width: 44,
-                                    child: Text(
-                                      '${i + 1}',
-                                      textAlign: TextAlign.right,
-                                      style: TextStyle(
-                                        fontFamily: 'monospace',
-                                        fontFamilyFallback: monoFallback,
-                                        fontSize: 11,
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .outline,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text.rich(
-                                    CodeSyntaxHighlighter.instance
-                                        .highlightLine(
-                                          _lines[i],
-                                          filePath: _selectedFilePath!,
-                                          isDark: isDark,
-                                        ),
-                                  ),
-                                ),
-                              ],
-                            ),
+                      if (isMarkdown && !_showMarkdownSource)
+                        Expanded(
+                          child: MarkdownFileView(
+                            filePath: _selectedFilePath!,
+                            text: _lines.join('\n'),
+                            onOpenFile: (path) => unawaited(_openFile(path)),
+                          ),
+                        )
+                      else
+                        Expanded(
+                          child: SourceTextView(
+                            filePath: _selectedFilePath!,
+                            lines: _lines,
                           ),
                         ),
-                      ),
                     ],
                   );
 

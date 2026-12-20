@@ -32,18 +32,23 @@ class _ChatAdapter implements AiProviderAdapter {
   @override
   Stream<AgentEvent> runTurn(ProviderTurnRequest request) async* {
     final wait = request.prompt.startsWith('wait:');
-    final file = request.prompt.replaceFirst('wait:', '');
+    var file = request.prompt.replaceFirst('wait:', '');
+    // `shell:` edits the file through a shell command, which names no file.
+    final shell = file.startsWith('shell:');
+    file = file.replaceFirst('shell:', '');
     final path = '${request.workingDirectory}/$file';
     File(path).writeAsStringSync('edited by ${request.conversationId}\n');
     yield AgentEvent(
       conversationId: request.conversationId,
       kind: AgentEventKind.toolCall,
-      toolName: 'Edit',
-      toolInput: jsonEncode({
-        'file_path': path,
-        'old_string': 'a',
-        'new_string': 'b',
-      }),
+      toolName: shell ? 'Bash' : 'Edit',
+      toolInput: shell
+          ? jsonEncode({'command': "python3 - <<'EOF'\n...\nEOF"})
+          : jsonEncode({
+              'file_path': path,
+              'old_string': 'a',
+              'new_string': 'b',
+            }),
     );
     started.add(file);
     if (wait) await _gate.future;
@@ -149,6 +154,30 @@ void main() {
     adapter.release();
     await until(() => done.containsKey(first.id), 'first turn end');
 
+    expect(done[first.id], {'a.txt'});
+    expect(done[second.id], {'b.txt'});
+  });
+
+  test('a file changed by a shell command is kept when another chat ran '
+      'alongside', () async {
+    final project = await client.addProject(repo.path);
+    final first = (await client.listConversations(project.id)).first;
+    final second = await client.createConversation(
+      projectId: project.id,
+      title: 'Second',
+    );
+
+    // The long turn changes a.txt with a shell command, which names no
+    // file; the other chat edits b.txt meanwhile.
+    await send(first.id, 'wait:shell:a.txt');
+    await until(() => adapter.started.contains('a.txt'), 'first turn');
+    await send(second.id, 'b.txt');
+    await until(() => done.containsKey(second.id), 'second turn');
+    adapter.release();
+    await until(() => done.containsKey(first.id), 'first turn end');
+
+    // a.txt is unclaimed, so it is the first chat's; b.txt stays the
+    // second's.
     expect(done[first.id], {'a.txt'});
     expect(done[second.id], {'b.txt'});
   });

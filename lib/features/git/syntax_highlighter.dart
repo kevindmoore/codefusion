@@ -54,7 +54,17 @@ class CodeSyntaxHighlighter {
     required String filePath,
     required bool isDark,
     double fontSize = 12,
+  }) => highlight(line, filePath: filePath, isDark: isDark, fontSize: fontSize);
+
+  /// Highlights [code], which may span many lines. A whole file highlighted
+  /// at once keeps comments and strings that cross lines coloured right.
+  TextSpan highlight(
+    String code, {
+    required String filePath,
+    required bool isDark,
+    double fontSize = 12,
   }) {
+    final line = code;
     final baseStyle = TextStyle(
       fontFamily: 'monospace',
       fontFamilyFallback: monoFallback,
