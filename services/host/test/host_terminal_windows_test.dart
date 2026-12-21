@@ -90,7 +90,15 @@ void main() {
       '\r',
     );
     await until(() => screen().contains('w=90'), 'start size');
-    expect(screen(), contains('at=${projectDir.path}'));
+    // Compared by folder name: the temp path may come as a short 8.3 name
+    // (C:\Users\RUNNER~1\…) while PowerShell prints the long one.
+    final folder = projectDir.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
+    expect(
+      screen(),
+      matches(
+        RegExp('at=.*\\\\${RegExp.escape(folder)}\\r?\$', multiLine: true),
+      ),
+    );
 
     await client.resizeTerminal(term.id, 132, 40);
     await client.terminalInput(

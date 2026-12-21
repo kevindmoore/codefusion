@@ -72,13 +72,19 @@ void main() {
       );
       addTearDown(watcher.stop);
       watcher.watch(dir.path);
-      // Let the platform watcher start before writing.
-      await Future<void>.delayed(const Duration(milliseconds: 300));
 
-      File('${dir.path}${sep}build${sep}handoff-prompt.md')
-          .writeAsStringSync('x');
-
-      await tree.future.timeout(const Duration(seconds: 5));
+      // Linux adds its watch on each subfolder some time after watch()
+      // returns, so keep writing until the change is seen. Each wait is
+      // longer than the watcher's 450 ms debounce, which a write restarts.
+      final file = File('${dir.path}${sep}build${sep}handoff-prompt.md');
+      for (var i = 0; !tree.isCompleted; i++) {
+        if (i == 15) fail('no tree change reported within 15 seconds');
+        file.writeAsStringSync('x$i');
+        await Future.any([
+          tree.future,
+          Future<void>.delayed(const Duration(seconds: 1)),
+        ]);
+      }
       // Build output still doesn't trigger a change-list refresh.
       await Future<void>.delayed(const Duration(milliseconds: 600));
       expect(changeListCalls, 0);
