@@ -433,7 +433,7 @@ class _ConversationPanelState extends State<ConversationPanel> {
                           return TurnChangedFilesCard(
                             files: turnFiles,
                             onReviewAll: () => _review(turnFiles),
-                            onReviewFile: (f) => _review([f]),
+                            onReviewFile: (f) => _review(turnFiles, open: f),
                           );
                         }
                         // Copied text keeps each paragraph, list item and
@@ -578,10 +578,11 @@ class _ConversationPanelState extends State<ConversationPanel> {
   /// conversation's last turn changed. [onReviewChanges] clears the filter,
   /// so it runs first. An empty [files] shows none (the turn changed nothing;
   /// the filter chip clears it); only null, when the turn's files are not
-  /// known, shows every change.
-  void _review(List<GitChangedFile>? files) {
+  /// known, shows every change. [open] picks which of them to show first;
+  /// the list still has all of them.
+  void _review(List<GitChangedFile>? files, {GitChangedFile? open}) {
     widget.onReviewChanges();
-    if (files != null) widget.store.reviewTurnFiles(files);
+    if (files != null) widget.store.reviewTurnFiles(files, open: open);
   }
 
   Future<void> _newConversation() async {

@@ -104,6 +104,16 @@ void main() {
       expect(store.turnFileFilter.value, {_turnFile.path});
     });
 
+    testWidgets('one file picked in the turn card opens it among all the '
+        'turn\'s files', (tester) async {
+      final store = await pumpApp(tester, const [_turnFile, _otherFile]);
+      await tester.tap(find.text(_otherFile.path));
+      await tester.pumpAndSettle();
+      expect(store.turnFileFilter.value, {_turnFile.path, _otherFile.path});
+      expect(store.selectedChangedFilePath.value, _otherFile.path);
+      expect(find.text('Turn files (2)'), findsOneWidget);
+    });
+
     testWidgets('a turn that changed nothing shows no files, not all', (
       tester,
     ) async {

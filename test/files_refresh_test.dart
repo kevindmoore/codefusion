@@ -53,8 +53,34 @@ void main() {
     expect(find.text('handoff-prompt.md'), findsOneWidget);
   });
 
+  test('build/ changes refresh Files but not the change list', () async {
+    var tree = 0;
+    final changes = <bool>[];
+    final watcher = ProjectDirWatcher(
+      onChange: ({required gitChanged}) => changes.add(gitChanged),
+      onTreeChange: () => tree++,
+    );
+    addTearDown(watcher.stop);
+    // Each path, then the Files refreshes and change-list calls
+    // (gitChanged) seen so far.
+    Future<void> check(String path, int trees, List<bool> calls) async {
+      watcher.handlePath(path);
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(tree, trees, reason: path);
+      expect(changes, calls, reason: path);
+    }
+
+    await check('/p/build/handoff-prompt.md', 1, []);
+    await check('/p/.dart_tool/cache.json', 1, []);
+    await check('/p/lib/main.dart', 2, [false]);
+    await check('/p/.git/index', 2, [false, true]);
+  });
+
+  // The real file watcher. Only on macOS, the platform it runs on: the
+  // Linux CI runner reported no event for this at all.
   test(
     'the watcher reports changes inside build/ to the Files panel',
+    skip: Platform.isMacOS ? false : 'file watching is checked on macOS',
     () async {
       final dir = Directory.systemTemp.createTempSync('cf_watch_build_');
       addTearDown(() => dir.deleteSync(recursive: true));

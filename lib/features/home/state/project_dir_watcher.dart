@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 /// Watches the selected project's folder and calls [onChange] (debounced)
 /// when files change, so Changed Files stays current. Build output, tool
 /// caches and git object churn are ignored.
@@ -23,31 +25,37 @@ class ProjectDirWatcher {
   void watch(String? rootPath) {
     stop();
     if (rootPath == null || !Directory(rootPath).existsSync()) return;
-    _sub = Directory(rootPath).watch(recursive: true).listen((event) {
-      final path = event.path;
-      if (onTreeChange != null &&
-          !path.contains('/.git/') &&
-          !path.contains('/.dart_tool/')) {
-        _treeDebounce?.cancel();
-        _treeDebounce = Timer(const Duration(milliseconds: 450), () {
-          onTreeChange!();
-        });
-      }
-      // The folders themselves count too: a write inside one also reports
-      // the folder.
-      if (path.contains('/.dart_tool/') ||
-          path.endsWith('/.dart_tool') ||
-          path.contains('/build/') ||
-          path.endsWith('/build') ||
-          path.contains('/.git/objects/') ||
-          path.contains('/.git/logs/')) {
-        return;
-      }
-      _debounce?.cancel();
-      _debounce = Timer(const Duration(milliseconds: 450), () {
-        onChange(gitChanged: path.contains('/.git/'));
+    _sub = Directory(rootPath)
+        .watch(recursive: true)
+        .listen((e) => handlePath(e.path), onError: (_) {});
+  }
+
+  /// Sorts one changed [path] into a Files refresh, a change-list refresh,
+  /// both or neither.
+  @visibleForTesting
+  void handlePath(String path) {
+    if (onTreeChange != null &&
+        !path.contains('/.git/') &&
+        !path.contains('/.dart_tool/')) {
+      _treeDebounce?.cancel();
+      _treeDebounce = Timer(const Duration(milliseconds: 450), () {
+        onTreeChange!();
       });
-    }, onError: (_) {});
+    }
+    // The folders themselves count too: a write inside one also reports
+    // the folder.
+    if (path.contains('/.dart_tool/') ||
+        path.endsWith('/.dart_tool') ||
+        path.contains('/build/') ||
+        path.endsWith('/build') ||
+        path.contains('/.git/objects/') ||
+        path.contains('/.git/logs/')) {
+      return;
+    }
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 450), () {
+      onChange(gitChanged: path.contains('/.git/'));
+    });
   }
 
   void stop() {

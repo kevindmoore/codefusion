@@ -164,11 +164,16 @@ extension WorkspaceGitActions on WorkspaceStore {
     return client.pushChanges(dir);
   }
 
-  Future<void> reviewTurnFiles(List<GitChangedFile> files) async {
+  /// Shows only the turn's [files] in Review Changes, opening [open] (or the
+  /// first of them).
+  Future<void> reviewTurnFiles(
+    List<GitChangedFile> files, {
+    GitChangedFile? open,
+  }) async {
     turnFileFilter.value = files.map((f) => f.path).toSet();
     await refreshChangedFiles();
     if (files.isNotEmpty) {
-      await selectChangedFile(files.first.path);
+      await selectChangedFile((open ?? files.first).path);
     } else {
       // Nothing to review: don't leave an out-of-scope diff on screen.
       selectedChangedFilePath.value = null;
