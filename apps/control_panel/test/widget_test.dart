@@ -31,6 +31,7 @@ class FakeScript {
     }
     switch (command) {
       case 'start':
+      case 'restart':
         server = 'up';
         app = 'up';
       case 'stop':
@@ -82,6 +83,7 @@ void main() {
       expect(find.text('Running'), findsOneWidget);
       expect(find.text('Stopped'), findsOneWidget);
       expect(find.text('Start All'), findsOneWidget);
+      expect(find.text('Restart All'), findsOneWidget);
       expect(find.text('Stop All'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
@@ -105,12 +107,14 @@ void main() {
     expect(buttonFor(ControlAction.appRestart).onPressed, isNull);
     expect(buttonFor(ControlAction.appStop).onPressed, isNull);
     expect(buttonFor(ControlAction.startAll).onPressed, isNotNull);
+    expect(buttonFor(ControlAction.restartAll).onPressed, isNotNull);
     expect(buttonFor(ControlAction.stopAll).onPressed, isNotNull);
 
     // Start the app -> both running -> Start All becomes disabled.
     await tester.tap(find.byKey(const ValueKey('action-appStart')));
     await tester.pumpAndSettle();
     expect(buttonFor(ControlAction.startAll).onPressed, isNull);
+    expect(buttonFor(ControlAction.restartAll).onPressed, isNotNull);
     expect(buttonFor(ControlAction.stopAll).onPressed, isNotNull);
   });
 
@@ -192,6 +196,20 @@ void main() {
     expect(buttonFor(ControlAction.appRestart).onPressed, isNull);
     expect(buttonFor(ControlAction.appStop).onPressed, isNull);
     expect(buttonFor(ControlAction.startAll).onPressed, isNull);
+    expect(buttonFor(ControlAction.restartAll).onPressed, isNull);
+  });
+
+  testWidgets('Restart All asks first while Host is up, then runs restart', (
+    tester,
+  ) async {
+    await pump(tester);
+    await tester.tap(find.byKey(const ValueKey('action-restartAll')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('agent that is working'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Restart All'));
+    await tester.pumpAndSettle();
+    expect(script.commands, ['restart']);
+    expect(find.text('Running'), findsNWidgets(2));
   });
 
   testWidgets('a failure shows the script\'s last line', (tester) async {

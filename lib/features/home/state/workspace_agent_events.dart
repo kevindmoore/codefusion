@@ -66,6 +66,9 @@ extension WorkspaceAgentEvents on WorkspaceStore {
     // A finished turn may have changed files; the project-folder watcher is
     // not guaranteed to see them (sandboxed desktop, mobile clients).
     if (done) unawaited(refreshChangedFiles());
+    // The watcher can't see the Host's folder from a phone; a turn's end is
+    // when an agent's new files are worth listing.
+    if (done) fileTreeRevision.value++;
     // The agent worked past this turn's tool errors; they stay in host.log.
     if (done && nextStatus == ConversationStatus.completed) {
       _dropErrors(cid, (e) => e.kind == ConversationErrorKind.tool);

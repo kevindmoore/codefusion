@@ -72,6 +72,7 @@ class RunnerPanel extends StatelessWidget {
                     onRefreshDevices: store.refreshFlutterDevices,
                     initialName: existing?.name,
                     initialValues: initialValues,
+                    projectRoot: store.selectedProject.value?.rootPath,
                     onCancel: () => Navigator.of(ctx).pop(),
                     onSave: (name, values) {
                       final runner = RunnerConfigBuilder.build(

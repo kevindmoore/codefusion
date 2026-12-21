@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:core/core.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 class DeclarativeModuleForm extends StatefulWidget {
@@ -11,7 +14,15 @@ class DeclarativeModuleForm extends StatefulWidget {
     this.onRefreshDevices,
     this.initialName,
     this.initialValues = const {},
+    this.projectRoot,
+    this.pickFiles,
   });
+
+  /// Picked files inside this folder are saved relative to it.
+  final String? projectRoot;
+
+  /// Replaces the system file dialog (tests).
+  final Future<List<String>> Function({required bool multiple})? pickFiles;
 
   final DevelopmentModuleDefinition module;
   final void Function(String name, Map<String, String> values) onSave;
@@ -31,6 +42,7 @@ class DeclarativeModuleForm extends StatefulWidget {
 class _DeclarativeModuleFormState extends State<DeclarativeModuleForm> {
   late final TextEditingController _nameController;
   final Map<String, String> _values = {};
+  final Map<String, TextEditingController> _pathControllers = {};
 
   /// Keys of required fields that were empty at the last Save.
   Set<String> _missing = const {};
@@ -62,6 +74,9 @@ class _DeclarativeModuleFormState extends State<DeclarativeModuleForm> {
   @override
   void dispose() {
     _nameController.dispose();
+    for (final c in _pathControllers.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -194,9 +209,10 @@ class _DeclarativeModuleFormState extends State<DeclarativeModuleForm> {
             if (v != null) setState(() => _values[field.key] = v);
           },
         );
+      case ModuleFieldType.filePath:
+        return _pathField(field);
       case ModuleFieldType.text:
       case ModuleFieldType.number:
-      case ModuleFieldType.filePath:
       case ModuleFieldType.directoryPath:
       case ModuleFieldType.argumentList:
         return TextFormField(
@@ -220,5 +236,72 @@ class _DeclarativeModuleFormState extends State<DeclarativeModuleForm> {
           },
         );
     }
+  }
+
+  /// A path typed by hand or chosen with Browse. Define files can be several,
+  /// so picking adds to the list; any other path is replaced.
+  Widget _pathField(ModuleFieldSchema field) {
+    final multiple = field.key == 'dartDefineFiles';
+    final controller = _pathControllers.putIfAbsent(
+      field.key,
+      () => TextEditingController(text: _values[field.key] ?? ''),
+    );
+    Future<void> browse() async {
+      final picked =
+          await (widget.pickFiles?.call(multiple: multiple) ??
+              _pickFiles(multiple: multiple));
+      if (picked.isEmpty || !mounted) return;
+      final paths = [for (final p in picked) _relative(p)];
+      final text = multiple
+          ? RunnerArgs.join([...RunnerArgs.split(controller.text), ...paths])
+          : RunnerArgs.join([paths.first]);
+      controller.text = text;
+      _setValue(field.key, text);
+    }
+
+    return TextFormField(
+      controller: controller,
+      decoration: InputDecoration(
+        labelText: field.required ? '${field.label} *' : field.label,
+        border: const OutlineInputBorder(),
+        isDense: true,
+        errorText: _missing.contains(field.key)
+            ? '${field.label} is required'
+            : null,
+        suffixIcon: IconButton(
+          tooltip: multiple ? 'Add Files' : 'Browse',
+          icon: const Icon(Icons.folder_open, size: 18),
+          onPressed: browse,
+        ),
+      ),
+      onChanged: (v) => _setValue(field.key, v),
+    );
+  }
+
+  void _setValue(String key, String v) {
+    _values[key] = v;
+    if (_missing.contains(key) && v.trim().isNotEmpty) {
+      setState(() => _missing = {..._missing}..remove(key));
+    }
+  }
+
+  Future<List<String>> _pickFiles({required bool multiple}) async {
+    final root = widget.projectRoot;
+    if (multiple) {
+      final files = await openFiles(initialDirectory: root);
+      return [for (final f in files) f.path];
+    }
+    final file = await openFile(initialDirectory: root);
+    return [?file?.path];
+  }
+
+  /// [path] relative to the project folder when it is inside it, since
+  /// `flutter run` starts there; otherwise left absolute.
+  String _relative(String path) {
+    final root = widget.projectRoot;
+    if (root == null || root.isEmpty) return path;
+    final sep = Platform.pathSeparator;
+    final prefix = root.endsWith(sep) ? root : '$root$sep';
+    return path.startsWith(prefix) ? path.substring(prefix.length) : path;
   }
 }

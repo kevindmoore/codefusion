@@ -9,6 +9,9 @@ abstract final class RunnerConfigBuilder {
   /// Placeholder in a web runner's arguments for the Port field.
   static const portToken = '{port}';
 
+  /// Flutter's flag for a `.json` or `.env` file of defines; it may repeat.
+  static const _defineFileFlag = '--dart-define-from-file=';
+
   /// Required fields of [module] left empty in [values].
   static List<ModuleFieldSchema> missingRequired(
     DevelopmentModuleDefinition module,
@@ -50,6 +53,8 @@ abstract final class RunnerConfigBuilder {
           if (flavor.isNotEmpty) ...['--flavor', flavor],
           for (final d in RunnerArgs.split(value('dartDefines')))
             d.startsWith('--dart-define') ? d : '--dart-define=$d',
+          for (final f in RunnerArgs.split(value('dartDefineFiles')))
+            '$_defineFileFlag$f',
         ],
         workingDirectory: projectRoot,
         environment: environment,
@@ -96,6 +101,11 @@ abstract final class RunnerConfigBuilder {
         'dartDefines': RunnerArgs.join([
           for (final a in args)
             if (a.startsWith('--dart-define=')) a.substring(14),
+        ]),
+        'dartDefineFiles': RunnerArgs.join([
+          for (final a in args)
+            if (a.startsWith(_defineFileFlag))
+              a.substring(_defineFileFlag.length),
         ]),
         'environment': formatEnvironment(env),
       };

@@ -1,4 +1,5 @@
 import 'package:codefusion/app/platform_info.dart';
+import 'package:codefusion/features/files/line_joined_selection.dart';
 import 'package:codefusion/features/conversation/attachment_resolver.dart';
 import 'package:codefusion/features/conversation/chat_display_items.dart';
 import 'package:codefusion/features/conversation/conversation_alerts_panel.dart';
@@ -435,7 +436,9 @@ class _ConversationPanelState extends State<ConversationPanel> {
                             onReviewFile: (f) => _review([f]),
                           );
                         }
-                        return switch (items[i]) {
+                        // Copied text keeps each paragraph, list item and
+                        // message on its own line.
+                        final item = switch (items[i]) {
                           ReadGroupItem group => ReadGroupTile(
                             key: ValueKey('reads-${group.id}'),
                             group: group,
@@ -461,6 +464,11 @@ class _ConversationPanelState extends State<ConversationPanel> {
                                       .openInExternalEditor(path, line: line),
                           ),
                         };
+                        return LineJoinedSelection(
+                          key: item.key,
+                          breakAfter: true,
+                          child: item,
+                        );
                       },
                     ),
                   ),

@@ -56,6 +56,7 @@ class WorkspaceStore {
   late final _dirWatcher = ProjectDirWatcher(
     onChange: ({required gitChanged}) =>
         unawaited(refreshChangedFiles(forceBaseline: gitChanged)),
+    onTreeChange: () => fileTreeRevision.value++,
   );
 
   late final _reconnector = HostReconnector(
@@ -181,6 +182,11 @@ class WorkspaceStore {
   /// Bumped each time a refresh reloads the open file's diff, so views that
   /// fetch their own content (the image diff) load it again.
   final diffRevision = signal<int>(0);
+
+  /// Bumped when files may have been added or removed in the project (the
+  /// folder watcher saw a change, or a turn finished), so the Files panel
+  /// lists its open folders again.
+  final fileTreeRevision = signal<int>(0);
 
   final _filesViews = <String, FilesViewState>{};
 

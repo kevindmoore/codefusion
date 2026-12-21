@@ -96,7 +96,14 @@ class ControlPanel extends StatelessWidget {
             busy == null &&
             statusKnown &&
             !(serverUp == true && (appUp == true || appStarting));
+        final canRestartAll =
+            busy == null && !appStarting && (serverUp == true || appUp == true);
         final canStopAll = busy == null && (serverUp == true || appUp == true);
+        final globalStyle = OutlinedButton.styleFrom(
+          minimumSize: const Size.fromHeight(40),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        );
 
         return Padding(
           padding: const EdgeInsets.all(16),
@@ -151,10 +158,7 @@ class ControlPanel extends StatelessWidget {
                       message: 'Start both the Host and the desktop app',
                       child: OutlinedButton.icon(
                         key: ValueKey('action-${ControlAction.startAll.name}'),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(40),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
+                        style: globalStyle,
                         onPressed: canStartAll
                             ? () => controller.run(ControlAction.startAll)
                             : null,
@@ -165,16 +169,37 @@ class ControlPanel extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Tooltip(
+                      message:
+                          'Stop both, then start the Host and the desktop app',
+                      child: OutlinedButton.icon(
+                        key: ValueKey(
+                          'action-${ControlAction.restartAll.name}',
+                        ),
+                        style: globalStyle,
+                        onPressed: canRestartAll
+                            ? () => _confirmThen(
+                                context,
+                                ControlAction.restartAll,
+                                'Restart All',
+                              )
+                            : null,
+                        icon: busy == ControlAction.restartAll
+                            ? const _ButtonSpinner()
+                            : const Icon(Icons.refresh_rounded, size: 18),
+                        label: const Text('Restart All'),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Tooltip(
                       message: 'Stop both the desktop app and the Host',
                       child: OutlinedButton.icon(
                         key: ValueKey('action-${ControlAction.stopAll.name}'),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(40),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
+                        style: globalStyle,
                         onPressed: canStopAll
                             ? () => _confirmThen(
                                 context,

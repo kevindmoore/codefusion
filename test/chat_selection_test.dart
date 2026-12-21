@@ -108,6 +108,13 @@ void main() {
       expect(copied, contains('flutter test'));
       expect(copied, contains('Charlie in the next reply'));
       expect(copied, isNot(contains(r'$')));
+      // Paragraphs, list items, code and replies stay on separate lines.
+      expect(
+        copied,
+        startsWith(
+          'Alpha paragraph one.\n• Bravo list item\nflutter test\nCharlie',
+        ),
+      );
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );

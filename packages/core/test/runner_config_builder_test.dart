@@ -28,6 +28,7 @@ void main() {
       'mode': 'profile',
       'flavor': 'dev',
       'dartDefines': 'API=https://x "GREETING=hello there"',
+      'dartDefineFiles': 'env/dev.json "env/my keys.env"',
       'environment': 'JAVA_HOME=/opt/jdk',
     };
 
@@ -53,10 +54,32 @@ void main() {
         'dev',
         '--dart-define=API=https://x',
         '--dart-define=GREETING=hello there',
+        '--dart-define-from-file=env/dev.json',
+        '--dart-define-from-file=env/my keys.env',
       ]);
       expect(r.workingDirectory, '/src/app');
       expect(r.environment, {'JAVA_HOME': '/opt/jdk'});
       expect(RunnerConfigBuilder.valuesOf(r), flutter);
+    });
+
+    test('a define file typed in Dart Defines reads back as a file', () {
+      final r = RunnerConfigBuilder.build(
+        id: 'r2',
+        projectId: 'p1',
+        moduleId: 'flutter',
+        name: 'Old',
+        values: {'dartDefines': 'A=1 --dart-define-from-file=env/a.env'},
+      );
+      expect(
+        r.arguments,
+        containsAllInOrder([
+          '--dart-define=A=1',
+          '--dart-define-from-file=env/a.env',
+        ]),
+      );
+      final values = RunnerConfigBuilder.valuesOf(r);
+      expect(values['dartDefines'], 'A=1');
+      expect(values['dartDefineFiles'], 'env/a.env');
     });
 
     test('a web runner fills in the port and gives it back as {port}', () {

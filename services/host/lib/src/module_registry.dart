@@ -94,6 +94,11 @@ class ModuleRegistry {
         label: 'Dart Defines (NAME=value …)',
         type: ModuleFieldType.argumentList,
       ),
+      ModuleFieldSchema(
+        key: 'dartDefineFiles',
+        label: 'Dart Define Files (.json or .env)',
+        type: ModuleFieldType.filePath,
+      ),
       _environmentField,
     ],
   );

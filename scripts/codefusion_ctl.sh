@@ -3,6 +3,7 @@
 # while developing from a terminal:
 #
 #   scripts/codefusion_ctl.sh start          # Host, then the app
+#   scripts/codefusion_ctl.sh restart        # stop both, then start Host and app
 #   scripts/codefusion_ctl.sh stop           # app and Host
 #   scripts/codefusion_ctl.sh server-start   # start only the Host
 #   scripts/codefusion_ctl.sh server-stop    # stop only the Host
@@ -119,6 +120,7 @@ status() {
 
 case "${1:-}" in
   start) start_host && start_app ;;
+  restart) stop_app; stop_host && start_host && start_app ;;
   stop) stop_app; stop_host ;;
   server-start) start_host ;;
   server-stop) stop_host ;;

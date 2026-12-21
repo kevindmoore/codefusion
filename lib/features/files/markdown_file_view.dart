@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:codefusion/app/app_fonts.dart';
+import 'package:codefusion/features/files/line_joined_selection.dart';
 import 'package:core/io.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -153,13 +154,20 @@ class MarkdownFileView extends StatelessWidget {
       ),
     );
     final sep = Platform.pathSeparator;
+    // Each block is its own text widget; the wrapper keeps them on separate
+    // lines when copied. It sits inside the scroll view: a scroll view
+    // gathers its children's selections itself, joined with nothing.
     return SelectionArea(
-      child: Markdown(
-        data: text,
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
-        imageDirectory: filePath.substring(0, filePath.lastIndexOf(sep)),
-        onTapLink: (_, href, _) => unawaited(_onTapLink(context, href)),
-        styleSheet: _styleSheet(theme, mono),
+        child: LineJoinedSelection(
+          child: MarkdownBody(
+            data: text,
+            imageDirectory: filePath.substring(0, filePath.lastIndexOf(sep)),
+            onTapLink: (_, href, _) => unawaited(_onTapLink(context, href)),
+            styleSheet: _styleSheet(theme, mono),
+          ),
+        ),
       ),
     );
   }

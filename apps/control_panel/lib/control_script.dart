@@ -18,6 +18,7 @@ enum ControlAction {
   appStop('app-stop', 'Stopping the app…'),
   appRestart('app-restart', 'Restarting the app…'),
   startAll('start', 'Starting server and app…'),
+  restartAll('restart', 'Restarting server and app…'),
   stopAll('stop', 'Stopping app and server…');
 
   const ControlAction(this.command, this.progress);

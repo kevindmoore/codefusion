@@ -4,6 +4,7 @@ import 'package:codefusion/features/files/file_explorer_panel.dart';
 import 'package:codefusion/features/files/markdown_file_view.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -39,6 +40,55 @@ void main() {
     expect(MarkdownFileView.resolveRelativeLink(from, 'https://x.dev'), null);
     expect(MarkdownFileView.resolveRelativeLink(from, '#install'), null);
   });
+
+  testWidgets(
+    'copying the preview keeps headings, paragraphs and list items apart',
+    (tester) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        },
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MarkdownFileView(
+              filePath: '/p/handoff.md',
+              text:
+                  '# Handoff\n\nFirst paragraph.\n\n'
+                  '- item one\n- item two\n\nLast line.',
+              onOpenFile: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('First paragraph.'));
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+
+      expect(copied, isNotNull);
+      final lines = copied!.split('\n').where((l) => l.trim().isNotEmpty);
+      expect(lines, [
+        'Handoff',
+        'First paragraph.',
+        contains('item one'),
+        contains('item two'),
+        'Last line.',
+      ]);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets('a Markdown file shows rendered, with its source a tap away', (
     tester,
@@ -76,14 +126,14 @@ void main() {
     await tester.tap(find.text('README.md'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(Markdown), findsOneWidget);
+    expect(find.byType(MarkdownBody), findsOneWidget);
     expect(find.text('Project Title'), findsOneWidget);
     expect(find.text('alpha'), findsOneWidget);
     expect(find.byType(Table), findsOneWidget);
 
     await tester.tap(find.byTooltip('Show Source'));
     await tester.pumpAndSettle();
-    expect(find.byType(Markdown), findsNothing);
+    expect(find.byType(MarkdownBody), findsNothing);
     expect(
       find.textContaining('# Project Title', findRichText: true),
       findsWidgets,

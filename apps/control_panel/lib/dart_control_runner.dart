@@ -163,6 +163,11 @@ class DartControlRunner {
       'app-stop' => _stopApp(),
       'app-restart' || 'app' => _chain([_stopApp, () => _startApp(env)]),
       'start' => _chain([() => _startHost(env), () => _startApp(env)]),
+      'restart' => _chain([
+        () => _stopAll(env),
+        () => _startHost(env),
+        () => _startApp(env),
+      ]),
       'stop' => _stopAll(env),
       _ => (exitCode: 2, output: 'Unknown command: $command'),
     };

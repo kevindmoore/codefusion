@@ -46,6 +46,10 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
   bool _showMarkdownSource = false;
   final Map<String, List<_FsEntry>> _dirCache = {};
   final Set<String> _loadingDirs = {};
+  final Set<String> _relistAfterLoad = {};
+
+  /// The store's [WorkspaceStore.fileTreeRevision] these listings match.
+  int? _seenTreeRevision;
   bool _isCompact = false;
   LocalHistoryEntry? _backEntry;
   ModalRoute<dynamic>? _route;
@@ -95,8 +99,21 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
     }
   }
 
+  /// Lists every folder shown so far again, after files may have been added
+  /// or removed. The old listing stays on screen until the new one arrives.
+  void _reloadListedDirs() {
+    for (final dir in _dirCache.keys.toList()) {
+      unawaited(_loadDir(dir));
+    }
+  }
+
   Future<void> _loadDir(String dirPath) async {
-    if (_loadingDirs.contains(dirPath)) return;
+    if (_loadingDirs.contains(dirPath)) {
+      // A listing already under way may predate the change: list it again
+      // once it lands.
+      _relistAfterLoad.add(dirPath);
+      return;
+    }
     _loadingDirs.add(dirPath);
     try {
       if (widget.store.client.isConnected) {
@@ -118,6 +135,9 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
       if (mounted) setState(() => _accessError = e.toString());
     } finally {
       _loadingDirs.remove(dirPath);
+      if (_relistAfterLoad.remove(dirPath) && mounted) {
+        unawaited(_loadDir(dirPath));
+      }
     }
   }
 
@@ -178,9 +198,9 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
                   _expandedDirs.remove(e.path);
                 } else {
                   _expandedDirs.add(e.path);
-                  if (!_dirCache.containsKey(e.path)) {
-                    unawaited(_loadDir(e.path));
-                  }
+                  // Listed again even when cached: it may have changed
+                  // while closed.
+                  unawaited(_loadDir(e.path));
                 }
               });
             } else {
@@ -286,6 +306,17 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
               if (mounted && _selectedFilePath == reopen) {
                 unawaited(_openFile(reopen));
               }
+            });
+          }
+        }
+        // Files were added or removed somewhere: list the open folders again.
+        final treeRevision = widget.store.fileTreeRevision.value;
+        if (_seenTreeRevision != treeRevision) {
+          final first = _seenTreeRevision == null;
+          _seenTreeRevision = treeRevision;
+          if (!first) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _reloadListedDirs();
             });
           }
         }
