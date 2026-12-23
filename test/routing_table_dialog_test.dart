@@ -52,7 +52,7 @@ void main() {
     expect(find.text('Auto routing table'), findsOneWidget);
     expect(find.text('Codex · GPT-6.2-Sol'), findsOneWidget);
     // Haiku is now only in mechanical tier 1.
-    expect(find.text('Claude Haiku 5.5'), findsOneWidget);
+    expect(find.text('Claude Haiku'), findsOneWidget);
     expect(find.text('Opus while Fable off'), findsNWidgets(2));
   });
 
@@ -63,7 +63,7 @@ void main() {
     await _open(tester, const {}, onResult: (r) => result = r);
 
     // Mechanical tier 1 defaults to Claude Haiku; move it to Antigravity.
-    await tester.tap(find.text('Claude Haiku 5.5').last);
+    await tester.tap(find.text('Claude Haiku').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Antigravity · Gemini 4 Neon').last);
     await tester.pumpAndSettle();

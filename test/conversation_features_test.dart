@@ -91,7 +91,7 @@ void main() {
         ),
       );
 
-      expect(find.text('Claude Sonnet 5.5'), findsOneWidget);
+      expect(find.text('Claude Sonnet'), findsOneWidget);
       expect(find.text('Medium'), findsOneWidget);
 
       store.handleAgentDelta({

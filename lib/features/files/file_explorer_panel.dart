@@ -1,11 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:codefusion/app/app_fonts.dart';
+import 'package:codefusion/app/app_shortcuts.dart';
 import 'package:codefusion/app/di.dart';
 import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/conversation/code_block_bubble.dart';
 import 'package:codefusion/features/conversation/file_reference.dart';
+import 'package:codefusion/features/files/file_edit_session.dart';
 import 'package:codefusion/features/files/markdown_file_view.dart';
 import 'package:codefusion/features/files/source_text_view.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
@@ -72,9 +75,18 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
     final entry = LocalHistoryEntry(
       onRemove: () {
         _backEntry = null;
-        if (mounted && !_disposing && _selectedFilePath != null) {
-          setState(() => _selectedFilePath = null);
+        if (!mounted || _disposing || _selectedFilePath == null) return;
+        if (_view.edit != null) {
+          // Back with the editor open: keep the file on screen and leave
+          // editing first, which asks when there are unsaved edits.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            _pushFileBackEntry();
+            unawaited(_closeSelectedFile());
+          });
+          return;
         }
+        setState(() => _selectedFilePath = null);
       },
     );
     _backEntry = entry;
@@ -91,7 +103,10 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
     _route = null;
   }
 
-  void _closeSelectedFile() {
+  /// Back to the file list, leaving editing first (it asks about unsaved
+  /// edits, and the file stays open if the user keeps editing).
+  Future<void> _closeSelectedFile() async {
+    if (!await _finishEditing() || !mounted) return;
     if (_backEntry != null) {
       unawaited(Navigator.of(context).maybePop());
     } else {
@@ -246,7 +261,73 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
     return rows;
   }
 
+  /// The file being edited, when it is the one on screen.
+  FileEditSession? get _edit {
+    final edit = _view.edit;
+    return edit != null && edit.path == _selectedFilePath ? edit : null;
+  }
+
+  /// [path] relative to the project. Either separator counts: a Windows
+  /// Host sends `\` paths to an app on a Mac or phone.
+  String _displayPath(String path) {
+    final root = widget.store.selectedProject.value?.rootPath;
+    if (root == null || root.isEmpty) return path;
+    final base = root.endsWith('/') || root.endsWith(r'\')
+        ? root.substring(0, root.length - 1)
+        : root;
+    if (path.length > base.length &&
+        path.startsWith(base) &&
+        (path[base.length] == '/' || path[base.length] == r'\')) {
+      return path.substring(base.length + 1);
+    }
+    return path;
+  }
+
+  Future<void> _startEditing() async {
+    final path = _selectedFilePath;
+    if (path == null) return;
+    final session = FileEditSession(
+      client: widget.store.client,
+      path: path,
+      displayPath: _displayPath(path),
+    );
+    setState(() => _view.edit = session);
+    await session.load();
+  }
+
+  Future<void> _saveEdits() async {
+    final session = _edit;
+    if (session == null) return;
+    if (await saveFileEdits(context, session) && mounted) {
+      setState(
+        () => _lines = const LineSplitter().convert(session.controller.text),
+      );
+      // The change list and its diff now include the edit.
+      unawaited(widget.store.refreshChangedFiles());
+    }
+  }
+
+  /// Leaves editing, asking first when there are unsaved edits. False when
+  /// the user chose to keep editing.
+  Future<bool> _finishEditing() async {
+    final session = _view.edit;
+    if (session == null) return true;
+    if (session.dirty &&
+        !await confirmDiscardEdits(context, session.displayPath)) {
+      return false;
+    }
+    if (!mounted) return false;
+    setState(() => _view.edit = null);
+    // After the frame: the editor still listens to it until then.
+    WidgetsBinding.instance.addPostFrameCallback((_) => session.dispose());
+    return true;
+  }
+
   Future<void> _openFile(String path) async {
+    // Another file: the one being edited is left first.
+    if (_view.edit != null && _view.edit!.path != path) {
+      if (!await _finishEditing()) return;
+    }
     try {
       final List<String> lines;
       if (widget.store.client.isConnected) {
@@ -381,85 +462,12 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
             final isMarkdown =
                 _selectedFilePath != null &&
                 MarkdownFileView.isMarkdownPath(_selectedFilePath!);
+            final edit = _edit;
             final viewerPane = _selectedFilePath == null
                 ? const Center(child: Text('Select a file to view source.'))
-                : Column(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        color: Theme.of(context)
-                            .colorScheme
-                            .surfaceContainerLow,
-                        child: Row(
-                          children: [
-                            if (compact)
-                              IconButton(
-                                tooltip: 'Back to files',
-                                icon: const Icon(Icons.arrow_back, size: 18),
-                                visualDensity: VisualDensity.compact,
-                                onPressed: _closeSelectedFile,
-                              ),
-                            Expanded(
-                              child: SelectableText(
-                                _selectedFilePath!,
-                                style: const TextStyle(
-                                  fontFamily: 'monospace',
-                                  fontFamilyFallback: monoFallback,
-                                  fontSize: 12,
-                                ),
-                                maxLines: 1,
-                              ),
-                            ),
-                            if (isMarkdown)
-                              IconButton(
-                                tooltip: _showMarkdownSource
-                                    ? 'Show Preview'
-                                    : 'Show Source',
-                                icon: Icon(
-                                  _showMarkdownSource
-                                      ? Icons.article_outlined
-                                      : Icons.code,
-                                  size: 16,
-                                ),
-                                onPressed: () => setState(
-                                  () => _showMarkdownSource =
-                                      !_showMarkdownSource,
-                                ),
-                              ),
-                            CopyIconButton(
-                              text: _selectedFilePath!,
-                              tooltip: FileReference.copyTooltip,
-                            ),
-                            if (!PlatformInfo.isMobile)
-                              IconButton(
-                                tooltip:
-                                    'Open in ${widget.store.externalEditorName}',
-                                icon: const Icon(Icons.open_in_new, size: 16),
-                                onPressed: () => widget.store
-                                    .openInExternalEditor(_selectedFilePath!),
-                              ),
-                          ],
-                        ),
-                      ),
-                      if (isMarkdown && !_showMarkdownSource)
-                        Expanded(
-                          child: MarkdownFileView(
-                            filePath: _selectedFilePath!,
-                            text: _lines.join('\n'),
-                            onOpenFile: (path) => unawaited(_openFile(path)),
-                          ),
-                        )
-                      else
-                        Expanded(
-                          child: SourceTextView(
-                            filePath: _selectedFilePath!,
-                            lines: _lines,
-                          ),
-                        ),
-                    ],
+                : ListenableBuilder(
+                    listenable: edit ?? const _NoChanges(),
+                    builder: (context, _) => _viewer(compact, isMarkdown, edit),
                   );
 
             if (compact) {
@@ -477,4 +485,144 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
       },
     );
   }
+
+  /// The open file's header and contents: rendered Markdown, the source, or
+  /// the editor.
+  Widget _viewer(bool compact, bool isMarkdown, FileEditSession? edit) {
+    final scheme = Theme.of(context).colorScheme;
+    final editing = edit != null;
+    final dirty = edit?.dirty ?? false;
+    final saving = edit?.saving ?? false;
+    final Widget body;
+    if (edit == null) {
+      body = isMarkdown && !_showMarkdownSource
+          ? MarkdownFileView(
+              filePath: _selectedFilePath!,
+              text: _lines.join('\n'),
+              onOpenFile: (path) => unawaited(_openFile(path)),
+            )
+          : SourceTextView(filePath: _selectedFilePath!, lines: _lines);
+    } else if (edit.error != null) {
+      body = Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(edit.error!, textAlign: TextAlign.center),
+        ),
+      );
+    } else if (edit.file == null) {
+      body = const Center(child: CircularProgressIndicator());
+    } else {
+      body = FileEditorField(
+        session: edit,
+        autofocus: true,
+        onSave: () => unawaited(_saveEdits()),
+        onEscape: () => unawaited(_finishEditing()),
+      );
+    }
+    return Column(
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          color: Theme.of(context).colorScheme.surfaceContainerLow,
+          child: Row(
+            children: [
+              if (compact)
+                IconButton(
+                  tooltip: 'Back to files',
+                  icon: const Icon(Icons.arrow_back, size: 18),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => unawaited(_closeSelectedFile()),
+                ),
+              Expanded(
+                child: SelectableText(
+                  _selectedFilePath!,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontFamilyFallback: monoFallback,
+                    fontSize: 12,
+                  ),
+                  maxLines: 1,
+                ),
+              ),
+              if (dirty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Text(
+                    '● Unsaved',
+                    style: TextStyle(fontSize: 11, color: scheme.tertiary),
+                  ),
+                ),
+              if (dirty)
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: Tooltip(
+                    message: 'Save (${AppShortcuts.hint('S')})',
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: saving ? null : () => unawaited(_saveEdits()),
+                      icon: saving
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.save_outlined, size: 16),
+                      label: const Text('Save'),
+                    ),
+                  ),
+                ),
+              if (editing)
+                IconButton(
+                  tooltip: 'Stop Editing',
+                  icon: const Icon(Icons.edit_off_outlined, size: 16),
+                  onPressed: () => unawaited(_finishEditing()),
+                )
+              else if (widget.store.client.isConnected)
+                IconButton(
+                  tooltip: 'Edit',
+                  icon: const Icon(Icons.edit_outlined, size: 16),
+                  onPressed: () => unawaited(_startEditing()),
+                ),
+              if (isMarkdown && !editing)
+                IconButton(
+                  tooltip: _showMarkdownSource ? 'Show Preview' : 'Show Source',
+                  icon: Icon(
+                    _showMarkdownSource ? Icons.article_outlined : Icons.code,
+                    size: 16,
+                  ),
+                  onPressed: () => setState(
+                    () => _showMarkdownSource = !_showMarkdownSource,
+                  ),
+                ),
+              CopyIconButton(
+                text: _selectedFilePath!,
+                tooltip: FileReference.copyTooltip,
+              ),
+              if (!PlatformInfo.isMobile)
+                IconButton(
+                  tooltip: 'Open in ${widget.store.externalEditorName}',
+                  icon: const Icon(Icons.open_in_new, size: 16),
+                  onPressed: () =>
+                      widget.store.openInExternalEditor(_selectedFilePath!),
+                ),
+            ],
+          ),
+        ),
+        Expanded(child: body),
+      ],
+    );
+  }
+}
+
+/// Stands in for a [FileEditSession] when no file is being edited.
+class _NoChanges implements Listenable {
+  const _NoChanges();
+
+  @override
+  void addListener(VoidCallback listener) {}
+
+  @override
+  void removeListener(VoidCallback listener) {}
 }

@@ -10,7 +10,7 @@ import 'package:signals/signals_flutter.dart';
 
 /// A strip under the chat header showing the model and how much is used.
 ///
-/// Closed, it is one readable line: "Claude · Claude Sonnet 5.5 ·
+/// Closed, it is one readable line: "Claude · Claude Sonnet 5.6 ·
 /// context 12% · 5h 33% · week 14%". Tap it to open it in place: this chat's
 /// context with a bar, then every provider's account limits, read from the
 /// Host when it opens. Whether it is open is remembered.
@@ -104,7 +104,9 @@ class _ConversationUsagePanelState extends State<ConversationUsagePanel> {
   String _model(UsageSnapshot? usage) {
     final conv = widget.conversation;
     final id = conv.model;
-    for (final m in conv.provider.fallbackModels) {
+    for (final m
+        in widget.store.modelsByProvider.value[conv.provider] ??
+            conv.provider.fallbackModels) {
       if (m.id == id) return m.label;
     }
     return id ?? usage?.model ?? 'default model';

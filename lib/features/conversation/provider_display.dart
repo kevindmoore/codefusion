@@ -23,13 +23,51 @@ extension ProviderKindDisplay on ProviderKind {
     ProviderKind.lmStudio => 'LM Studio',
   };
 
+  /// The models to offer: [discovered] by the Host, else the fallback list.
+  /// [saved] stays in the list even when neither has it, such as a version
+  /// that was dropped, or one not discovered yet.
+  List<ModelOption> modelsToOffer(
+    List<ModelOption>? discovered, {
+    String? saved,
+  }) {
+    final models = discovered ?? fallbackModels;
+    if (saved == null || saved.isEmpty || models.any((m) => m.id == saved)) {
+      return models;
+    }
+    return [...models, (id: saved, label: saved, levels: const [])];
+  }
+
+  /// Splits [models] into the ones shown first and the earlier versions,
+  /// shown apart. Claude's current models go by alias (`opus`), its earlier
+  /// ones by full id (`claude-opus-5-5`); other providers aren't split.
+  ({List<ModelOption> current, List<ModelOption> earlier}) splitEarlier(
+    List<ModelOption> models,
+  ) {
+    bool isEarlier(ModelOption m) =>
+        this == ProviderKind.claudeCode && m.id.startsWith('claude-');
+    final current = [
+      for (final m in models)
+        if (!isEarlier(m)) m,
+    ];
+    if (current.isEmpty) return (current: models, earlier: const []);
+    return (
+      current: current,
+      earlier: [
+        for (final m in models)
+          if (isEarlier(m)) m,
+      ],
+    );
+  }
+
   List<ModelOption> get fallbackModels => switch (this) {
+    // Shown only until the Host sends Claude Code's own list, which names
+    // the version each alias runs; so no versions here to go out of date.
     ProviderKind.claudeCode => const [
       // First is the default for new chats.
-      (id: 'opus', label: 'Claude Opus 5.5', levels: _defaultLevels),
-      (id: 'sonnet', label: 'Claude Sonnet 5.5', levels: _defaultLevels),
-      (id: 'fable', label: 'Claude Fable 5.2', levels: _defaultLevels),
-      (id: 'haiku', label: 'Claude Haiku 5.5', levels: _defaultLevels),
+      (id: 'opus', label: 'Claude Opus', levels: _defaultLevels),
+      (id: 'sonnet', label: 'Claude Sonnet', levels: _defaultLevels),
+      (id: 'fable', label: 'Claude Fable', levels: _defaultLevels),
+      (id: 'haiku', label: 'Claude Haiku', levels: _defaultLevels),
     ],
     ProviderKind.codex => const [
       (id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', levels: _defaultLevels),

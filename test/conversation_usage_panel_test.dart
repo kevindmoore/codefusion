@@ -91,7 +91,7 @@ void main() {
 
   testWidgets('closed, one line names the provider and model', (tester) async {
     final (_, host) = await _pump(tester, model: 'opus');
-    expect(_summary(tester), 'Claude · Claude Opus 5.5');
+    expect(_summary(tester), 'Claude · Claude Opus');
     expect(find.byKey(const ValueKey('usage-panel-details')), findsNothing);
     // Nothing is read from the Host until it is opened.
     expect(host.calls, 0);

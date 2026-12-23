@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:codefusion/features/home/state/workspace_message_queue.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/settings/external_editor.dart';
 import 'package:core/core.dart';
@@ -225,6 +226,8 @@ extension WorkspaceGitActions on WorkspaceStore {
     required String filePath,
     required int lineNumber,
     required String text,
+    bool deleted = false,
+    String lineText = '',
   }) {
     final existing =
         reviewCommentsByFile.value[filePath] ?? const <ReviewComment>[];
@@ -238,9 +241,61 @@ extension WorkspaceGitActions on WorkspaceStore {
           lineNumber: lineNumber,
           text: text,
           createdAt: DateTime.now().toUtc(),
+          deleted: deleted,
+          lineText: lineText,
         ),
       ],
     };
+  }
+
+  void updateReviewComment(ReviewComment comment, String text) =>
+      _replaceReviewComments(comment.filePath, [
+        for (final c
+            in reviewCommentsByFile.value[comment.filePath] ??
+                const <ReviewComment>[])
+          c.id == comment.id ? c.copyWith(text: text) : c,
+      ]);
+
+  void removeReviewComment(ReviewComment comment) =>
+      _replaceReviewComments(comment.filePath, [
+        for (final c
+            in reviewCommentsByFile.value[comment.filePath] ??
+                const <ReviewComment>[])
+          if (c.id != comment.id) c,
+      ]);
+
+  void _replaceReviewComments(String filePath, List<ReviewComment> comments) {
+    final next = {...reviewCommentsByFile.value};
+    if (comments.isEmpty) {
+      next.remove(filePath);
+    } else {
+      next[filePath] = comments;
+    }
+    reviewCommentsByFile.value = next;
+  }
+
+  /// The comments on [paths], in that file order, then by line.
+  List<ReviewComment> reviewCommentsFor(Iterable<String> paths) => [
+    for (final p in paths)
+      ...[...?reviewCommentsByFile.value[p]]
+        ..sort((a, b) => a.lineNumber.compareTo(b.lineNumber)),
+  ];
+
+  /// Sends the comments on [paths] to the selected conversation as one
+  /// message and clears them. Returns how many were sent; 0 when there's no
+  /// conversation or nothing to send.
+  Future<int> sendReviewComments(Iterable<String> paths) async {
+    final cid = selectedConversationId.value;
+    final comments = reviewCommentsFor(paths);
+    if (cid == null || comments.isEmpty) return 0;
+    final sent = {for (final c in comments) c.filePath};
+    reviewCommentsByFile.value = {
+      for (final e in reviewCommentsByFile.value.entries)
+        if (!sent.contains(e.key)) e.key: e.value,
+    };
+    // Waits for a running turn; never stops it.
+    await queueMessage(cid, ReviewComment.message(comments));
+    return comments.length;
   }
 
   /// The name of the editor files open in for the selected project, such as

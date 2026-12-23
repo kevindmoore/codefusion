@@ -83,6 +83,21 @@ class $ProjectsTable extends Projects with TableInfo<$ProjectsTable, Project> {
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _isLaterMeta = const VerificationMeta(
+    'isLater',
+  );
+  @override
+  late final GeneratedColumn<bool> isLater = GeneratedColumn<bool>(
+    'is_later',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_later" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   static const VerificationMeta _preferredProviderMeta = const VerificationMeta(
     'preferredProvider',
   );
@@ -147,6 +162,7 @@ class $ProjectsTable extends Projects with TableInfo<$ProjectsTable, Project> {
     isFavorite,
     isCollapsed,
     isArchived,
+    isLater,
     preferredProvider,
     preferredModel,
     preferredExternalEditor,
@@ -205,6 +221,12 @@ class $ProjectsTable extends Projects with TableInfo<$ProjectsTable, Project> {
       context.handle(
         _isArchivedMeta,
         isArchived.isAcceptableOrUnknown(data['is_archived']!, _isArchivedMeta),
+      );
+    }
+    if (data.containsKey('is_later')) {
+      context.handle(
+        _isLaterMeta,
+        isLater.isAcceptableOrUnknown(data['is_later']!, _isLaterMeta),
       );
     }
     if (data.containsKey('preferred_provider')) {
@@ -283,6 +305,10 @@ class $ProjectsTable extends Projects with TableInfo<$ProjectsTable, Project> {
         DriftSqlType.bool,
         data['${effectivePrefix}is_archived'],
       )!,
+      isLater: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_later'],
+      )!,
       preferredProvider: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}preferred_provider'],
@@ -319,6 +345,7 @@ class Project extends DataClass implements Insertable<Project> {
   final bool isFavorite;
   final bool isCollapsed;
   final bool isArchived;
+  final bool isLater;
   final String? preferredProvider;
   final String? preferredModel;
   final String? preferredExternalEditor;
@@ -331,6 +358,7 @@ class Project extends DataClass implements Insertable<Project> {
     required this.isFavorite,
     required this.isCollapsed,
     required this.isArchived,
+    required this.isLater,
     this.preferredProvider,
     this.preferredModel,
     this.preferredExternalEditor,
@@ -346,6 +374,7 @@ class Project extends DataClass implements Insertable<Project> {
     map['is_favorite'] = Variable<bool>(isFavorite);
     map['is_collapsed'] = Variable<bool>(isCollapsed);
     map['is_archived'] = Variable<bool>(isArchived);
+    map['is_later'] = Variable<bool>(isLater);
     if (!nullToAbsent || preferredProvider != null) {
       map['preferred_provider'] = Variable<String>(preferredProvider);
     }
@@ -370,6 +399,7 @@ class Project extends DataClass implements Insertable<Project> {
       isFavorite: Value(isFavorite),
       isCollapsed: Value(isCollapsed),
       isArchived: Value(isArchived),
+      isLater: Value(isLater),
       preferredProvider: preferredProvider == null && nullToAbsent
           ? const Value.absent()
           : Value(preferredProvider),
@@ -396,6 +426,7 @@ class Project extends DataClass implements Insertable<Project> {
       isFavorite: serializer.fromJson<bool>(json['isFavorite']),
       isCollapsed: serializer.fromJson<bool>(json['isCollapsed']),
       isArchived: serializer.fromJson<bool>(json['isArchived']),
+      isLater: serializer.fromJson<bool>(json['isLater']),
       preferredProvider: serializer.fromJson<String?>(
         json['preferredProvider'],
       ),
@@ -417,6 +448,7 @@ class Project extends DataClass implements Insertable<Project> {
       'isFavorite': serializer.toJson<bool>(isFavorite),
       'isCollapsed': serializer.toJson<bool>(isCollapsed),
       'isArchived': serializer.toJson<bool>(isArchived),
+      'isLater': serializer.toJson<bool>(isLater),
       'preferredProvider': serializer.toJson<String?>(preferredProvider),
       'preferredModel': serializer.toJson<String?>(preferredModel),
       'preferredExternalEditor': serializer.toJson<String?>(
@@ -434,6 +466,7 @@ class Project extends DataClass implements Insertable<Project> {
     bool? isFavorite,
     bool? isCollapsed,
     bool? isArchived,
+    bool? isLater,
     Value<String?> preferredProvider = const Value.absent(),
     Value<String?> preferredModel = const Value.absent(),
     Value<String?> preferredExternalEditor = const Value.absent(),
@@ -446,6 +479,7 @@ class Project extends DataClass implements Insertable<Project> {
     isFavorite: isFavorite ?? this.isFavorite,
     isCollapsed: isCollapsed ?? this.isCollapsed,
     isArchived: isArchived ?? this.isArchived,
+    isLater: isLater ?? this.isLater,
     preferredProvider: preferredProvider.present
         ? preferredProvider.value
         : this.preferredProvider,
@@ -472,6 +506,7 @@ class Project extends DataClass implements Insertable<Project> {
       isArchived: data.isArchived.present
           ? data.isArchived.value
           : this.isArchived,
+      isLater: data.isLater.present ? data.isLater.value : this.isLater,
       preferredProvider: data.preferredProvider.present
           ? data.preferredProvider.value
           : this.preferredProvider,
@@ -495,6 +530,7 @@ class Project extends DataClass implements Insertable<Project> {
           ..write('isFavorite: $isFavorite, ')
           ..write('isCollapsed: $isCollapsed, ')
           ..write('isArchived: $isArchived, ')
+          ..write('isLater: $isLater, ')
           ..write('preferredProvider: $preferredProvider, ')
           ..write('preferredModel: $preferredModel, ')
           ..write('preferredExternalEditor: $preferredExternalEditor, ')
@@ -512,6 +548,7 @@ class Project extends DataClass implements Insertable<Project> {
     isFavorite,
     isCollapsed,
     isArchived,
+    isLater,
     preferredProvider,
     preferredModel,
     preferredExternalEditor,
@@ -528,6 +565,7 @@ class Project extends DataClass implements Insertable<Project> {
           other.isFavorite == this.isFavorite &&
           other.isCollapsed == this.isCollapsed &&
           other.isArchived == this.isArchived &&
+          other.isLater == this.isLater &&
           other.preferredProvider == this.preferredProvider &&
           other.preferredModel == this.preferredModel &&
           other.preferredExternalEditor == this.preferredExternalEditor &&
@@ -542,6 +580,7 @@ class ProjectsCompanion extends UpdateCompanion<Project> {
   final Value<bool> isFavorite;
   final Value<bool> isCollapsed;
   final Value<bool> isArchived;
+  final Value<bool> isLater;
   final Value<String?> preferredProvider;
   final Value<String?> preferredModel;
   final Value<String?> preferredExternalEditor;
@@ -555,6 +594,7 @@ class ProjectsCompanion extends UpdateCompanion<Project> {
     this.isFavorite = const Value.absent(),
     this.isCollapsed = const Value.absent(),
     this.isArchived = const Value.absent(),
+    this.isLater = const Value.absent(),
     this.preferredProvider = const Value.absent(),
     this.preferredModel = const Value.absent(),
     this.preferredExternalEditor = const Value.absent(),
@@ -569,6 +609,7 @@ class ProjectsCompanion extends UpdateCompanion<Project> {
     this.isFavorite = const Value.absent(),
     this.isCollapsed = const Value.absent(),
     this.isArchived = const Value.absent(),
+    this.isLater = const Value.absent(),
     this.preferredProvider = const Value.absent(),
     this.preferredModel = const Value.absent(),
     this.preferredExternalEditor = const Value.absent(),
@@ -587,6 +628,7 @@ class ProjectsCompanion extends UpdateCompanion<Project> {
     Expression<bool>? isFavorite,
     Expression<bool>? isCollapsed,
     Expression<bool>? isArchived,
+    Expression<bool>? isLater,
     Expression<String>? preferredProvider,
     Expression<String>? preferredModel,
     Expression<String>? preferredExternalEditor,
@@ -601,6 +643,7 @@ class ProjectsCompanion extends UpdateCompanion<Project> {
       if (isFavorite != null) 'is_favorite': isFavorite,
       if (isCollapsed != null) 'is_collapsed': isCollapsed,
       if (isArchived != null) 'is_archived': isArchived,
+      if (isLater != null) 'is_later': isLater,
       if (preferredProvider != null) 'preferred_provider': preferredProvider,
       if (preferredModel != null) 'preferred_model': preferredModel,
       if (preferredExternalEditor != null)
@@ -618,6 +661,7 @@ class ProjectsCompanion extends UpdateCompanion<Project> {
     Value<bool>? isFavorite,
     Value<bool>? isCollapsed,
     Value<bool>? isArchived,
+    Value<bool>? isLater,
     Value<String?>? preferredProvider,
     Value<String?>? preferredModel,
     Value<String?>? preferredExternalEditor,
@@ -632,6 +676,7 @@ class ProjectsCompanion extends UpdateCompanion<Project> {
       isFavorite: isFavorite ?? this.isFavorite,
       isCollapsed: isCollapsed ?? this.isCollapsed,
       isArchived: isArchived ?? this.isArchived,
+      isLater: isLater ?? this.isLater,
       preferredProvider: preferredProvider ?? this.preferredProvider,
       preferredModel: preferredModel ?? this.preferredModel,
       preferredExternalEditor:
@@ -662,6 +707,9 @@ class ProjectsCompanion extends UpdateCompanion<Project> {
     }
     if (isArchived.present) {
       map['is_archived'] = Variable<bool>(isArchived.value);
+    }
+    if (isLater.present) {
+      map['is_later'] = Variable<bool>(isLater.value);
     }
     if (preferredProvider.present) {
       map['preferred_provider'] = Variable<String>(preferredProvider.value);
@@ -695,6 +743,7 @@ class ProjectsCompanion extends UpdateCompanion<Project> {
           ..write('isFavorite: $isFavorite, ')
           ..write('isCollapsed: $isCollapsed, ')
           ..write('isArchived: $isArchived, ')
+          ..write('isLater: $isLater, ')
           ..write('preferredProvider: $preferredProvider, ')
           ..write('preferredModel: $preferredModel, ')
           ..write('preferredExternalEditor: $preferredExternalEditor, ')
@@ -3881,6 +3930,7 @@ typedef $$ProjectsTableCreateCompanionBuilder = ProjectsCompanion Function({
   Value<bool> isFavorite,
   Value<bool> isCollapsed,
   Value<bool> isArchived,
+  Value<bool> isLater,
   Value<String?> preferredProvider,
   Value<String?> preferredModel,
   Value<String?> preferredExternalEditor,
@@ -3895,6 +3945,7 @@ typedef $$ProjectsTableUpdateCompanionBuilder = ProjectsCompanion Function({
   Value<bool> isFavorite,
   Value<bool> isCollapsed,
   Value<bool> isArchived,
+  Value<bool> isLater,
   Value<String?> preferredProvider,
   Value<String?> preferredModel,
   Value<String?> preferredExternalEditor,
@@ -3982,6 +4033,11 @@ class $$ProjectsTableFilterComposer
 
   ColumnFilters<bool> get isArchived => $composableBuilder(
     column: $table.isArchived,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isLater => $composableBuilder(
+    column: $table.isLater,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -4100,6 +4156,11 @@ class $$ProjectsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get isLater => $composableBuilder(
+    column: $table.isLater,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get preferredProvider => $composableBuilder(
     column: $table.preferredProvider,
     builder: (column) => ColumnOrderings(column),
@@ -4158,6 +4219,9 @@ class $$ProjectsTableAnnotationComposer
     column: $table.isArchived,
     builder: (column) => column,
   );
+
+  GeneratedColumn<bool> get isLater =>
+      $composableBuilder(column: $table.isLater, builder: (column) => column);
 
   GeneratedColumn<String> get preferredProvider => $composableBuilder(
     column: $table.preferredProvider,
@@ -4268,6 +4332,7 @@ class $$ProjectsTableTableManager
                 Value<bool> isFavorite = const Value.absent(),
                 Value<bool> isCollapsed = const Value.absent(),
                 Value<bool> isArchived = const Value.absent(),
+                Value<bool> isLater = const Value.absent(),
                 Value<String?> preferredProvider = const Value.absent(),
                 Value<String?> preferredModel = const Value.absent(),
                 Value<String?> preferredExternalEditor = const Value.absent(),
@@ -4281,6 +4346,7 @@ class $$ProjectsTableTableManager
                 isFavorite: isFavorite,
                 isCollapsed: isCollapsed,
                 isArchived: isArchived,
+                isLater: isLater,
                 preferredProvider: preferredProvider,
                 preferredModel: preferredModel,
                 preferredExternalEditor: preferredExternalEditor,
@@ -4296,6 +4362,7 @@ class $$ProjectsTableTableManager
                 Value<bool> isFavorite = const Value.absent(),
                 Value<bool> isCollapsed = const Value.absent(),
                 Value<bool> isArchived = const Value.absent(),
+                Value<bool> isLater = const Value.absent(),
                 Value<String?> preferredProvider = const Value.absent(),
                 Value<String?> preferredModel = const Value.absent(),
                 Value<String?> preferredExternalEditor = const Value.absent(),
@@ -4309,6 +4376,7 @@ class $$ProjectsTableTableManager
                 isFavorite: isFavorite,
                 isCollapsed: isCollapsed,
                 isArchived: isArchived,
+                isLater: isLater,
                 preferredProvider: preferredProvider,
                 preferredModel: preferredModel,
                 preferredExternalEditor: preferredExternalEditor,

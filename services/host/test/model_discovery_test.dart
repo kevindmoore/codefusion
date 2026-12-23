@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:codefusion_host/src/model_discovery_service.dart';
+import 'package:core/core.dart';
 import 'package:test/test.dart';
 
 import 'support/fake_tool.dart';
@@ -28,6 +29,32 @@ void main() {
         ? (res.stdout as String).contains(' $pid ')
         : res.exitCode == 0;
   }
+
+  group('Claude models', () {
+    test('come from Claude Code, so a new version needs no app '
+        'update', () async {
+      final models = await ModelDiscoveryService(
+        claudeModels: () async => [
+          (id: 'opus', label: 'Claude Opus 5.6', levels: ['high']),
+        ],
+      ).discoverModels(ProviderKind.claudeCode);
+      expect(models.single.label, 'Claude Opus 5.6');
+    });
+
+    test('fall back to unversioned names when Claude Code gives none or '
+        'fails', () async {
+      for (final ask in <Future<List<DiscoveredModel>> Function()>[
+        () async => [],
+        () async => throw const ProcessException('claude', []),
+      ]) {
+        final models = await ModelDiscoveryService(claudeModels: ask)
+            .discoverModels(ProviderKind.claudeCode);
+        expect(models, ModelDiscoveryService.claudeFallback);
+        expect(models.first.id, 'opus');
+        expect(models.map((m) => m.label), everyElement(isNot(contains('.'))));
+      }
+    });
+  });
 
   test('opencode models never sees paid API keys', () async {
     final envFile = '${dir.path}/env.txt';

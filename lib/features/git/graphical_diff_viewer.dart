@@ -1,12 +1,11 @@
 import 'package:codefusion/app/app_fonts.dart';
-import 'package:codefusion/app/app_theme.dart';
 import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/conversation/code_block_bubble.dart';
 import 'package:codefusion/features/conversation/file_reference.dart';
 import 'package:codefusion/features/git/diff_file_strip.dart';
+import 'package:codefusion/features/git/diff_line_row.dart';
 import 'package:codefusion/features/git/image_diff_view.dart';
-import 'package:codefusion/features/git/syntax_highlighter.dart';
-import 'package:codefusion/features/home/state/workspace_message_queue.dart';
+import 'package:codefusion/features/git/review_comment_dialog.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,47 +24,75 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
   bool _sideBySide = false;
   final Set<int> _collapsedHunks = {};
 
+  /// Asks for a comment on [line], or a new text for [existing].
   Future<void> _promptComment(
     BuildContext context,
     String filePath,
-    int line,
-  ) async {
-    final controller = TextEditingController();
-    final text = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        scrollable: true,
-        title: Text('Review Comment ($filePath:$line)'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLines: 3,
-          decoration: const InputDecoration(
-            hintText: 'Enter review comment...',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+    DiffLine line, {
+    ReviewComment? existing,
+  }) async {
+    final deleted = line.kind == DiffLineKind.delete;
+    final number = deleted ? line.oldLineNumber : line.newLineNumber;
+    if (number == null) return;
+    final text = await ReviewCommentDialog.show(
+      context,
+      title:
+          '${existing == null ? 'Comment on' : 'Edit Comment on'} '
+          '${filePath.split('/').last} L$number'
+          '${deleted ? ' (deleted)' : ''}',
+      line: line,
+      initialText: existing?.text ?? '',
     );
-    controller.dispose();
-    if (text != null && text.isNotEmpty) {
+    if (text == null || text.isEmpty) return;
+    if (existing != null) {
+      widget.store.updateReviewComment(existing, text);
+    } else {
       widget.store.addReviewComment(
         filePath: filePath,
-        lineNumber: line,
+        lineNumber: number,
         text: text,
+        deleted: deleted,
+        lineText: line.content,
       );
     }
   }
+
+  Future<void> _sendComments(BuildContext context, List<String> paths) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (widget.store.selectedConversationId.value == null) {
+      messenger?.showSnackBar(
+        const SnackBar(
+          content: Text('Open a conversation to send comments to.'),
+          duration: Duration(seconds: 3),
+        ),
+      );
+      return;
+    }
+    try {
+      final sent = await widget.store.sendReviewComments(paths);
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Sent $sent comment${sent == 1 ? '' : 's'} to the agent',
+          ),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } catch (e) {
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text('Could not send comments: $e'),
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    }
+  }
+
+  /// The comments that belong on [line].
+  List<ReviewComment> _commentsOn(DiffLine line, List<ReviewComment> all) => [
+    for (final c in all)
+      if (c.isOn(newLine: line.newLineNumber, oldLine: line.oldLineNumber)) c,
+  ];
 
   Future<void> _stageHunk(
     BuildContext context,
@@ -120,6 +147,15 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
           for (final f in widget.store.changedFiles.value)
             if (turnFilter == null || turnFilter.contains(f.path)) f,
         ];
+        // Send covers every listed file, so comments on several files go to
+        // the agent as one message.
+        final commentPaths = [
+          for (final f in changedFiles) f.path,
+          if (!changedFiles.any((f) => f.path == filePath)) filePath,
+        ];
+        final commentCount = widget.store
+            .reviewCommentsFor(commentPaths)
+            .length;
         return Column(
           children: [
             if (changedFiles.length > 1)
@@ -173,28 +209,19 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
                             line: hunks.isNotEmpty ? hunks.first.newStart : 1,
                           ),
                         ),
-                      if (comments.isNotEmpty)
-                        FilledButton.tonalIcon(
-                          onPressed: () {
-                            final cid =
-                                widget.store.selectedConversationId.value;
-                            if (cid == null) return;
-                            final summary = comments
-                                .map(
-                                  (c) =>
-                                      '- $filePath:${c.lineNumber}: ${c.text}',
-                                )
-                                .join('\n');
-                            // Waits for a running turn; never stops it.
-                            widget.store.queueMessage(
-                              cid,
-                              'Please address these review comments:\n$summary',
-                            );
-                          },
-                          icon: const Icon(Icons.send, size: 14),
-                          label: Text(
-                            'Send (${comments.length})',
-                            style: const TextStyle(fontSize: 11),
+                      if (commentCount > 0)
+                        Tooltip(
+                          message:
+                              'Send every comment on these files to the agent '
+                              'as one message',
+                          child: FilledButton.tonalIcon(
+                            onPressed: () =>
+                                _sendComments(context, commentPaths),
+                            icon: const Icon(Icons.send, size: 14),
+                            label: Text(
+                              'Send Comments ($commentCount)',
+                              style: const TextStyle(fontSize: 11),
+                            ),
                           ),
                         ),
                       FilterChip(
@@ -314,23 +341,19 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
                           ),
                         ),
                         if (!isCollapsed)
-                          if (_sideBySide)
-                            ...hunk.lines.map(
-                              (l) => _buildSideBySideRow(
+                          for (final l in hunk.lines)
+                            DiffLineRow(
+                              filePath: filePath,
+                              line: l,
+                              comments: _commentsOn(l, comments),
+                              sideBySide: _sideBySide,
+                              onComment: ({existing}) => _promptComment(
                                 context,
                                 filePath,
                                 l,
-                                comments,
+                                existing: existing,
                               ),
-                            )
-                          else
-                            ...hunk.lines.map(
-                              (l) => _buildInlineRow(
-                                context,
-                                filePath,
-                                l,
-                                comments,
-                              ),
+                              onDeleteComment: widget.store.removeReviewComment,
                             ),
                       ],
                     );
@@ -340,176 +363,6 @@ class _GraphicalDiffViewerState extends State<GraphicalDiffViewer> {
           ],
         );
       },
-    );
-  }
-
-  Widget _buildInlineRow(
-    BuildContext context,
-    String filePath,
-    DiffLine line,
-    List<ReviewComment> comments,
-  ) {
-    final bg = switch (line.kind) {
-      DiffLineKind.add => context.cfColors.addedTint,
-      DiffLineKind.delete => context.cfColors.removedTint,
-      DiffLineKind.context => Colors.transparent,
-    };
-    final prefix = switch (line.kind) {
-      DiffLineKind.add => '+',
-      DiffLineKind.delete => '-',
-      DiffLineKind.context => ' ',
-    };
-    final gutterStyle = TextStyle(
-      fontFamily: 'monospace',
-      fontFamilyFallback: monoFallback,
-      fontSize: 11,
-      color: Theme.of(context).colorScheme.outline,
-    );
-    final targetLine = line.newLineNumber ?? line.oldLineNumber;
-    final lineComments = targetLine == null
-        ? const <ReviewComment>[]
-        : comments.where((c) => c.lineNumber == targetLine).toList();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        InkWell(
-          onTap: targetLine == null
-              ? null
-              : () => _promptComment(context, filePath, targetLine),
-          child: Container(
-            color: bg,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 36,
-                  child: Text(
-                    line.oldLineNumber?.toString() ?? '',
-                    style: gutterStyle,
-                  ),
-                ),
-                SizedBox(
-                  width: 36,
-                  child: Text(
-                    line.newLineNumber?.toString() ?? '',
-                    style: gutterStyle,
-                  ),
-                ),
-                Text(
-                  prefix,
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontFamilyFallback: monoFallback,
-                    fontSize: 12,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: SelectableText.rich(
-                      CodeSyntaxHighlighter.instance.highlightLine(
-                        line.content,
-                        filePath: filePath,
-                        isDark: Theme.of(context).brightness == Brightness.dark,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        for (final c in lineComments)
-          Container(
-            margin: const EdgeInsets.only(
-              left: 72,
-              right: 12,
-              top: 2,
-              bottom: 2,
-            ),
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.secondaryContainer,
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Text(
-              'Comment (L${c.lineNumber}): ${c.text}',
-              style: const TextStyle(fontSize: 11),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildSideBySideRow(
-    BuildContext context,
-    String filePath,
-    DiffLine line,
-    List<ReviewComment> comments,
-  ) {
-    final isDel = line.kind == DiffLineKind.delete;
-    final isAdd = line.kind == DiffLineKind.add;
-    final targetLine = line.newLineNumber ?? line.oldLineNumber;
-    final lineComments = targetLine == null
-        ? const <ReviewComment>[]
-        : comments.where((c) => c.lineNumber == targetLine).toList();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Container(
-                color: isDel
-                    ? context.cfColors.removedTint
-                    : Colors.transparent,
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                child: Text(
-                  isAdd ? '' : '${line.oldLineNumber ?? ''}  ${line.content}',
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontFamilyFallback: monoFallback,
-                    fontSize: 12,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-            const VerticalDivider(width: 1),
-            Expanded(
-              child: Container(
-                color: isAdd ? context.cfColors.addedTint : Colors.transparent,
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                child: Text(
-                  isDel ? '' : '${line.newLineNumber ?? ''}  ${line.content}',
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontFamilyFallback: monoFallback,
-                    fontSize: 12,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-          ],
-        ),
-        for (final c in lineComments)
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.secondaryContainer,
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Text(
-              'Comment (L${c.lineNumber}): ${c.text}',
-              style: const TextStyle(fontSize: 11),
-            ),
-          ),
-      ],
     );
   }
 }

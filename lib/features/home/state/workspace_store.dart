@@ -8,8 +8,10 @@ import 'package:codefusion/features/home/state/conversation_error.dart';
 import 'package:codefusion/features/home/state/files_view_state.dart';
 import 'package:codefusion/features/home/state/git_comparison_mode.dart';
 import 'package:codefusion/features/home/state/host_reconnector.dart';
+import 'package:codefusion/features/home/state/last_project.dart';
 import 'package:codefusion/features/home/state/pending_permission.dart';
 import 'package:codefusion/features/home/state/project_dir_watcher.dart';
+import 'package:codefusion/features/home/state/project_tab.dart';
 import 'package:codefusion/features/home/state/queued_message.dart';
 import 'package:codefusion/features/home/state/review_comment.dart';
 import 'package:codefusion/features/home/state/runner_start_tracker.dart';
@@ -38,6 +40,7 @@ export 'conversation_error.dart';
 export 'files_view_state.dart';
 export 'git_comparison_mode.dart';
 export 'pending_permission.dart';
+export 'project_tab.dart';
 export 'review_comment.dart';
 export 'workspace_agent_events.dart';
 export 'workspace_conversation_actions.dart';
@@ -229,7 +232,12 @@ class WorkspaceStore {
         >
       >({});
 
-  late final filteredProjects = computed<List<Project>>(() {
+  /// Which tab of the Projects panel is showing: projects being worked on,
+  /// or ones set aside for later.
+  final projectTab = signal<ProjectTab>(ProjectTab.active);
+
+  /// Projects matching the search, on both tabs.
+  late final searchedProjects = computed<List<Project>>(() {
     final q = projectSearchQuery.value.trim().toLowerCase();
     final showArchived = showArchivedConversations.value;
     return projects.value.where((p) {
@@ -238,6 +246,15 @@ class WorkspaceStore {
       return p.name.toLowerCase().contains(q) ||
           p.rootPath.toLowerCase().contains(q);
     }).toList();
+  });
+
+  /// The searched projects on the tab showing.
+  late final filteredProjects = computed<List<Project>>(() {
+    final later = projectTab.value == ProjectTab.later;
+    return [
+      for (final p in searchedProjects.value)
+        if (p.isLater == later) p,
+    ];
   });
 
   late final selectedProject = computed<Project?>(() {
@@ -430,11 +447,34 @@ class WorkspaceStore {
     }
   }
 
+  /// The project to open when none is chosen: the top of the Active tab.
+  /// Projects set aside for later or archived are opened only when there
+  /// is nothing else.
+  static Project? firstActiveProject(List<Project> list) {
+    for (final p in list) {
+      if (!p.isLater && !p.isArchived) return p;
+    }
+    for (final p in list) {
+      if (!p.isArchived) return p;
+    }
+    return list.isEmpty ? null : list.first;
+  }
+
   Future<void> refreshProjects() async {
     final list = await client.listProjects();
     projects.value = list;
-    if (selectedProjectId.value == null && list.isNotEmpty) {
-      await selectProject(list.first.id);
+    if (selectedProjectId.value == null) {
+      // The project worked on last, else the top of the Active tab.
+      final open = LastProject.pick(
+        list,
+        await LastProject.load(),
+        firstActiveProject,
+      );
+      if (open != null && selectedProjectId.value == null) {
+        // Show it in the projects list too.
+        projectTab.value = open.isLater ? ProjectTab.later : ProjectTab.active;
+        await selectProject(open.id);
+      }
     }
     await loadExpandedConversations();
   }
@@ -497,7 +537,7 @@ class WorkspaceStore {
   void removeProjectLocal(String projectId) {
     projects.value = projects.value.where((p) => p.id != projectId).toList();
     if (selectedProjectId.value == projectId) {
-      final nextId = projects.value.isNotEmpty ? projects.value.first.id : null;
+      final nextId = firstActiveProject(projects.value)?.id;
       selectedProjectId.value = nextId;
       if (nextId != null && client.isConnected) {
         unawaited(_loadProjectPanels(nextId));
@@ -510,6 +550,7 @@ class WorkspaceStore {
   /// slow repository never holds up the AI conversation.
   Future<void> selectProject(String projectId) async {
     selectedProjectId.value = projectId;
+    unawaited(LastProject.save(projectId));
     _resetChangeView();
     if (client.isConnected) {
       final convs = await client.listConversations(projectId);
@@ -552,6 +593,7 @@ class WorkspaceStore {
       return;
     }
     selectedProjectId.value = projectId;
+    unawaited(LastProject.save(projectId));
     _resetChangeView();
     if (client.isConnected) unawaited(_loadProjectPanels(projectId));
   }

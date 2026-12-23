@@ -97,16 +97,7 @@ class DefaultChatSetting extends StatelessWidget {
                         border: OutlineInputBorder(),
                         isDense: true,
                       ),
-                      items: [
-                        for (final m in models)
-                          DropdownMenuItem(
-                            value: m.id,
-                            child: Text(
-                              m.label,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                      ],
+                      items: _modelItems(context, pick.provider, models),
                       onChanged: (nextModel) {
                         if (nextModel == null || nextModel == activeModel.id) {
                           return;
@@ -161,18 +152,38 @@ class DefaultChatSetting extends StatelessWidget {
     );
   }
 
-  List<ModelOption> _modelsFor(ProviderKind provider, {String? savedModel}) {
-    final discovered =
-        store.modelsByProvider.value[provider] ?? provider.fallbackModels;
-    if (savedModel == null ||
-        savedModel.isEmpty ||
-        discovered.any((m) => m.id == savedModel)) {
-      return discovered;
-    }
-    // Keep a previously saved model selectable even before discovery finishes.
+  List<ModelOption> _modelsFor(ProviderKind provider, {String? savedModel}) =>
+      provider.modelsToOffer(
+        store.modelsByProvider.value[provider],
+        saved: savedModel,
+      );
+
+  /// The current models, then the earlier ones under a heading.
+  List<DropdownMenuItem<String>> _modelItems(
+    BuildContext context,
+    ProviderKind provider,
+    List<ModelOption> models,
+  ) {
+    final (:current, :earlier) = provider.splitEarlier(models);
+    DropdownMenuItem<String> item(ModelOption m) => DropdownMenuItem(
+      value: m.id,
+      child: Text(m.label, overflow: TextOverflow.ellipsis),
+    );
     return [
-      ...discovered,
-      (id: savedModel, label: savedModel, levels: const []),
+      for (final m in current) item(m),
+      if (earlier.isNotEmpty)
+        DropdownMenuItem(
+          value: '',
+          enabled: false,
+          child: Text(
+            'Earlier models',
+            style: TextStyle(
+              fontSize: 12,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      for (final m in earlier) item(m),
     ];
   }
 

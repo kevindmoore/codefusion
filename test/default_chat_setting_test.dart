@@ -180,9 +180,9 @@ void main() {
       expect(find.text('Default model'), findsOneWidget);
       expect(find.text('Effort'), findsOneWidget);
 
-      await tester.tap(find.text('Claude Opus 5.5'));
+      await tester.tap(find.text('Claude Opus'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Claude Sonnet 5.5').last);
+      await tester.tap(find.text('Claude Sonnet').last);
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Medium'));
@@ -240,7 +240,7 @@ void main() {
       await pump(tester, width: 320);
 
       expect(find.text('Claude'), findsOneWidget);
-      expect(find.text('Claude Opus 5.5'), findsOneWidget);
+      expect(find.text('Claude Opus'), findsOneWidget);
       expect(find.text('Medium'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });

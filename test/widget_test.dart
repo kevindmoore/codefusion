@@ -150,7 +150,7 @@ void main() {
 
       // Clean provider display name and concrete model selector are shown
       expect(find.text('Claude'), findsWidgets);
-      expect(find.text('Claude Opus 5.5'), findsOneWidget);
+      expect(find.text('Claude Opus'), findsOneWidget);
 
       await tester.tap(find.text('Review Changes'));
       await tester.pumpAndSettle();
@@ -182,8 +182,8 @@ void main() {
         text: 'Prefer const',
       );
       await tester.pumpAndSettle();
-      expect(find.text('Comment (L10): Prefer const'), findsWidgets);
-      expect(find.text('Send (1)'), findsOneWidget);
+      expect(find.text('L10: Prefer const'), findsWidgets);
+      expect(find.text('Send Comments (1)'), findsOneWidget);
 
       // Phase 5: App Runner + Flutter Hot Reload + Runner Logs
       store.runnersByProject.value = const {

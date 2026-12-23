@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:core/core.dart';
 import 'package:core/io.dart';
+import 'package:providers/src/claude_initialize.dart';
 import 'package:providers/src/claude_input_lifetime.dart';
 import 'package:providers/src/claude_settings_composer.dart';
 import 'package:providers/src/claude_stream_parser.dart';
@@ -538,77 +539,34 @@ class ClaudeCodeAdapter implements AiProviderAdapter, SlashCommandSource {
   Future<void> cancel(String conversationId) async =>
       _processes.cancel(conversationId);
 
-  /// Asks Claude Code for its commands with the SDK's `initialize` control
-  /// request, which answers before any prompt, so no model turn is run.
-  /// Settings files are off (as for an interactive turn), so the user's
-  /// SessionStart hooks don't fire for a lookup.
+  /// Asks Claude Code for its commands; see [ClaudeInitialize].
   @override
   Future<List<SlashCommand>> listCommands(
     String workingDirectory, {
     Duration timeout = const Duration(seconds: 20),
   }) async {
-    final command = ProcessCommand.resolve(executablePath, const [
-      '-p',
-      '--setting-sources',
-      '',
-      '--output-format',
-      'stream-json',
-      '--input-format',
-      'stream-json',
-      '--verbose',
-    ], platform: _platform);
-    final process = await Process.start(
-      command.executable,
-      command.arguments,
+    final response = await ClaudeInitialize.request(
+      executablePath: executablePath,
+      platform: _platform,
+      environment: environment,
       workingDirectory: workingDirectory,
-      environment: command.environmentFor(
-        ProviderEnvironment.forChild(environment),
-      ),
-      includeParentEnvironment: false,
-      runInShell: false,
+      timeout: timeout,
     );
-    unawaited(process.stdin.done.catchError((Object _) {}));
-    unawaited(process.stderr.drain<void>().catchError((Object _) {}));
-    try {
-      process.stdin.writeln(
-        jsonEncode({
-          'type': 'control_request',
-          'request_id': _commandsRequestId,
-          'request': {'subtype': 'initialize'},
-        }),
-      );
-      await process.stdin.flush();
-      final reply = await process.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .map(_decodeObject)
-          .firstWhere(
-            (m) =>
-                m != null &&
-                m['type'] == 'control_response' &&
-                (m['response'] as Map?)?['request_id'] == _commandsRequestId,
-            orElse: () => null,
-          )
-          .timeout(timeout);
-      final response = ((reply?['response'] as Map?)?['response'] as Map?)
-          ?.cast<String, Object?>();
-      return response == null ? const [] : parseCommands(response);
-    } finally {
-      ProcessStopper.stop(process);
-    }
+    return response == null ? const [] : parseCommands(response);
   }
 
-  static const _commandsRequestId = 'codefusion-commands';
-
-  static Map<String, Object?>? _decodeObject(String line) {
-    final trimmed = line.trim();
-    if (!trimmed.startsWith('{')) return null;
-    try {
-      final raw = jsonDecode(trimmed);
-      return raw is Map ? raw.cast<String, Object?>() : null;
-    } catch (_) {
-      return null;
-    }
+  /// Asks Claude Code which models it offers now, so a new version shows up
+  /// without an app update; see [ClaudeInitialize.parseModels].
+  Future<List<ClaudeModel>> listModels({
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final response = await ClaudeInitialize.request(
+      executablePath: executablePath,
+      platform: _platform,
+      environment: environment,
+      timeout: timeout,
+    );
+    return response == null ? const [] : ClaudeInitialize.parseModels(response);
   }
 
   /// Commands that only change Claude Code's own terminal screen, which

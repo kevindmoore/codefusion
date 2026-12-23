@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:codefusion/features/conversation/auto_router_status.dart';
+import 'package:codefusion/features/conversation/model_menu_pill.dart';
 import 'package:codefusion/features/conversation/provider_display.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
@@ -22,9 +23,10 @@ class ConversationModelPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final conv = conversation;
-    final models =
-        store.modelsByProvider.value[conv.provider] ??
-        conv.provider.fallbackModels;
+    final models = conv.provider.modelsToOffer(
+      store.modelsByProvider.value[conv.provider],
+      saved: conv.model == RoutingDecision.autoModelId ? null : conv.model,
+    );
     // Auto sits with the providers: the Host's router picks the provider,
     // model and effort for each turn and announces the choice in the
     // conversation before the turn runs. The model and effort pills are
@@ -91,16 +93,12 @@ class ConversationModelPicker extends StatelessWidget {
       children: [
         providerPill,
         if (!isAuto)
-          _PickerPill<String>(
-            value: activeModelOption.id,
-            items: {for (final m in models) m.id: m.label},
-            onChanged: (nextModel) {
-              final nextLevels = models
-                  .firstWhere(
-                    (m) => m.id == nextModel,
-                    orElse: () => models.first,
-                  )
-                  .levels;
+          ModelMenuPill(
+            provider: conv.provider,
+            models: models,
+            selected: activeModelOption,
+            onChanged: (next) {
+              final nextLevels = next.levels;
               final nextEffort =
                   (conv.effort != null && nextLevels.contains(conv.effort))
                   ? conv.effort
@@ -108,7 +106,7 @@ class ConversationModelPicker extends StatelessWidget {
                         ? 'medium'
                         : (nextLevels.isNotEmpty ? nextLevels.first : null));
               store.updateConversation(
-                conv.copyWith(model: nextModel, effort: nextEffort),
+                conv.copyWith(model: next.id, effort: nextEffort),
               );
             },
           ),

@@ -12,6 +12,7 @@ class Projects extends Table {
   BoolColumn get isFavorite => boolean().withDefault(const Constant(false))();
   BoolColumn get isCollapsed => boolean().withDefault(const Constant(false))();
   BoolColumn get isArchived => boolean().withDefault(const Constant(false))();
+  BoolColumn get isLater => boolean().withDefault(const Constant(false))();
   TextColumn get preferredProvider => text().nullable()();
   TextColumn get preferredModel => text().nullable()();
   TextColumn get preferredExternalEditor => text().nullable()();
@@ -125,7 +126,7 @@ class CodeFusionDatabase extends _$CodeFusionDatabase {
   CodeFusionDatabase(super.e);
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -138,6 +139,9 @@ class CodeFusionDatabase extends _$CodeFusionDatabase {
       }
       if (from < 4) {
         await m.addColumn(projects, projects.isArchived);
+      }
+      if (from < 5) {
+        await m.addColumn(projects, projects.isLater);
       }
     },
   );
@@ -161,6 +165,7 @@ class CodeFusionDatabase extends _$CodeFusionDatabase {
         isFavorite: Value(p.isFavorite),
         isCollapsed: Value(p.isCollapsed),
         isArchived: Value(p.isArchived),
+        isLater: Value(p.isLater),
         preferredProvider: Value(p.preferredProvider),
         preferredModel: Value(p.preferredModel),
         preferredExternalEditor: Value(p.preferredExternalEditor),
@@ -446,6 +451,7 @@ class CodeFusionDatabase extends _$CodeFusionDatabase {
     isFavorite: row.isFavorite,
     isCollapsed: row.isCollapsed,
     isArchived: row.isArchived,
+    isLater: row.isLater,
     preferredProvider: row.preferredProvider,
     preferredModel: row.preferredModel,
     preferredExternalEditor: row.preferredExternalEditor,

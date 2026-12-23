@@ -334,7 +334,8 @@ void main() {
   test(
     'ModelDiscoveryService returns base models with separate levels',
     () async {
-      final discovery = ModelDiscoveryService();
+      // Claude Code isn't asked here; its fallback list is checked.
+      final discovery = ModelDiscoveryService(claudeModels: () async => []);
       final claudeModels = await discovery.discoverModels(
         ProviderKind.claudeCode,
       );

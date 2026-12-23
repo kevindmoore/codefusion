@@ -67,6 +67,10 @@ class ProjectsPanel extends StatelessWidget {
             ],
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+          child: SignalBuilder(builder: (context) => _tabs()),
+        ),
         Expanded(
           child: SignalBuilder(
             builder: (context) {
@@ -88,10 +92,18 @@ class ProjectsPanel extends StatelessWidget {
                       physics: const AlwaysScrollableScrollPhysics(),
                       child: SizedBox(
                         height: constraints.maxHeight,
-                        child: const Center(
+                        child: Center(
                           child: Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Text('No projects match.'),
+                            padding: const EdgeInsets.all(16),
+                            child: Text(
+                              store.projectSearchQuery.value.trim().isNotEmpty
+                                  ? 'No projects match.'
+                                  : store.projectTab.value == ProjectTab.later
+                                  ? 'No projects set aside for later. Use a '
+                                        'project\'s menu to move it here.'
+                                  : 'No active projects.',
+                              textAlign: TextAlign.center,
+                            ),
                           ),
                         ),
                       ),
@@ -149,6 +161,19 @@ class ProjectsPanel extends StatelessWidget {
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                if (project.isLater)
+                                  IconButton(
+                                    tooltip: 'Move to Active',
+                                    icon: const Icon(
+                                      Icons.move_up_outlined,
+                                      size: 16,
+                                    ),
+                                    onPressed: () => _setProjectLater(
+                                      context,
+                                      project,
+                                      later: false,
+                                    ),
+                                  ),
                                 IconButton(
                                   tooltip: 'New Conversation',
                                   icon: const Icon(
@@ -179,6 +204,12 @@ class ProjectsPanel extends StatelessWidget {
                                                   project.copyWith(name: name),
                                                 ),
                                           ),
+                                        );
+                                      case 'later':
+                                        _setProjectLater(
+                                          context,
+                                          project,
+                                          later: !project.isLater,
                                         );
                                       case 'archive':
                                         _setProjectArchived(
@@ -218,6 +249,14 @@ class ProjectsPanel extends StatelessWidget {
                                     const PopupMenuItem(
                                       value: 'rename',
                                       child: Text('Rename'),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'later',
+                                      child: Text(
+                                        project.isLater
+                                            ? 'Move to Active'
+                                            : 'Move to Later',
+                                      ),
                                     ),
                                     PopupMenuItem(
                                       value: 'archive',
@@ -377,6 +416,36 @@ class ProjectsPanel extends StatelessWidget {
     );
   }
 
+  /// Active / Later, each with how many projects match the search.
+  Widget _tabs() {
+    final searched = store.searchedProjects.value;
+    final later = searched.where((p) => p.isLater).length;
+    Widget label(String text) =>
+        Text(text, style: const TextStyle(fontSize: 12));
+    return SizedBox(
+      width: double.infinity,
+      child: SegmentedButton<ProjectTab>(
+        showSelectedIcon: false,
+        style: const ButtonStyle(
+          visualDensity: VisualDensity.compact,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        segments: [
+          ButtonSegment(
+            value: ProjectTab.active,
+            label: label('Active (${searched.length - later})'),
+          ),
+          ButtonSegment(
+            value: ProjectTab.later,
+            label: label('Later ($later)'),
+          ),
+        ],
+        selected: {store.projectTab.value},
+        onSelectionChanged: (next) => store.projectTab.value = next.first,
+      ),
+    );
+  }
+
   /// "N archived · Show" / "Hide archived" toggle under a project's chats.
   /// It stays visible in both states, so archived chats can always be
   /// brought back.
@@ -412,6 +481,29 @@ class ProjectsPanel extends StatelessWidget {
         context,
         'Archived "${conv.title}"',
         () => store.updateConversation(conv.copyWith(isArchived: false)),
+      );
+    }
+  }
+
+  /// Moves [project] to the Later tab or back to Active, saying so when the
+  /// Host could not save it (the project then stays where it was).
+  Future<void> _setProjectLater(
+    BuildContext context,
+    Project project, {
+    required bool later,
+  }) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      await store.updateProject(project.copyWith(isLater: later));
+    } catch (e) {
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Could not move "${project.name}" to '
+            '${later ? 'Later' : 'Active'}: $e',
+          ),
+          duration: const Duration(seconds: 4),
+        ),
       );
     }
   }

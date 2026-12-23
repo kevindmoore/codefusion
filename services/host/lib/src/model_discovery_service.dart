@@ -13,7 +13,15 @@ class ModelDiscoveryService {
     this.openCodeExecutable = 'opencode',
     this.environment,
     this.timeout = const Duration(seconds: 20),
-  });
+    Future<List<DiscoveredModel>> Function()? claudeModels,
+  }) : _claudeModels =
+           claudeModels ??
+           (() =>
+               ClaudeCodeAdapter(environment: environment)
+                   .listModels(timeout: timeout));
+
+  /// Asks Claude Code for its models (tests replace it).
+  final Future<List<DiscoveredModel>> Function() _claudeModels;
 
   /// The `opencode` CLI, found on PATH by default.
   final String openCodeExecutable;
@@ -28,17 +36,27 @@ class ModelDiscoveryService {
   static const _claudeLevels = ['low', 'medium', 'high', 'xhigh', 'max'];
   static const _levelSuffixes = ['low', 'medium', 'high', 'xhigh', 'max'];
 
+  /// Used only when Claude Code can't be asked (not installed, or an older
+  /// version without a model list). The aliases still run the newest
+  /// versions; only these names can be out of date.
+  static const claudeFallback = <DiscoveredModel>[
+    // First is the default for new chats.
+    (id: 'opus', label: 'Claude Opus', levels: _claudeLevels),
+    (id: 'sonnet', label: 'Claude Sonnet', levels: _claudeLevels),
+    (id: 'fable', label: 'Claude Fable', levels: _claudeLevels),
+    (id: 'haiku', label: 'Claude Haiku', levels: _claudeLevels),
+  ];
+
   Future<List<DiscoveredModel>> discoverModels(ProviderKind kind) async {
     switch (kind) {
       case ProviderKind.claudeCode:
-        // Claude Code resolves these official aliases to the current installed versions.
-        return const [
-          // First is the default for new chats.
-          (id: 'opus', label: 'Claude Opus 5.5', levels: _claudeLevels),
-          (id: 'sonnet', label: 'Claude Sonnet 5.5', levels: _claudeLevels),
-          (id: 'fable', label: 'Claude Fable 5.2', levels: _claudeLevels),
-          (id: 'haiku', label: 'Claude Haiku 5.5', levels: _claudeLevels),
-        ];
+        // Claude Code lists its models itself, named for the version each
+        // alias runs now, so a new release needs no app update.
+        try {
+          final models = await _claudeModels();
+          if (models.isNotEmpty) return models;
+        } catch (_) {}
+        return claudeFallback;
 
       case ProviderKind.codex:
         return _discoverCodexModels();

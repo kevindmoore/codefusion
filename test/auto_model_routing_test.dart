@@ -60,10 +60,10 @@ void main() {
     expect(find.text('Medium'), findsOneWidget);
 
     // Auto is not a model version.
-    await tester.tap(_inPicker('Claude Sonnet 5.5'));
+    await tester.tap(_inPicker('Claude Sonnet'));
     await tester.pumpAndSettle();
     expect(find.text('Auto'), findsNothing);
-    await tester.tap(find.text('Claude Sonnet 5.5').last);
+    await tester.tap(find.text('Claude Sonnet').last);
     await tester.pumpAndSettle();
 
     // It sits with the providers.
@@ -77,7 +77,7 @@ void main() {
     expect(conv.model, RoutingDecision.autoModelId);
     expect(conv.effort, isNull);
     expect(_inPicker('Auto'), findsOneWidget);
-    expect(_inPicker('Claude Sonnet 5.5'), findsNothing);
+    expect(_inPicker('Claude Sonnet'), findsNothing);
     expect(find.text('Medium'), findsNothing);
   });
 
@@ -96,7 +96,7 @@ void main() {
 
     final conv = store.conversationsByProject.value['p1']!.single;
     expect(conv.model, isNull);
-    expect(_inPicker('Claude Opus 5.5'), findsOneWidget);
+    expect(_inPicker('Claude Opus'), findsOneWidget);
   });
 
   testWidgets('the routing decision shows in the conversation before output', (

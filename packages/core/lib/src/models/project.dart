@@ -12,6 +12,9 @@ abstract class Project with _$Project {
     @Default(false) bool isFavorite,
     @Default(false) bool isCollapsed,
     @Default(false) bool isArchived,
+
+    /// Set aside for later: listed under the Later tab instead of Active.
+    @Default(false) bool isLater,
     String? preferredProvider,
     String? preferredModel,
     String? preferredExternalEditor,
