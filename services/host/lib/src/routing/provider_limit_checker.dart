@@ -39,7 +39,11 @@ class ProviderLimitChecker {
         ProviderKind.claudeCode => usage.claude(),
         ProviderKind.codex => usage.codex(),
         ProviderKind.antigravity => usage.antigravity(),
-        ProviderKind.openCode || ProviderKind.lmStudio => Future.value(
+        // `grok usage` can't report the plan's limit without Grok's own
+        // background service.
+        ProviderKind.grok ||
+        ProviderKind.openCode ||
+        ProviderKind.lmStudio => Future.value(
           ProviderUsageReport(provider: provider, label: provider.name),
         ),
       };
@@ -48,7 +52,8 @@ class ProviderLimitChecker {
   /// above [lowThreshold], or `null` if the target has headroom or its limits
   /// cannot be determined.
   Future<double?> lowLimitUsed(RoutingTarget target) async {
-    if (target.provider == ProviderKind.openCode ||
+    if (target.provider == ProviderKind.grok ||
+        target.provider == ProviderKind.openCode ||
         target.provider == ProviderKind.lmStudio) {
       return null;
     }

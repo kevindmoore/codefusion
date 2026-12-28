@@ -7,6 +7,15 @@ import 'package:persistence/persistence.dart';
 /// Owns persistent memory requests, the LifeOS on/off state, and the context
 /// that is attached to each agent turn.
 class HostIntelligenceHandler {
+  static const methods = {
+    HostMethods.memoryList,
+    HostMethods.memorySave,
+    HostMethods.memoryDelete,
+    HostMethods.memoryRetrieve,
+    HostMethods.intelligenceStatus,
+    HostMethods.intelligenceConfigure,
+  };
+
   HostIntelligenceHandler({required this.db, required this.lifeOsAdapter});
 
   final CodeFusionDatabase db;

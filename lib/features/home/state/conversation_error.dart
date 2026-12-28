@@ -39,6 +39,7 @@ class ConversationError {
     return m.contains('failed to authenticate') ||
         m.contains('claude auth login') ||
         m.contains('codex login') ||
+        m.contains('grok is not signed in') ||
         m.contains('oauth token') ||
         m.contains('not logged in') ||
         m.contains('please run /login') ||
@@ -60,6 +61,7 @@ class ConversationError {
     return switch (provider) {
       ProviderKind.claudeCode => 'claude auth login',
       ProviderKind.codex => 'codex login',
+      ProviderKind.grok => 'grok login',
       ProviderKind.antigravity ||
       ProviderKind.openCode ||
       ProviderKind.lmStudio => null,

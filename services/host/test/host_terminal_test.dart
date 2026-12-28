@@ -112,6 +112,24 @@ void main() {
     },
   );
 
+  test('clearing forgets old output while a command keeps running', () async {
+    final project = await client.addProject(projectDir.path, name: 'Demo');
+    final term = await client.openTerminal(project.id);
+    await client.terminalInput(term.id, 'echo old-\$((1+1)); cat\r');
+    await until(() => output.toString().contains('old-2'), 'the output');
+
+    await client.clearTerminal(term.id, keep: r'kept$ ');
+    expect((await client.listTerminals()).single.$2, r'kept$ ');
+
+    // `cat` is still running and was sent nothing.
+    await client.terminalInput(term.id, 'after\r');
+    await until(() => output.toString().contains('after'), 'cat');
+    final (info, kept) = (await client.listTerminals()).single;
+    expect(info.isRunning, isTrue);
+    expect(kept, startsWith(r'kept$ '));
+    expect(kept, isNot(contains('old-2')));
+  });
+
   test('closing a running shell ends it and its command', () async {
     final project = await client.addProject(projectDir.path, name: 'Demo');
     final term = await client.openTerminal(project.id);

@@ -136,11 +136,11 @@ void main() {
       await tester.pump();
       expect(find.text('Merge Git branch'), findsOneWidget);
       expect(find.text('Allow once'), findsOneWidget);
-      expect(find.text('Allow for this chat'), findsOneWidget);
+      expect(find.text('Allow for this project'), findsOneWidget);
 
-      await tester.tap(find.text('Allow for this chat'));
+      await tester.tap(find.text('Allow for this project'));
       await tester.pump();
-      expect(store.autoApproveConversations.value.contains('c1'), isTrue);
+      expect(store.inDangerMode('c1'), isTrue);
       expect(store.pendingPermissions.value, isEmpty);
     },
   );

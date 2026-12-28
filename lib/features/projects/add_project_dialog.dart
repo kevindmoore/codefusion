@@ -73,6 +73,8 @@ class _AddProjectDialogState extends State<_AddProjectDialog> {
                           await (widget.pickDirectory?.call() ??
                               getDirectoryPath(
                                 confirmButtonText: 'Select Project',
+                                // Shows macOS's New Folder button.
+                                canCreateDirectories: true,
                               ));
                       if (selected != null && selected.isNotEmpty) {
                         _pathCtrl.text = selected;

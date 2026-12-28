@@ -16,11 +16,16 @@ class ProjectsPanel extends StatelessWidget {
     required this.store,
     this.pickDirectory,
     this.onOpenConversation,
+    this.onOpenProject,
   });
 
   final WorkspaceStore store;
   final Future<String?> Function()? pickDirectory;
   final VoidCallback? onOpenConversation;
+
+  /// A project itself was clicked, not one of its chats. Without it,
+  /// [onOpenConversation] is called.
+  final VoidCallback? onOpenProject;
 
   @override
   Widget build(BuildContext context) {
@@ -180,8 +185,10 @@ class ProjectsPanel extends StatelessWidget {
                                     Icons.add_comment_outlined,
                                     size: 16,
                                   ),
-                                  onPressed: () {
-                                    store.createConversation(
+                                  onPressed: () async {
+                                    // First, so the chat comes forward in
+                                    // its own project, not the one open now.
+                                    await store.createConversation(
                                       projectId: project.id,
                                       title: 'New Conversation',
                                     );
@@ -278,7 +285,7 @@ class ProjectsPanel extends StatelessWidget {
                           selected: store.selectedProjectId.value == project.id,
                           onTap: () {
                             store.selectProject(project.id);
-                            onOpenConversation?.call();
+                            (onOpenProject ?? onOpenConversation)?.call();
                           },
                         ),
                       ),
@@ -441,7 +448,7 @@ class ProjectsPanel extends StatelessWidget {
           ),
         ],
         selected: {store.projectTab.value},
-        onSelectionChanged: (next) => store.projectTab.value = next.first,
+        onSelectionChanged: (next) => store.showProjectTab(next.first),
       ),
     );
   }

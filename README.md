@@ -1,7 +1,7 @@
 # CodeFusion
 
 One workspace for AI coding agents. CodeFusion drives the command-line coding
-tools you already use (Claude Code, Codex, Antigravity, OpenCode, or a local
+tools you already use (Claude Code, Codex, Antigravity, Grok, OpenCode, or a local
 model) from a single desktop app, with a built-in diff viewer, Git review,
 terminal and app runner. Your phone can follow along and give instructions
 from anywhere.
@@ -18,7 +18,7 @@ It is written entirely in Dart and Flutter.
 - **Review what the AI changed.** Changed Files lists the files, the Diff
   Viewer shows each change side by side, and "Review Changes" on a reply shows
   only the files that turn touched. Stage, comment and commit from the same
-  panel.
+  panel; **AI Message** has Claude write the commit message for you to edit.
 
   ![The Diff Viewer showing one of the files a turn changed](docs/images/diff.png)
 
@@ -48,7 +48,7 @@ AI processes, so work continues and your phone can still connect.
 | `services/relay` | An optional small server that passes encrypted messages between a phone and the Host. See its [README](services/relay/README.md). |
 | `packages/core` | Shared data models and the Host protocol. |
 | `packages/persistence` | The SQLite database. |
-| `packages/providers` | Adapters for each AI tool (Claude Code, Codex, Antigravity, OpenCode, OpenAI-compatible local servers such as LM Studio). |
+| `packages/providers` | Adapters for each AI tool (Claude Code, Codex, Antigravity, Grok, OpenCode, OpenAI-compatible local servers such as LM Studio). |
 | `packages/intelligence` | Context building, and optional [LifeOS](https://github.com/danielmiessler/LifeOS) support when installed. |
 | `packages/connectivity` | Pairing codes and the Noise end-to-end encryption. |
 | `packages/host_client` | The shared client the apps use to talk to the Host. |
@@ -95,6 +95,7 @@ To build it yourself instead, read on.
   - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`)
   - Codex (`codex`)
   - Antigravity (`agy`)
+  - Grok (`grok`)
   - OpenCode (`opencode`)
   - or a local model server such as LM Studio or Ollama
 

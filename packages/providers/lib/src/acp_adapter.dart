@@ -4,13 +4,16 @@ import 'dart:io';
 
 import 'package:core/core.dart';
 import 'package:core/io.dart';
+import 'package:providers/src/acp_agent_setup.dart';
+import 'package:providers/src/acp_permission_answer.dart';
 import 'package:providers/src/acp_permission_input.dart';
 import 'package:providers/src/provider_adapter.dart';
 import 'package:providers/src/provider_environment.dart';
 import 'package:providers/src/turn_process_registry.dart';
 
 /// Shared Agent Client Protocol (ACP v1) stdio JSON-RPC adapter.
-/// Powers Antigravity (`agy acp`) and OpenCode (`opencode acp`).
+/// Powers Antigravity (`agy acp`), OpenCode (`opencode acp`) and Grok
+/// (`grok agent stdio`).
 class AcpProviderAdapter implements AiProviderAdapter, SlashCommandSource {
   AcpProviderAdapter({
     required this.kind,
@@ -18,6 +21,7 @@ class AcpProviderAdapter implements AiProviderAdapter, SlashCommandSource {
     required this.executablePath,
     this.arguments = const ['acp'],
     this.environment,
+    this.setup = const AcpAgentSetup(),
   });
 
   final ProviderKind kind;
@@ -28,6 +32,9 @@ class AcpProviderAdapter implements AiProviderAdapter, SlashCommandSource {
   /// Replaces the Host's environment as the base the child's is built from
   /// (tests); paid API keys are removed either way.
   final Map<String, String>? environment;
+
+  /// What this agent needs beyond the shared protocol.
+  final AcpAgentSetup setup;
 
   final _processes = TurnProcessRegistry();
   final Map<String, String> _activeSessions = {};
@@ -54,6 +61,37 @@ class AcpProviderAdapter implements AiProviderAdapter, SlashCommandSource {
   /// Finds the agent as installed (`.cmd`/`.exe` forms on Windows).
   PlatformEnv get _platform => PlatformEnv(environment: environment);
 
+  /// Starts the agent in [workingDirectory], on the user's subscription
+  /// login only: never with a paid API key from the Host.
+  Future<Process> _start(
+    String workingDirectory, [
+    List<String> protectedRules = const [],
+  ]) async {
+    final extra = await setup.prepare();
+    final command = ProcessCommand.resolve(
+      executablePath,
+      setup.arguments(arguments, workingDirectory, protectedRules),
+      platform: _platform,
+      extraDirs: _platform.toolInstallDirs,
+    );
+    final process = await Process.start(
+      command.executable,
+      command.arguments,
+      workingDirectory: workingDirectory,
+      environment: command.environmentFor({
+        ...ProviderEnvironment.forChild(environment),
+        ...extra,
+      }),
+      includeParentEnvironment: false,
+      runInShell: false,
+    );
+    // A write to an agent that already exited fails with "broken pipe" on
+    // stdin's done future; unheard, that error escapes and can crash the
+    // Host. The exit itself is reported by the caller.
+    unawaited(process.stdin.done.catchError((Object _) {}));
+    return process;
+  }
+
   @override
   Stream<AgentEvent> runTurn(ProviderTurnRequest request) {
     final controller = StreamController<AgentEvent>();
@@ -68,27 +106,10 @@ class AcpProviderAdapter implements AiProviderAdapter, SlashCommandSource {
   ) async {
     Process? started;
     try {
-      final command = ProcessCommand.resolve(
-        executablePath,
-        arguments,
-        platform: _platform,
-        extraDirs: _platform.toolInstallDirs,
+      final process = started = await _start(
+        request.workingDirectory,
+        request.protectedRules ?? const [],
       );
-      final process = started = await Process.start(
-        command.executable,
-        command.arguments,
-        workingDirectory: request.workingDirectory,
-        // Subscription login only: never a paid API key from the Host.
-        environment: command.environmentFor(
-          ProviderEnvironment.forChild(environment),
-        ),
-        includeParentEnvironment: false,
-        runInShell: false,
-      );
-      // A write to an agent that already exited fails with "broken pipe"
-      // on stdin's done future; unheard, that error escapes and can crash
-      // the Host. The exit itself is reported below.
-      unawaited(process.stdin.done.catchError((Object _) {}));
       _processes.attach(request.conversationId, process);
       if (_processes.wasCancelled(request.conversationId)) {
         throw StateError('Stopped before the agent started');
@@ -200,18 +221,10 @@ class AcpProviderAdapter implements AiProviderAdapter, SlashCommandSource {
                             detail,
                           ) ??
                           Future.value(false));
-                  final options = (params['options'] as List?) ?? const [];
-                  String? chosenOptionId;
-                  for (final opt in options) {
-                    if (opt is Map) {
-                      final kind = opt['kind'] as String? ?? '';
-                      if ((approved && kind.startsWith('allow')) ||
-                          (!approved && kind.startsWith('reject'))) {
-                        chosenOptionId = opt['optionId'] as String?;
-                        break;
-                      }
-                    }
-                  }
+                  final chosenOptionId = AcpPermissionAnswer.optionId(
+                    (params['options'] as List?) ?? const [],
+                    approved: approved,
+                  );
                   process.stdin.writeln(
                     jsonEncode({
                       'jsonrpc': '2.0',
@@ -323,7 +336,8 @@ class AcpProviderAdapter implements AiProviderAdapter, SlashCommandSource {
             kind: cancelled ? AgentEventKind.cancelled : AgentEventKind.failed,
             errorMessage: cancelled
                 ? null
-                : describeFailure(e, executablePath, environment),
+                : setup.explain(e.toString()) ??
+                      describeFailure(e, executablePath, environment),
           ),
         );
         await controller.close();
@@ -375,7 +389,7 @@ class AcpProviderAdapter implements AiProviderAdapter, SlashCommandSource {
       try {
         await callRpc('session/set_config_option', {
           'sessionId': sessionId,
-          'configId': 'thought_level',
+          'configId': setup.effortConfigId,
           'value': request.effort!,
         });
       } catch (_) {}
@@ -502,7 +516,12 @@ class AcpProviderAdapter implements AiProviderAdapter, SlashCommandSource {
       }
     }
     final first = text.trim().split('\n').first.trim();
-    if (RegExp('denied permission', caseSensitive: false).hasMatch(first)) {
+    // Grok: "User rejected the execution", or "Denied by permission policy"
+    // for a protected file.
+    if (RegExp(
+      'denied permission|user rejected|denied by permission policy',
+      caseSensitive: false,
+    ).hasMatch(first)) {
       return 'Permission denied in CodeFusion: $first';
     }
     return first.isEmpty ? 'Tool failed' : first;
@@ -516,23 +535,7 @@ class AcpProviderAdapter implements AiProviderAdapter, SlashCommandSource {
     String workingDirectory, {
     Duration timeout = const Duration(seconds: 20),
   }) async {
-    final command = ProcessCommand.resolve(
-      executablePath,
-      arguments,
-      platform: _platform,
-      extraDirs: _platform.toolInstallDirs,
-    );
-    final process = await Process.start(
-      command.executable,
-      command.arguments,
-      workingDirectory: workingDirectory,
-      environment: command.environmentFor(
-        ProviderEnvironment.forChild(environment),
-      ),
-      includeParentEnvironment: false,
-      runInShell: false,
-    );
-    unawaited(process.stdin.done.catchError((Object _) {}));
+    final process = await _start(workingDirectory);
     unawaited(process.stderr.drain<void>().catchError((Object _) {}));
     final found = Completer<List<SlashCommand>>();
     void send(int id, String method, Map<String, Object?> params) {
@@ -565,7 +568,12 @@ class AcpProviderAdapter implements AiProviderAdapter, SlashCommandSource {
                 return;
               }
               final commands = parseAvailableCommands(msg);
-              if (commands != null) found.complete(commands);
+              if (commands != null) {
+                found.complete([
+                  for (final c in commands)
+                    if (!setup.hiddenCommands.contains(c.name)) c,
+                ]);
+              }
             } catch (_) {}
           },
           onDone: () {

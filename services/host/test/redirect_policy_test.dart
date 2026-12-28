@@ -79,6 +79,81 @@ void main() {
     });
   });
 
+  group('a variable in the file name', () {
+    test('is fine when no value it gets has a slash', () {
+      for (final c in [
+        r'for i in 1 2 3; do echo $i > build/run_$i.log; done',
+        r'for i in {1..5}; do echo $i > build/run_${i}.log; done',
+        r'for i in $(seq 1 5); do echo $i > build/run_$i.log; done',
+        r'for f in "a" b-c *.dart; do cat $f > /tmp/out_$f; done',
+        r'i=0; i=$((i+1)); echo x > build/run_$i.log',
+        r't=$(date +%s); dart test > build/run_$t.log',
+        r'export CI=1; n=a; n=b; echo x > build/run_$n.log',
+      ]) {
+        // `date` and `seq` need a rule of their own.
+        expect(
+          PermissionRuleMatcher.evaluate(
+            [..._rules, _rule('Bash(date *)'), _rule('Bash(seq *)')],
+            'Bash',
+            {'command': c},
+            home: '/Users/me',
+            root: _root,
+          ),
+          isTrue,
+          reason: c,
+        );
+      }
+    });
+
+    test('asks when a value could lead to another folder', () {
+      for (final c in [
+        r'for x in /../../.zshrc; do echo hi > build$x; done',
+        r'for x in a "/../../.zshrc"; do echo hi > build$x; done',
+        r'x=1; x=/../../.zshrc; echo hi > build$x',
+        r'x=/../../.zshrc; echo hi > build$x',
+        // Set again in a way a single `x=1` does not show.
+        r'x=1; for x in /../../.zshrc; do echo hi > build$x; done',
+        r'x=1; for i x in 1 /../../.zshrc; do echo hi > build$x; done',
+        r'x=1; x+=/../../.zshrc; echo hi > build$x',
+        'x=1; x+=\\\n/../../.zshrc; echo hi > build\$x',
+        r'x=1; x="a"/../../.zshrc; echo hi > build$x',
+        r'B=/tmp/ok; for B in /etc; do echo hi > $B/passwd; done',
+        r'x=~; echo hi > $x/.zshrc',
+        r'y=/../../.zshrc; x=$y; x=1; echo hi > build$x',
+        // Not set here, so its value is unknown.
+        r'echo hi > build/run_$x.log',
+      ]) {
+        expect(_bash(c), isNull, reason: c);
+      }
+    });
+
+    test('asks when a builtin may set it', () {
+      for (final set in [
+        'read x < in.txt',
+        r'export "$y"',
+        'eval z',
+        'printf -v x a',
+      ]) {
+        final c = 'x=1; $set; echo hi > build/run_\$x.log';
+        expect(
+          PermissionRuleMatcher.evaluate(
+            [
+              ..._rules,
+              for (final p in ['read', 'export', 'eval', 'printf'])
+                _rule('Bash($p *)'),
+            ],
+            'Bash',
+            {'command': c},
+            home: '/Users/me',
+            root: _root,
+          ),
+          isNull,
+          reason: c,
+        );
+      }
+    });
+  });
+
   group('parser gaps that used to prompt every time', () {
     test(r'an assignment from $(...) with spaces', () {
       expect(_bash(r'X=$(ls -d ~/.pub-cache/x); grep -n a $X/b.dart'), isTrue);
@@ -105,7 +180,10 @@ void main() {
         createdAt: DateTime.utc(2026),
       ),
     );
-    final handler = HostPermissionHandler(store: store);
+    final handler = HostPermissionHandler(
+      store: store,
+      userSettings: () => const {},
+    );
     var asked = 0;
     // Git Bash on Windows takes `C:/x`; `\` would be an escape.
     final shellDir = dir.path.replaceAll(r'\', '/');

@@ -114,7 +114,10 @@ void main() {
       providerRegistry: registry,
       availability: ProviderAvailability(registry),
       gitEngine: GitEngine(),
-      permissions: HostPermissionHandler(store: PermissionStore(null)),
+      permissions: HostPermissionHandler(
+        store: PermissionStore(null),
+        userSettings: () => const {},
+      ),
       turnFiles: turnFiles,
       emitEvent: (_, _) {},
       log: HostLog.none(),

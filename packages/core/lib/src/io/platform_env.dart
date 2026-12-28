@@ -55,6 +55,7 @@ class PlatformEnv {
     final appData = env['APPDATA'] ?? '';
     return [
       inHome(['.local', 'bin']),
+      inHome(['.grok', 'bin']),
       if (isWindows) ...[
         if (local.isNotEmpty)
           paths.join(local, 'Programs', 'OpenAI', 'Codex', 'bin'),

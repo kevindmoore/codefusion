@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:codefusion/features/home/state/destructive_command.dart';
+import 'package:core/core.dart';
 
 class PendingPermission {
   const PendingPermission({
@@ -12,6 +12,7 @@ class PendingPermission {
     this.broadRule,
     this.segmentRules = const [],
     this.alreadyAllowed = const [],
+    this.note,
   });
 
   /// Builds a prompt from a `permission.requested` Host event.
@@ -22,14 +23,31 @@ class PendingPermission {
         toolName: payload['toolName'] as String? ?? 'Tool',
         description: payload['description'] as String? ?? '',
         exactRule: payload['exactRule'] as String?,
-        broadRule: payload['broadRule'] as String?,
+        broadRule: _reusable(payload['broadRule'])
+            ? payload['broadRule'] as String?
+            : null,
         segmentRules: ((payload['segmentRules'] as List?) ?? const [])
             .whereType<String>()
+            .where(_reusable)
             .toList(),
         alreadyAllowed: ((payload['alreadyAllowed'] as List?) ?? const [])
             .whereType<String>()
             .toList(),
+        note: payload['note'] as String?,
       );
+
+  /// Whether [rule] can match again. One exact command line hardly ever
+  /// does, so an older Host's offer to remember one is dropped.
+  static bool _reusable(Object? rule) =>
+      rule is String && (!rule.startsWith('Bash(') || rule.endsWith('*)'));
+
+  /// Whether there is nothing worth remembering about this shell command, so
+  /// it can only be allowed once or denied.
+  bool get onceOnly =>
+      toolName == 'Bash' &&
+      exactRule != null &&
+      broadRule == null &&
+      segmentRules.isEmpty;
 
   /// The tool an agent uses to put questions to the user. Such a request is
   /// answered with choices, not allowed or denied.
@@ -69,4 +87,8 @@ class PendingPermission {
   /// Programs in the command that saved rules already allow (`git`, `tail`).
   /// Shown for context only; they are not offered again.
   final List<String> alreadyAllowed;
+
+  /// Why this command will ask again whatever is remembered, such as
+  /// `rm always asks`.
+  final String? note;
 }

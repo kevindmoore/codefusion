@@ -267,7 +267,7 @@ void main() {
       final host = FakeHostClient();
       final store = _store(host);
       await store.connect();
-      store.autoApproveConversations.value = {'c1'};
+      store.dangerProjects.ids.value = {'p1'};
 
       host.emit(HostMethods.eventPermissionRequested, {
         'requestId': 'bash-1',
@@ -306,7 +306,7 @@ void main() {
         ),
       ];
 
-      await store.setAutoApprove('c1', true);
+      await store.setDangerMode('p1', true);
 
       expect(
         [for (final r in host.permissionResponses) r.requestId],

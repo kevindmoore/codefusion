@@ -31,6 +31,19 @@ extension HostClientPermissionActions on HostClient {
     ];
   }
 
+  /// The projects in danger mode, or `null` from a Host that keeps none.
+  Future<Set<String>?> dangerProjects() async {
+    final res = await request(HostMethods.permissionDangerList);
+    final ids = res['projectIds'];
+    return ids is List ? ids.whereType<String>().toSet() : null;
+  }
+
+  Future<void> setDangerProject(String projectId, {required bool enabled}) =>
+      request(HostMethods.permissionDangerSet, {
+        'projectId': projectId,
+        'enabled': enabled,
+      });
+
   Future<bool> deletePermissionRule(String id) async {
     final res = await request(HostMethods.permissionRulesDelete, {'id': id});
     return res['deleted'] == true;

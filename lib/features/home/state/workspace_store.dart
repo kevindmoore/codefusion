@@ -5,6 +5,7 @@ import 'package:codefusion/features/home/state/chat_default.dart';
 import 'package:codefusion/features/home/state/chat_entry.dart';
 import 'package:codefusion/features/home/state/conversation_drafts.dart';
 import 'package:codefusion/features/home/state/conversation_error.dart';
+import 'package:codefusion/features/home/state/danger_projects.dart';
 import 'package:codefusion/features/home/state/files_view_state.dart';
 import 'package:codefusion/features/home/state/git_comparison_mode.dart';
 import 'package:codefusion/features/home/state/host_reconnector.dart';
@@ -15,6 +16,7 @@ import 'package:codefusion/features/home/state/project_tab.dart';
 import 'package:codefusion/features/home/state/queued_message.dart';
 import 'package:codefusion/features/home/state/review_comment.dart';
 import 'package:codefusion/features/home/state/runner_start_tracker.dart';
+import 'package:codefusion/features/home/state/tab_selections.dart';
 import 'package:codefusion/features/home/state/usage_tracker.dart';
 import 'package:codefusion/features/home/state/viewed_conversations.dart';
 import 'package:codefusion/features/home/state/workspace_agent_events.dart';
@@ -42,10 +44,12 @@ export 'git_comparison_mode.dart';
 export 'pending_permission.dart';
 export 'project_tab.dart';
 export 'review_comment.dart';
+export 'tab_selections.dart';
 export 'workspace_agent_events.dart';
 export 'workspace_conversation_actions.dart';
 export 'workspace_git_actions.dart';
 export 'workspace_pairing_actions.dart';
+export 'workspace_permission_events.dart';
 export 'workspace_project_actions.dart';
 export 'workspace_runner_actions.dart';
 export 'workspace_transcript_cache.dart';
@@ -120,7 +124,7 @@ class WorkspaceStore {
   final errorsByConversation = signal<Map<String, List<ConversationError>>>({});
   final promptedAuthErrorIds = <String>{};
   final pendingPermissions = signal<List<PendingPermission>>([]);
-  final autoApproveConversations = signal<Set<String>>({});
+  late final dangerProjects = DangerProjects(client);
   final isDarkTheme = signal<bool>(true);
 
   /// Whether a beep tells the user the agent is totally finished.
@@ -235,6 +239,7 @@ class WorkspaceStore {
   /// Which tab of the Projects panel is showing: projects being worked on,
   /// or ones set aside for later.
   final projectTab = signal<ProjectTab>(ProjectTab.active);
+  final tabSelections = TabSelections();
 
   /// Projects matching the search, on both tabs.
   late final searchedProjects = computed<List<Project>>(() {
@@ -545,10 +550,10 @@ class WorkspaceStore {
     }
   }
 
-  /// Shows [projectId]'s first conversation as soon as the conversation list
-  /// arrives. Runners, memory and the git scan load in the background, so a
+  /// Shows [conversationId] in [projectId], or its first conversation, as
+  /// soon as the conversation list arrives. Runners, memory and the git scan load in the background, so a
   /// slow repository never holds up the AI conversation.
-  Future<void> selectProject(String projectId) async {
+  Future<void> selectProject(String projectId, {String? conversationId}) async {
     selectedProjectId.value = projectId;
     unawaited(LastProject.save(projectId));
     _resetChangeView();
@@ -563,7 +568,8 @@ class WorkspaceStore {
     }
     final list = visibleConversationsFor(projectId);
     if (list.isNotEmpty) {
-      await selectConversation(list.first.id);
+      final wanted = list.any((c) => c.id == conversationId);
+      await selectConversation(wanted ? conversationId! : list.first.id);
     } else {
       selectedConversationId.value = null;
     }

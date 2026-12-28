@@ -101,7 +101,7 @@ void main() {
       expect(find.text('1 Approval Needed · 1 Error'), findsOneWidget);
       expect(find.text('Deny'), findsOneWidget);
       expect(find.text('Allow once'), findsOneWidget);
-      expect(find.text('Allow for this chat'), findsOneWidget);
+      expect(find.text('Allow for this project'), findsOneWidget);
 
       // Test Deny clears the permission.
       await tester.tap(find.text('Deny'));
@@ -122,7 +122,7 @@ void main() {
       await tester.tap(find.text('Allow once'));
       await tester.pump();
       expect(store.pendingPermissions.value, isEmpty);
-      expect(store.autoApproveConversations.value.contains('c1'), isFalse);
+      expect(store.inDangerMode('c1'), isFalse);
 
       // Test Allow Always enables auto-approve for the conversation.
       store.pendingPermissions.value = [
@@ -134,10 +134,10 @@ void main() {
         ),
       ];
       await tester.pump();
-      await tester.tap(find.text('Allow for this chat'));
+      await tester.tap(find.text('Allow for this project'));
       await tester.pump();
       expect(store.pendingPermissions.value, isEmpty);
-      expect(store.autoApproveConversations.value.contains('c1'), isTrue);
+      expect(store.inDangerMode('c1'), isTrue);
 
       // Test Clear errors removes all errors and hides the panel.
       await tester.tap(find.text('Clear errors'));

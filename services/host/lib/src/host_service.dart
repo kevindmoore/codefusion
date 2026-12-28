@@ -35,6 +35,7 @@ import 'package:codefusion_host/src/terminals/host_terminal_handler.dart';
 import 'package:codefusion_host/src/terminals/terminal_manager.dart';
 import 'package:codefusion_host/src/host_turn_routes.dart';
 import 'package:codefusion_host/src/turn_files_store.dart';
+import 'package:codefusion_host/src/turn_files_transcript.dart';
 import 'package:connectivity/connectivity.dart';
 import 'package:core/core.dart';
 import 'package:intelligence/intelligence.dart';
@@ -88,6 +89,10 @@ class CodeFusionHostService {
        moduleRegistry = moduleRegistry ?? ModuleRegistry(),
        lifeOsAdapter = lifeOsAdapter ?? LifeOsAdapter(),
        modelDiscovery = modelDiscovery ?? ModelDiscoveryService() {
+    permissions.onDangerChanged = (id, {required enabled}) => _emitEvent(
+      HostMethods.eventPermissionDangerChanged,
+      {'projectId': id, 'enabled': enabled},
+    );
     intelligence = HostIntelligenceHandler(
       db: db,
       lifeOsAdapter: this.lifeOsAdapter,
@@ -207,6 +212,7 @@ class CodeFusionHostService {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
     try {
       await StaleTurnRecovery(db, log).run();
+      await TurnFilesTranscript(db).adopt(_turnFiles.nonEmpty);
       // Old and oversized attachments go in the background.
       unawaited(
         attachments.prune().catchError(
@@ -361,27 +367,7 @@ class CodeFusionHostService {
           nextId: _nextId,
         ).handle(method, payload);
 
-      case HostMethods.projectWorktrees:
-      case HostMethods.gitCaptureBaseline:
-      case HostMethods.gitGetChanges:
-      case HostMethods.gitGetFileDiff:
-      case HostMethods.gitFileImages:
-      case HostMethods.gitLog:
-      case HostMethods.gitCreateWorktree:
-      case HostMethods.gitRemoveWorktree:
-      case HostMethods.gitBranches:
-      case HostMethods.gitCreateBranch:
-      case HostMethods.gitSwitchBranch:
-      case HostMethods.gitStage:
-      case HostMethods.gitUnstage:
-      case HostMethods.gitStageHunk:
-      case HostMethods.gitStagedFiles:
-      case HostMethods.gitCommit:
-      case HostMethods.gitPush:
-      case HostMethods.fsList:
-      case HostMethods.fsRead:
-      case HostMethods.fsReadText:
-      case HostMethods.fsWriteText:
+      case _ when HostGitHandler.methods.contains(method):
         return HostGitHandler(
           gitEngine: gitEngine,
           pathPolicy: pathPolicy,
@@ -420,10 +406,7 @@ class CodeFusionHostService {
       case HostMethods.conversationSend:
         return turns.send(payload);
 
-      case HostMethods.permissionRespond:
-      case HostMethods.permissionPending:
-      case HostMethods.permissionRulesList:
-      case HostMethods.permissionRulesDelete:
+      case _ when HostPermissionHandler.methods.contains(method):
         return permissions.handle(method, payload);
 
       case HostMethods.layoutGet:
@@ -447,19 +430,10 @@ class CodeFusionHostService {
       case _ when HostSetupHandler.methods.contains(method):
         return setup.handle(method, payload);
 
-      case HostMethods.memoryList:
-      case HostMethods.memorySave:
-      case HostMethods.memoryDelete:
-      case HostMethods.memoryRetrieve:
-      case HostMethods.intelligenceStatus:
-      case HostMethods.intelligenceConfigure:
+      case _ when HostIntelligenceHandler.methods.contains(method):
         return intelligence.handle(method, payload);
 
-      case HostMethods.routerGetConfig:
-      case HostMethods.routerSaveConfig:
-      case HostMethods.routerListModels:
-      case HostMethods.routerLocalModels:
-      case HostMethods.routerTest:
+      case _ when HostRoutingHandler.methods.contains(method):
         return routing.handle(method, payload);
       case HostMethods.routerStatus:
         return routing.status(turns.availability.isAvailable);

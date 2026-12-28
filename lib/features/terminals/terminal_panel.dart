@@ -102,6 +102,15 @@ class _TabStrip extends StatelessWidget {
   final bool opening;
   final VoidCallback onNew;
 
+  void _clear(BuildContext context, String id) {
+    if (store.terminals.clear(id)) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Quit the full-screen program first, then clear.'),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -146,6 +155,14 @@ class _TabStrip extends StatelessWidget {
                   ),
               ],
             ),
+          ),
+          IconButton(
+            tooltip: 'Clear terminal',
+            iconSize: 18,
+            onPressed: selected == null
+                ? null
+                : () => _clear(context, selected!.id),
+            icon: const Icon(Icons.cleaning_services_outlined),
           ),
           IconButton(
             tooltip: 'New terminal',

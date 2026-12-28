@@ -15,6 +15,7 @@ class HostTerminalHandler {
     HostMethods.terminalInput,
     HostMethods.terminalResize,
     HostMethods.terminalClose,
+    HostMethods.terminalClear,
     HostMethods.terminalList,
   };
 
@@ -57,6 +58,13 @@ class HostTerminalHandler {
       case HostMethods.terminalClose:
         await terminals.close(payload['terminalId'] as String);
         return {'closed': true};
+
+      case HostMethods.terminalClear:
+        terminals.clear(
+          payload['terminalId'] as String,
+          keep: (payload['keep'] as String?) ?? '',
+        );
+        return {'ok': true};
 
       case HostMethods.terminalList:
         return {

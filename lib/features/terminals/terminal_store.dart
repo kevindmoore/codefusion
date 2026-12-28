@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:codefusion/features/terminals/terminal_clear.dart';
 import 'package:core/core.dart';
 import 'package:host_client/host_client.dart';
 import 'package:signals/signals_flutter.dart';
@@ -103,6 +104,19 @@ class TerminalStore {
     } catch (_) {
       return false;
     }
+  }
+
+  /// Empties the screen and what has scrolled off it, keeping the line being
+  /// typed on. Nothing is sent to the shell, so it works at once while a
+  /// command is running. Returns false, changing nothing, when a full-screen
+  /// program (an editor, a pager) is drawing the screen.
+  bool clear(String id) {
+    final screen = screenFor(id);
+    if (screen.isUsingAltBuffer) return false;
+    final kept = clearAboveCursor(screen);
+    // The Host redraws from its own copy after a reconnect.
+    _send(() => client.clearTerminal(id, keep: kept));
+    return true;
   }
 
   Future<void> close(String id) async {

@@ -239,7 +239,10 @@ void main() {
     test(
       'asks once, saves "always allow all like this", then stops asking',
       () async {
-        final handler = HostPermissionHandler(store: PermissionStore(null));
+        final handler = HostPermissionHandler(
+          store: PermissionStore(null),
+          userSettings: () => const {},
+        );
         var asked = 0;
         Future<bool> decide(String command) => handler.decide(
           toolName: 'Bash',
@@ -272,7 +275,10 @@ void main() {
     test(
       '"always deny exactly this" refuses that command without asking',
       () async {
-        final handler = HostPermissionHandler(store: PermissionStore(null));
+        final handler = HostPermissionHandler(
+          store: PermissionStore(null),
+          userSettings: () => const {},
+        );
         var asked = 0;
         Future<bool> decide() => handler.decide(
           toolName: 'Bash',
@@ -296,7 +302,10 @@ void main() {
 
     test('allowing with rm unchecked runs the command now and asks about rm '
         'again next time', () async {
-      final handler = HostPermissionHandler(store: PermissionStore(null));
+      final handler = HostPermissionHandler(
+        store: PermissionStore(null),
+        userSettings: () => const {},
+      );
       const command = 'flutter clean && rm -rf build';
       var asked = 0;
       Future<bool> decide() => handler.decide(
@@ -324,7 +333,10 @@ void main() {
     test(
       '"always deny" on a compound command blocks only that command',
       () async {
-        final handler = HostPermissionHandler(store: PermissionStore(null));
+        final handler = HostPermissionHandler(
+          store: PermissionStore(null),
+          userSettings: () => const {},
+        );
         const compound =
             'mkdir -p /tmp/x && cat > /tmp/x/a.dart <<\'EOF\'\nvoid main() {}\n'
             'EOF\ndart run /tmp/x/a.dart';
@@ -365,7 +377,10 @@ void main() {
       expect(suggestion.segmentRules, ['Bash(curl *)', 'Bash(jq *)']);
       expect(suggestion.broad, 'Bash(curl *)');
 
-      final handler = HostPermissionHandler(store: PermissionStore(null));
+      final handler = HostPermissionHandler(
+        store: PermissionStore(null),
+        userSettings: () => const {},
+      );
       var asked = 0;
       final allowed = await handler.decide(
         toolName: 'Bash',
@@ -452,24 +467,17 @@ void main() {
     );
 
     test(
-      'rm and other risky commands are offered only as the exact command',
+      'rm and other risky commands always ask: nothing is offered for them',
       () {
         const command = 'rm -rf build && flutter test && rm -f a.log';
         final s = PermissionSuggester.suggest('Bash', const {
           'command': command,
         });
-        expect(s.segmentRules, [
-          'Bash(rm -rf build)',
-          'Bash(flutter *)',
-          'Bash(rm -f a.log)',
-        ]);
-        expect(s.segmentRules, isNot(contains('Bash(rm *)')));
+        expect(s.segmentRules, ['Bash(flutter *)']);
+        expect(s.note, 'rm always asks');
         final saved = [for (final r in s.segmentRules) _rule(r)];
-        // Remembering covers this exact command again...
-        expect(_bash(saved, command), isTrue);
-        // ...but not a different rm.
-        expect(_bash(saved, 'rm -rf ~'), isNull);
-        expect(_bash(saved, 'flutter test && rm -rf lib'), isNull);
+        expect(_bash(saved, 'flutter test'), isTrue);
+        expect(_bash(saved, command), isNull);
       },
     );
   });

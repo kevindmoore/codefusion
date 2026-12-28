@@ -1,7 +1,9 @@
 import 'package:codefusion_host/src/permissions/permission_path.dart';
+import 'package:codefusion_host/src/permissions/reader_commands.dart';
 import 'package:codefusion_host/src/permissions/redirect_policy.dart';
 import 'package:codefusion_host/src/permissions/shell_command_parser.dart';
 import 'package:codefusion_host/src/permissions/symlink_resolver.dart';
+import 'package:codefusion_host/src/permissions/temp_remove.dart';
 import 'package:core/core.dart';
 
 /// Decides whether saved [PermissionRule]s already answer a tool request, so
@@ -38,15 +40,18 @@ class PermissionRuleMatcher {
     'wait',
     'break',
     'continue',
+    'exit',
+    ':',
     'command', // only `command -v` keeps this name: a lookup
   };
 
-  /// Programs that delete, move, change ownership or take over things. An
+  /// Programs that delete, change ownership or take over things. An
   /// allow rule for one of these covers only its exact text: `Bash(rm -f *)`
   /// allows the literal `rm -f *`, never `rm -f ~/.zshrc`. (Deny rules still
-  /// use `*` as a wildcard.)
+  /// use `*` as a wildcard.) An `rm` of temporary files needs no rule: see
+  /// [TempRemove].
   static const exactOnlyCommands = {
-    'rm', 'rmdir', 'mv', 'chmod', 'chown', 'sudo', 'kill', 'killall', //
+    'rm', 'rmdir', 'chown', 'sudo', 'killall', //
     'pkill', 'dd', 'shred', 'truncate',
   };
 
@@ -88,13 +93,15 @@ class PermissionRuleMatcher {
   /// it runs (including inside `$(...)`) and each one is harmless or matches
   /// an allow rule. A redirect into a file is fine inside the project at
   /// [root] or under `/tmp` (see [RedirectPolicy]); anywhere else the command
-  /// needs an exact rule.
+  /// needs an exact rule. [readers] are the read-only programs allowed
+  /// without a rule here (see [ReaderCommands.allowedFor]).
   static bool? evaluate(
     Iterable<PermissionRule> rules,
     String toolName,
     Map<String, Object?> input, {
     String? home,
     String? root,
+    Set<String> readers = const {},
   }) {
     final allows = rules.where((r) => r.allow).map((r) => r.pattern).toList();
     final denies = rules.where((r) => !r.allow).map((r) => r.pattern);
@@ -133,33 +140,86 @@ class PermissionRuleMatcher {
 
     final command = (input['command'] as String?)?.trim() ?? '';
     final parsed = ShellCommandParser.parse(command);
+    final tempRemoves = parsed.opaque
+        ? const <ShellSimpleCommand>{}
+        : TempRemove.among(parsed.commands, root: root);
     for (final pattern in denies) {
-      if (matchesCommand(pattern, command) ||
+      // This one is about the disk, not `/tmp`. Any other rule against `rm`
+      // still refuses temporary files too.
+      final exempt = pattern == removeBelowRootRule
+          ? tempRemoves
+          : const <ShellSimpleCommand>{};
+      if (matchesCommand(pattern, TempRemove.without(command, exempt)) ||
           parsed.commands.any(
             (c) =>
-                matchesCommand(pattern, c.raw) ||
-                (c.text.isNotEmpty && matchesCommand(pattern, c.text)),
+                !exempt.contains(c) &&
+                (matchesCommand(pattern, c.raw) ||
+                    (c.text.isNotEmpty && matchesCommand(pattern, c.text))),
           )) {
         return false;
       }
     }
     if (allows.any((p) => _parse(p) == ('Bash', command))) return true;
     if (parsed.opaque || parsed.commands.isEmpty) return null;
-    if (!RedirectPolicy.allSafe(
+    final outside = RedirectPolicy.unsafeTargets(
       parsed.commands,
       root: root,
       home: home,
       assignments: parsed.assignments,
-    )) {
-      return null;
-    }
+      variables: parsed.variables,
+    );
+    if (!outside.every((t) => allowsWrite(rules, t, home: home))) return null;
     final everyCommandAllowed = parsed.commands.every(
       (c) =>
-          (!c.unsafe &&
-              (_harmless(c) || allows.any((p) => allowsCommand(p, c.text)))) ||
-          (c.unsafe && allows.any((p) => matchesExactCommand(p, c.raw))),
+          tempRemoves.contains(c) ||
+          (c.variables.every((v) => allowsVariable(allows, v, c)) &&
+              allowsProgram(allows, c, readers: readers)),
     );
     return everyCommandAllowed ? true : null;
+  }
+
+  /// Whether the user's file rules let a redirect touch [target], a path
+  /// outside the project: some `Edit(folder/**)` allows it and none denies.
+  static bool allowsWrite(
+    Iterable<PermissionRule> rules,
+    String target, {
+    String? home,
+  }) {
+    final path = _expandHome(target, home);
+    if (!PermissionPath.isAbsolute(path) ||
+        RegExp(r'[$`*?\[\]{}\\]').hasMatch(path)) {
+      return false;
+    }
+    bool hit(PermissionRule r) =>
+        _matchesPath(r.pattern, 'Edit', path, home: home, deny: !r.allow);
+    return rules.any((r) => r.allow && hit(r)) &&
+        !rules.any((r) => !r.allow && hit(r));
+  }
+
+  /// Whether setting [variable] in [c] is allowed: `Bash(PATH=*)` covers any
+  /// value; an older rule may name the whole text.
+  static bool allowsVariable(
+    Iterable<String> allows,
+    String variable,
+    ShellSimpleCommand c,
+  ) => allows.any(
+    (p) => p == 'Bash($variable=*)' || matchesExactCommand(p, c.raw),
+  );
+
+  /// Whether the program [c] runs is allowed, its variables aside.
+  static bool allowsProgram(
+    Iterable<String> allows,
+    ShellSimpleCommand c, {
+    Set<String> readers = const {},
+  }) {
+    if (allows.any((p) => matchesExactCommand(p, c.raw))) return true;
+    if (c.unsafe) return false;
+    if (c.name.isEmpty) return c.variables.isNotEmpty;
+    // `export X=1` does nothing but set the variables checked by name.
+    if (c.name == 'export' && !c.text.contains(' -')) return true;
+    return _harmless(c) ||
+        (readers.contains(c.name) && ReaderCommands.onlyReads(c)) ||
+        allows.any((p) => allowsCommand(p, c.text));
   }
 
   /// Input key listing extra paths a file request touches, such as the

@@ -14,11 +14,13 @@ String formatEffortLabel(String effort) => switch (effort) {
 extension ProviderKindDisplay on ProviderKind {
   static const _defaultLevels = ['low', 'medium', 'high', 'xhigh', 'max'];
   static const _agyLevels = ['low', 'medium', 'high'];
+  static const _grokLevels = ['low', 'medium', 'high', 'xhigh'];
 
   String get displayName => switch (this) {
     ProviderKind.claudeCode => 'Claude',
     ProviderKind.codex => 'Codex',
     ProviderKind.antigravity => 'Antigravity',
+    ProviderKind.grok => 'Grok',
     ProviderKind.openCode => 'OpenCode',
     ProviderKind.lmStudio => 'LM Studio',
   };
@@ -77,6 +79,10 @@ extension ProviderKindDisplay on ProviderKind {
       (id: 'gemini-4-neon', label: 'Gemini 4 Neon', levels: _agyLevels),
       (id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', levels: _agyLevels),
       (id: 'claude-opus-5-5', label: 'Claude Opus 5.5', levels: _agyLevels),
+    ],
+    ProviderKind.grok => const [
+      (id: 'grok-4.7', label: 'Grok 4.7', levels: _grokLevels),
+      (id: 'grok-4.6', label: 'Grok 4.6', levels: _grokLevels),
     ],
     ProviderKind.openCode => const [
       (id: 'google/gemini-4-argon', label: 'google/gemini-4-argon', levels: []),

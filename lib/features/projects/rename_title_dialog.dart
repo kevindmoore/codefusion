@@ -22,7 +22,16 @@ class _RenameTitleDialogState extends State<RenameTitleDialog> {
   @override
   void initState() {
     super.initState();
-    _controller = TextEditingController(text: widget.initialTitle);
+    // Selected, so typing replaces the old name.
+    _controller = TextEditingController.fromValue(
+      TextEditingValue(
+        text: widget.initialTitle,
+        selection: TextSelection(
+          baseOffset: 0,
+          extentOffset: widget.initialTitle.length,
+        ),
+      ),
+    );
   }
 
   @override

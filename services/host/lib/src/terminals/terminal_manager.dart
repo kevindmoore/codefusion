@@ -207,6 +207,10 @@ class TerminalManager {
     ]);
   }
 
+  /// Forgets the output kept for the shell, except [keep] (the prompt). The
+  /// shell itself is not touched.
+  void clear(String id, {String keep = ''}) => _require(id).scrollback = keep;
+
   /// Ends the shell (and whatever it is running) and forgets it.
   Future<void> close(String id) async {
     final s = _sessions.remove(id);

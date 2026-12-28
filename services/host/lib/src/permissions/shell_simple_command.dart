@@ -5,6 +5,7 @@ class ShellSimpleCommand {
     required this.text,
     required this.name,
     required this.unsafe,
+    this.variables = const {},
     this.redirects = const [],
   });
 
@@ -19,10 +20,13 @@ class ShellSimpleCommand {
   /// The executable, e.g. `dart`. Empty when it could not be identified.
   final String name;
 
-  /// Sets a variable that is not known to be harmless (`PATH`,
-  /// `GIT_EXTERNAL_DIFF`...) or has no identifiable executable. A wildcard
-  /// rule never approves it.
+  /// Has no identifiable executable, or writes a file its arguments name. A
+  /// wildcard rule never approves it.
   final bool unsafe;
+
+  /// Variables it sets that are not known to be harmless (`PATH`,
+  /// `GIT_EXTERNAL_DIFF`...). Each needs its own rule, by name: `PATH=*`.
+  final Set<String> variables;
 
   /// Files it writes or reads through a redirection (`> out.txt`,
   /// `< in.txt`, `>&file`), as written. `/dev/null` and descriptors are left

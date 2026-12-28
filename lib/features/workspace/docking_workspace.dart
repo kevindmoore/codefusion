@@ -239,6 +239,25 @@ class DockingWorkspace extends StatelessWidget {
           child: MultiSplitView(
             axis: axis,
             controller: controller,
+            // Kept in the layout, or the next rebuild would undo it.
+            onDividerDragEnd: (_) => _updateLayout(
+              _replaceNode(
+                layoutSignal.value,
+                node,
+                DockSplit(
+                  axis: axis,
+                  weights: [
+                    for (var i = 0; i < children.length; i++)
+                      switch (visibleChildren.indexOf(children[i])) {
+                        final v when v >= 0 =>
+                          controller.areas[v].flex ?? visibleWeights[v],
+                        _ => i < weights.length ? weights[i] : 1.0,
+                      },
+                  ],
+                  children: children,
+                ),
+              ),
+            ),
             // The divider is the gap between floating panels: canvas shows
             // through, and a thin accent line appears only while resizing.
             dividerBuilder:

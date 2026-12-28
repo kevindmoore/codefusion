@@ -1,6 +1,9 @@
+import 'package:codefusion_host/src/permissions/shell_arithmetic.dart';
 import 'package:codefusion_host/src/permissions/shell_command_normalizer.dart';
+import 'package:codefusion_host/src/permissions/shell_expansion.dart';
 import 'package:codefusion_host/src/permissions/shell_parse_result.dart';
 import 'package:codefusion_host/src/permissions/shell_simple_command.dart';
+import 'package:codefusion_host/src/permissions/shell_variables.dart';
 
 export 'package:codefusion_host/src/permissions/shell_parse_result.dart';
 export 'package:codefusion_host/src/permissions/shell_simple_command.dart';
@@ -10,7 +13,7 @@ export 'package:codefusion_host/src/permissions/shell_simple_command.dart';
 /// judged on its own and quoted text is never mistaken for a command.
 ///
 /// It fails closed: syntax it does not fully model (`$'...'`, `$[...]`,
-/// arithmetic on names, `[[ ]]`, `let`, function definitions, arrays,
+/// arithmetic on names that may not be numbers, `[[ ]]`, `let`, function definitions, arrays,
 /// subscripted or indirect `${...}`) marks the result [ShellParseResult.opaque],
 /// so the command needs an exact rule or a prompt.
 class ShellCommandParser {
@@ -18,14 +21,16 @@ class ShellCommandParser {
 
   static ShellParseResult parse(String script) {
     final p = _Parser(script)..parseList(inSubstitution: false);
+    final variables = ShellVariables(script, p.commands);
     final resolved = <String, String>{
-      for (final e in p.assignments.entries)
-        if (e.value != null) e.key: e.value!,
+      for (final MapEntry(:key, :value) in p.assignments.entries)
+        if (value != null && variables.setOnce(key)) key: value,
     };
     return ShellParseResult(
       List.unmodifiable(p.commands),
-      opaque: p.opaque,
+      opaque: p.opaque || !ShellArithmetic.onlySums(script, p.sums, p.commands),
       assignments: Map.unmodifiable(resolved),
+      variables: variables,
     );
   }
 }
@@ -45,9 +50,8 @@ class _Parser {
 
   static const _separators = ';&|<>()\n';
 
-  /// Arithmetic made only of numbers and operators. Anything else (a name,
-  /// `$x`, `a[...]`) is evaluated recursively by bash and can run `$(...)`.
-  static final _plainArithmetic = RegExp(r'^[0-9\s+\-*/%()<>=!&|^~?:,]*$');
+  /// The text inside each `$((...))`, for [ShellArithmetic] to judge.
+  final sums = <String>[];
 
   String _at(int index) => index < src.length ? src[index] : '';
 
@@ -242,7 +246,7 @@ class _Parser {
   /// plain variable: a subscript, indirection (`${!x}`) or substring offset
   /// (`${x:1}`) is arithmetic that can run `$(...)`.
   void _checkBraceExpansion(int at) {
-    if (!_simpleBrace(src, at)) opaque = true;
+    if (!ShellExpansion.simpleBrace(src, at)) opaque = true;
   }
 
   /// `${...}`: read to its closing `}` as one unit, so text inside it (a
@@ -269,40 +273,6 @@ class _Parser {
       i = j + 1;
     }
     buf.write(src.substring(start, i));
-  }
-
-  static bool _simpleBrace(String s, int at) {
-    var j = at + 2;
-    if (j < s.length && s[j] == '#') j++;
-    final nameStart = j;
-    if (j < s.length && RegExp(r'[0-9@*#?$!-]').hasMatch(s[j]) && j == at + 2) {
-      // Special and positional parameters such as `${1}` or `${@}`.
-      j++;
-    } else {
-      while (j < s.length && RegExp(r'[A-Za-z0-9_]').hasMatch(s[j])) {
-        j++;
-      }
-    }
-    if (j == nameStart) return false;
-    final rest = j < s.length ? s[j] : '';
-    if (rest == '}') return true;
-    if (rest == ':') {
-      final op = j + 1 < s.length ? s[j + 1] : '';
-      return '-=+?'.contains(op) && op.isNotEmpty;
-    }
-    return '-=+?%#/^,'.contains(rest) && rest.isNotEmpty;
-  }
-
-  /// Expansions in [text] (an unquoted heredoc body or similar) that could
-  /// run a command.
-  static bool _expandsCommands(String text) {
-    if (text.contains(r'$(') || text.contains('`') || text.contains(r'$[')) {
-      return true;
-    }
-    for (var j = text.indexOf(r'${'); j >= 0; j = text.indexOf(r'${', j + 1)) {
-      if (!_simpleBrace(text, j)) return true;
-    }
-    return false;
   }
 
   void _readDoubleQuoted(StringBuffer buf) {
@@ -347,6 +317,7 @@ class _Parser {
     final inner = src.substring(start + 1, end).replaceAll(r'\`', '`');
     final sub = _Parser(inner)..parseList(inSubstitution: false);
     commands.addAll(sub.commands);
+    sums.addAll(sub.sums);
     opaque = opaque || sub.opaque;
     buf.write(src.substring(start, end + 1));
     i = end + 1;
@@ -356,8 +327,7 @@ class _Parser {
     final start = i;
     if (src.startsWith(r'$((', i)) {
       if (_skipArithmetic(start + 3, depth: 2)) {
-        final body = src.substring(start + 3, i - 2);
-        if (!_plainArithmetic.hasMatch(body)) opaque = true;
+        sums.add(src.substring(start + 3, i - 2));
         buf.write(src.substring(start, i));
         return;
       }
@@ -404,7 +374,7 @@ class _Parser {
           break;
         }
         final quoted = src.substring(i + 1, end);
-        if (c == '"' && _expandsCommands(quoted)) opaque = true;
+        if (c == '"' && ShellExpansion.runsCommands(quoted)) opaque = true;
         word.write(quoted);
         i = end + 1;
       } else if (c == r'\') {
@@ -456,7 +426,9 @@ class _Parser {
     }
     // An unquoted heredoc body expands `$(...)`, `$[...]` and `${a[...]}`,
     // which can run a command.
-    if (!doc.quoted && _expandsCommands(body.toString())) opaque = true;
+    if (!doc.quoted && ShellExpansion.runsCommands(body.toString())) {
+      opaque = true;
+    }
   }
 
   void _addCommand(String raw, List<String> redirects) {
@@ -465,14 +437,15 @@ class _Parser {
     _recordBareAssignment(trimmed);
     final normalized = ShellCommandNormalizer.normalize(trimmed);
     if (normalized == null) {
-      // A bare `> file` (or `} > file`) still writes a file.
+      // `> file`, `} > file` and `done < file` run nothing but still touch a
+      // file: the same as `: > file`, judged by where the file is.
       if (redirects.isNotEmpty) {
         commands.add(
           ShellSimpleCommand(
             raw: trimmed,
-            text: '',
-            name: '',
-            unsafe: true,
+            text: ':',
+            name: ':',
+            unsafe: false,
             redirects: redirects,
           ),
         );
@@ -486,6 +459,7 @@ class _Parser {
         text: normalized.text,
         name: normalized.name,
         unsafe: normalized.unsafe,
+        variables: normalized.variables,
         redirects: redirects,
       ),
     );

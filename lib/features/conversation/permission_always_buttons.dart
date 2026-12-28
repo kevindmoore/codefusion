@@ -43,7 +43,7 @@ class PermissionAlwaysButtons extends StatefulWidget {
   /// Whether [rule] covers only one exact command (`Bash(rm -rf build)`)
   /// rather than a program with any arguments (`Bash(ls *)`).
   static bool isExactCommand(String rule) =>
-      rule.startsWith('Bash(') && rule.endsWith(')') && !rule.endsWith(' *)');
+      rule.startsWith('Bash(') && rule.endsWith(')') && !rule.endsWith('*)');
 
   /// Whether [rule] is long, multi-line, or compound and should be shown as a
   /// structured breakdown rather than a single-line truncated chip.
@@ -76,12 +76,12 @@ class PermissionAlwaysButtons extends StatefulWidget {
 }
 
 class _PermissionAlwaysButtonsState extends State<PermissionAlwaysButtons> {
-  /// Start unchecked: commands that delete, move or take over things, which
-  /// are better approved each time. Unchecked commands still run now; they
-  /// are just asked about again.
+  /// Start unchecked: commands that delete or take over things, which are
+  /// better approved each time. Unchecked commands still run now; they are
+  /// just asked about again.
   static const _defaultUnchecked = {
     'cd', 'pushd', 'popd', 'export', 'unset', //
-    'rm', 'rmdir', 'mv', 'chmod', 'chown', 'sudo', 'kill', 'killall',
+    'rm', 'rmdir', 'chown', 'sudo', 'killall',
     'pkill', 'dd', 'shred', 'truncate',
   };
 
@@ -130,6 +130,9 @@ class _PermissionAlwaysButtonsState extends State<PermissionAlwaysButtons> {
 
   String _label(String rule) {
     final desc = PermissionAlwaysButtons.describe(rule);
+    if (rule.startsWith('Edit(')) {
+      return 'files in ${rule.substring(5, rule.length - 1)}';
+    }
     return PermissionAlwaysButtons.isExactCommand(rule)
         ? '$desc (only this)'
         : desc;
@@ -139,6 +142,10 @@ class _PermissionAlwaysButtonsState extends State<PermissionAlwaysButtons> {
     final desc = PermissionAlwaysButtons.describe(rule);
     final what = PermissionAlwaysButtons.isExactCommand(rule)
         ? 'exactly "$desc"'
+        : desc.endsWith('=*')
+        ? 'setting ${desc.substring(0, desc.length - 2)} to any value'
+        : !rule.startsWith('Bash(')
+        ? desc
         : '${desc.replaceAll(RegExp(r' \*$'), '')} with any arguments';
     return selected
         ? 'Allowed from now on: $what'

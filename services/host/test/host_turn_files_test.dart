@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:codefusion_host/src/host_service.dart';
@@ -180,6 +181,128 @@ void main() {
         {for (final f in history.turnFiles!) f.path},
         {'tracked.txt', 'edited.txt', 'new.txt'},
       );
+    });
+  });
+
+  group('in the transcript', () {
+    late CodeFusionDatabase db;
+    late CodeFusionHostService host;
+    late HostClient client;
+    late String convId;
+    void Function(String dir) work = (_) {};
+    var fails = false;
+
+    Future<void> open({File? kept}) async {
+      db = CodeFusionDatabase(NativeDatabase(File('${logDir.path}/t.db')));
+      host = CodeFusionHostService(
+        db: db,
+        providerRegistry: ProviderRegistry()
+          ..register(_EditingAdapter((d) => work(d), fail: fails)),
+        hostLogPath: '${logDir.path}/host.log',
+        turnFilesFile: kept,
+      );
+      await host.start();
+      client = HostClient(Uri.parse('ws://127.0.0.1:${host.port}'));
+      await client.connect();
+      final project = await client.addProject(repo.path);
+      convId = (await client.listConversations(project.id)).first.id;
+    }
+
+    Future<void> close() async {
+      await client.dispose();
+      await host.stop();
+      await db.close();
+    }
+
+    Future<void> turn(String text, void Function(String dir) edit) async {
+      work = edit;
+      final done = client.events.firstWhere(
+        (e) =>
+            e.method == HostMethods.eventAgentDelta &&
+            e.payload['done'] == true,
+      );
+      await client.sendMessage(
+        convId,
+        text,
+        executeProvider: true,
+        provider: ProviderKind.claudeCode,
+        workingDirectory: repo.path,
+      );
+      await done.timeout(const Duration(seconds: 15));
+    }
+
+    /// Each user message, with the files listed under it.
+    Future<List<(String, Set<String>)>> lists() async {
+      final out = <(String, Set<String>)>[];
+      for (final m in await client.listConversationMessages(convId)) {
+        if (m.role == 'user') out.add((m.text, {}));
+        if (m.role != 'files') continue;
+        for (final f in jsonDecode(m.toolDetails!) as List) {
+          out.last.$2.add((f as Map)['path'] as String);
+        }
+      }
+      return out;
+    }
+
+    tearDown(() => fails = false);
+
+    test('every turn keeps its own list, after a restart too', () async {
+      await open();
+      await turn('first', edits);
+      await turn('a question', (_) {});
+      await turn(
+        'second',
+        (d) => File('$d/tracked.txt').writeAsStringSync('three three\n'),
+      );
+      const expected = [
+        ('first', {'tracked.txt', 'edited.txt', 'new.txt'}),
+        ('a question', <String>{}),
+        ('second', {'tracked.txt'}),
+      ];
+      void check(List<(String, Set<String>)> got) {
+        expect([for (final g in got) g.$1], [for (final e in expected) e.$1]);
+        expect([for (final g in got) g.$2], [for (final e in expected) e.$2]);
+      }
+
+      check(await lists());
+      await close();
+      await open();
+      check(await lists());
+      await close();
+    });
+
+    test('a failed turn keeps its list', () async {
+      fails = true;
+      await open();
+      await turn('go', edits);
+      expect((await lists()).single.$2, hasLength(3));
+      await close();
+    });
+
+    test('a list saved before this is moved into its chat, once', () async {
+      await open();
+      await turn('old', (_) {});
+      await close();
+      final kept = File('${logDir.path}/kept.json')
+        ..writeAsStringSync(
+          jsonEncode({
+            convId: [
+              {'path': 'a.dart', 'status': 'M', 'additions': 1, 'deletions': 0},
+            ],
+            'gone': [
+              {'path': 'b.dart', 'status': 'M', 'additions': 1, 'deletions': 0},
+            ],
+          }),
+        );
+      for (var i = 0; i < 2; i++) {
+        await open(kept: kept);
+        final rows = [
+          for (final m in await client.listConversationMessages(convId))
+            if (m.role == 'files') m.text,
+        ];
+        expect(rows, ['Changed 1 file']);
+        await close();
+      }
     });
   });
 

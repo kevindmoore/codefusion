@@ -17,6 +17,7 @@ import 'package:material_ui/material_ui.dart';
 Map<String, WorkspacePanelDescriptor> buildWorkspacePanelRegistry({
   required WorkspaceStore store,
   required void Function(String panelId) focusPanel,
+  VoidCallback? onOpenProject,
   VoidCallback? onReviewChanges,
 }) {
   return {
@@ -27,6 +28,7 @@ Map<String, WorkspacePanelDescriptor> buildWorkspacePanelRegistry({
       builder: (_) => ProjectsPanel(
         store: store,
         onOpenConversation: () => focusPanel('conversation'),
+        onOpenProject: onOpenProject,
       ),
     ),
     'conversation': WorkspacePanelDescriptor(

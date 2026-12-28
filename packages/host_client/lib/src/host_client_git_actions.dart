@@ -101,6 +101,19 @@ extension HostClientGitActions on HostClient {
     return (res['sha'] as String?) ?? '';
   }
 
+  /// A commit message AI wrote for the staged changes, or for all of them
+  /// when nothing is staged. [notes] is what the user already typed.
+  Future<String> suggestCommitMessage(
+    String executionDir, {
+    String notes = '',
+  }) async {
+    final res = await request(HostMethods.gitSuggestCommitMessage, {
+      'executionDir': executionDir,
+      'notes': notes,
+    });
+    return (res['message'] as String?) ?? '';
+  }
+
   Future<String> pushChanges(String executionDir) async {
     final res = await request(HostMethods.gitPush, {
       'executionDir': executionDir,

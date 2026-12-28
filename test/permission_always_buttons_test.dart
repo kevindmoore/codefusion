@@ -370,7 +370,9 @@ void main() {
     },
   );
 
-  testWidgets('without Host rules, the chat-wide allow stays', (tester) async {
+  testWidgets('without Host rules, the project-wide allow stays', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -389,7 +391,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Allow for this chat'), findsOneWidget);
+    expect(find.text('Allow for this project'), findsOneWidget);
     expect(find.byKey(const ValueKey('deny-menu')), findsNothing);
   });
 }

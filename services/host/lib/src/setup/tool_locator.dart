@@ -41,6 +41,7 @@ class ToolLocator {
     '~/.npm-global/bin',
     '~/.bun/bin',
     '~/.opencode/bin',
+    '~/.grok/bin',
     '~/.lmstudio/bin',
     '/opt/homebrew/bin',
     '/usr/local/bin',
@@ -64,6 +65,7 @@ class ToolLocator {
       if (home.isNotEmpty) ...[
         w.join(home, '.local', 'bin'),
         w.join(home, '.bun', 'bin'),
+        w.join(home, '.grok', 'bin'),
         w.join(home, '.lmstudio', 'bin'),
       ],
       if (local.isNotEmpty) ...[

@@ -24,6 +24,12 @@ extension WorkspaceSyncEvents on WorkspaceStore {
         final id = payload['id'];
         if (id is String) removeConversation(id);
         return true;
+      case HostMethods.eventPermissionDangerChanged:
+        final id = payload['projectId'];
+        if (id is String) {
+          dangerProjects.apply(id, enabled: payload['enabled'] == true);
+        }
+        return true;
       case HostMethods.eventProjectUpdated:
         final raw = payload['project'];
         if (raw is! Map) return true;

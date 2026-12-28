@@ -57,6 +57,12 @@ class InstallRecipes {
     'antigravity' => [
       if (isWindows) _winget('Google.AntigravityCLI', signIn: 'agy'),
     ],
+    'grok' => [
+      if (isWindows)
+        _powershell('irm https://x.ai/cli/install.ps1 | iex', 'grok login')
+      else
+        _bash('curl -fsSL https://x.ai/cli/install.sh | bash', 'grok login'),
+    ],
     'git' => [if (isWindows) _winget('Git.Git')],
     'cloudflared' => [
       if (isWindows)

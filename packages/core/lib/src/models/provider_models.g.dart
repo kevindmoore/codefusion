@@ -35,6 +35,7 @@ const _$ProviderKindEnumMap = {
   ProviderKind.claudeCode: 'claudeCode',
   ProviderKind.codex: 'codex',
   ProviderKind.antigravity: 'antigravity',
+  ProviderKind.grok: 'grok',
   ProviderKind.openCode: 'openCode',
   ProviderKind.lmStudio: 'lmStudio',
 };

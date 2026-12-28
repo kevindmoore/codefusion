@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:core/core.dart';
 import 'package:core/io.dart';
 
 /// Builds the one settings document CodeFusion hands Claude Code with
@@ -36,14 +37,30 @@ class ClaudeSettingsComposer {
   static Map<String, Object?> loadMerged(
     String workingDirectory, {
     String? home,
-  }) {
+  }) => _mergeFiles(sourceFiles(workingDirectory, home: home));
+
+  /// Only the project's own files. They may restrict what runs, but what
+  /// they allow is not the user's word (see [loadUser]).
+  static Map<String, Object?> loadProject(String workingDirectory) =>
+      _mergeFiles(sourceFiles(workingDirectory).skip(1));
+
+  static Map<String, Object?> _mergeFiles(Iterable<File> files) {
     var merged = <String, Object?>{};
-    for (final file in sourceFiles(workingDirectory, home: home)) {
+    for (final file in files) {
       final layer = _readJsonObject(file);
       if (layer != null) merged = merge(merged, layer);
     }
     return merged;
   }
+
+  /// Only the user's own `~/.claude/settings.json`: a project's files come
+  /// with its repository, so they are not the user's word.
+  static Map<String, Object?> loadUser({String? home}) =>
+      _readJsonObject(sourceFiles('', home: home).first) ?? const {};
+
+  /// The [list] (`allow`, `ask` or `deny`) of [settings]' permissions.
+  static List<String> rules(Map<String, Object?> settings, String list) =>
+      _stringList(_permissions(settings)[list]);
 
   /// Merges [over] onto [base] the way Claude Code layers settings: objects
   /// merge key by key, lists concatenate without duplicates, and any other
@@ -87,7 +104,8 @@ class ClaudeSettingsComposer {
   }
 
   /// [merged] with deny rules moved to `ask` and [protectedRules] as the
-  /// only deny rules.
+  /// only deny rules. [removeBelowRootRule] is asked of the Host instead,
+  /// which refuses it for everything but temporary files.
   static Map<String, Object?> compose(
     Map<String, Object?> merged,
     List<String> protectedRules,
@@ -98,8 +116,14 @@ class ClaudeSettingsComposer {
       ...ask,
       for (final rule in overridableRules(merged, protectedRules))
         if (!ask.contains(rule)) rule,
+      if (protectedRules.contains(removeBelowRootRule) &&
+          !ask.contains(removeBelowRootRule))
+        removeBelowRootRule,
     ];
-    permissions['deny'] = List<String>.from(protectedRules);
+    permissions['deny'] = [
+      for (final rule in protectedRules)
+        if (rule != removeBelowRootRule) rule,
+    ];
     return {...merged, 'permissions': permissions};
   }
 

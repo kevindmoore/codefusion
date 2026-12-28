@@ -62,7 +62,7 @@ void main() {
 
     // List providers and switch provider with context handoff
     final providers = await client.listProviders();
-    expect(providers.length, 5);
+    expect(providers.length, 6);
 
     final switched = await client.switchProvider(
       conversation: conv.copyWith(nativeSessionId: 'old-codex-id'),

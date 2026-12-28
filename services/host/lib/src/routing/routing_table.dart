@@ -44,12 +44,17 @@ class RoutingTable {
   }
 
   /// Keeps the effort inside what each provider accepts: Antigravity stops at
-  /// `high`; OpenCode and LM Studio take none.
+  /// `high`, Grok at `xhigh`; OpenCode and LM Studio take none.
   static RoutingTarget fitEffort(RoutingTarget t) => switch (t.provider) {
     ProviderKind.antigravity => (
       provider: t.provider,
       model: t.model,
       effort: (t.effort == 'xhigh' || t.effort == 'max') ? 'high' : t.effort,
+    ),
+    ProviderKind.grok => (
+      provider: t.provider,
+      model: t.model,
+      effort: t.effort == 'max' ? 'xhigh' : t.effort,
     ),
     ProviderKind.openCode || ProviderKind.lmStudio => (
       provider: t.provider,

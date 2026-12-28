@@ -28,6 +28,21 @@ void main() {
       expect(composed['hooks'], {'Stop': []});
     });
 
+    test('the Host, not Claude, decides rm -rf below the root', () {
+      const rule = 'Bash(rm -rf /*)';
+      final composed = ClaudeSettingsComposer.compose(
+        {
+          'permissions': {
+            'deny': [rule],
+          },
+        },
+        [rule, 'Bash(rm -rf /)'],
+      );
+      final perms = composed['permissions']! as Map;
+      expect(perms['deny'], ['Bash(rm -rf /)']);
+      expect(perms['ask'], [rule]);
+    });
+
     test('merges user, project and local files in Claude order', () {
       final home = Directory.systemTemp.createTempSync('cf-home-');
       final project = Directory.systemTemp.createTempSync('cf-proj-');

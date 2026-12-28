@@ -48,6 +48,13 @@ abstract final class HostMethods {
   static const permissionRulesList = 'permission.rules.list';
   static const permissionRulesDelete = 'permission.rules.delete';
 
+  /// `{'projectIds'}`: the projects in danger mode, whose requests the
+  /// Host approves without asking (never `rm -rf` or a question).
+  static const permissionDangerList = 'permission.danger.list';
+
+  /// `{'projectId', 'enabled'}`: turns danger mode on or off.
+  static const permissionDangerSet = 'permission.danger.set';
+
   static const layoutGet = 'layout.get';
   static const layoutSave = 'layout.save';
 
@@ -75,6 +82,11 @@ abstract final class HostMethods {
   static const gitStageHunk = 'git.stageHunk';
   static const gitStagedFiles = 'git.stagedFiles';
   static const gitCommit = 'git.commit';
+
+  /// Has AI write a commit message for the staged changes, or for all
+  /// uncommitted ones when nothing is staged. Commits nothing. Payload:
+  /// `{'executionDir', 'notes'}`; returns `{'message'}`.
+  static const gitSuggestCommitMessage = 'git.suggestCommitMessage';
   static const gitPush = 'git.push';
 
   static const fsList = 'fs.list';
@@ -120,6 +132,7 @@ abstract final class HostMethods {
   static const terminalInput = 'terminal.input';
   static const terminalResize = 'terminal.resize';
   static const terminalClose = 'terminal.close';
+  static const terminalClear = 'terminal.clear';
   static const terminalList = 'terminal.list';
 
   static const moduleList = 'module.list';
@@ -170,6 +183,9 @@ abstract final class HostMethods {
   /// `{'requestId', 'conversationId'}`: a prompt was answered (by any client),
   /// or abandoned. Every client drops its card so none is left stale.
   static const eventPermissionResolved = 'permission.resolved';
+
+  /// `{'projectId', 'enabled'}`: some client changed danger mode.
+  static const eventPermissionDangerChanged = 'permission.danger.changed';
   static const eventRunnerLog = 'runner.log';
   static const eventRunnerStatus = 'runner.status';
 

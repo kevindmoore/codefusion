@@ -13,7 +13,7 @@ enum ConversationStatus {
   failed,
 }
 
-enum ProviderKind { claudeCode, codex, antigravity, openCode, lmStudio }
+enum ProviderKind { claudeCode, codex, antigravity, grok, openCode, lmStudio }
 
 @freezed
 abstract class Conversation with _$Conversation {

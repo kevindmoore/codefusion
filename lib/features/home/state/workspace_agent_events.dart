@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:codefusion/features/home/state/workspace_message_queue.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
@@ -178,6 +179,25 @@ extension WorkspaceAgentEvents on WorkspaceStore {
         ),
       );
     }
+    // The turn's own list, under its reply, as the Host saves it.
+    if (done && rawTurnFiles is List && rawTurnFiles.isNotEmpty) {
+      final details = jsonEncode(rawTurnFiles);
+      final known = current.reversed
+          .takeWhile((e) => e.role != 'user')
+          .any((e) => e.role == 'files' && e.toolDetails == details);
+      if (!known) {
+        current.add(
+          ChatEntry(
+            id: 'files-${DateTime.now().microsecondsSinceEpoch}',
+            role: 'files',
+            text: rawTurnFiles.length == 1
+                ? 'Changed 1 file'
+                : 'Changed ${rawTurnFiles.length} files',
+            toolDetails: details,
+          ),
+        );
+      }
+    }
 
     messagesByConversation.value = {
       ...messagesByConversation.value,
@@ -305,19 +325,14 @@ extension WorkspaceAgentEvents on WorkspaceStore {
     }
   }
 
-  Future<void> setAutoApprove(String conversationId, bool enabled) async {
-    final next = Set<String>.from(autoApproveConversations.value);
-    if (enabled) {
-      next.add(conversationId);
-    } else {
-      next.remove(conversationId);
-    }
-    autoApproveConversations.value = next;
+  /// Turns danger mode on or off for one project, all its chats included.
+  Future<void> setDangerMode(String projectId, bool enabled) async {
+    await dangerProjects.set(projectId, enabled: enabled);
     if (enabled) {
       // Questions and `rm -rf` stay with the user when auto-approve is
       // turned on.
       final matching = pendingPermissions.value
-          .where((p) => p.conversationId == conversationId && !p.needsUser)
+          .where((p) => inDangerMode(p.conversationId) && !p.needsUser)
           .toList();
       for (final perm in matching) {
         await respondToPermission(perm.requestId, true);

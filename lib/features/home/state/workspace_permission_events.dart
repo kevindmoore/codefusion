@@ -6,13 +6,22 @@ import 'package:host_client/host_client.dart';
 /// Permission prompts and questions from the Host: live as they are sent,
 /// and caught up on every connect.
 extension WorkspacePermissionEvents on WorkspaceStore {
-  /// One `permission.requested` payload: answered at once when the chat is
-  /// in auto-approve (never an agent's question or an `rm -rf`), else shown
-  /// with a notification.
+  /// Whether the project of [conversationId] is in danger mode.
+  bool inDangerMode(String conversationId) =>
+      conversationsByProject.value.entries.any(
+        (e) =>
+            dangerProjects.ids.value.contains(e.key) &&
+            e.value.any((c) => c.id == conversationId),
+      );
+
+  /// One `permission.requested` payload: answered at once when its project
+  /// is in danger mode (never an agent's question or an `rm -rf`), else shown
+  /// with a notification. The Host answers these itself; doing it here too
+  /// covers a prompt sent just before danger mode went on, and an older
+  /// Host.
   void handlePermissionRequested(Map<String, Object?> payload) {
     final permission = PendingPermission.fromPayload(payload);
-    if (autoApproveConversations.value.contains(permission.conversationId) &&
-        !permission.needsUser) {
+    if (inDangerMode(permission.conversationId) && !permission.needsUser) {
       if (client.isConnected) {
         unawaited(client.respondToPermission(permission.requestId, true));
       }
@@ -43,6 +52,7 @@ extension WorkspacePermissionEvents on WorkspaceStore {
   /// elsewhere meanwhile are dropped. An older Host without the list keeps
   /// what is shown.
   Future<void> syncPendingPermissions() async {
+    await dangerProjects.sync();
     final List<Map<String, Object?>> open;
     try {
       open = await client.pendingPermissionRequests();

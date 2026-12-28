@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:codefusion_host/src/commit_message_writer.dart';
 import 'package:codefusion_host/src/file_text_editor.dart';
 import 'package:codefusion_host/src/git_engine.dart';
 import 'package:codefusion_host/src/git_image_reader.dart';
@@ -8,10 +9,42 @@ import 'package:core/core.dart';
 import 'package:path/path.dart' as p;
 
 class HostGitHandler {
-  HostGitHandler({required this.gitEngine, required this.pathPolicy});
+  HostGitHandler({
+    required this.gitEngine,
+    required this.pathPolicy,
+    this.commitMessages,
+  });
+
+  static const methods = {
+    HostMethods.projectWorktrees,
+    HostMethods.gitCaptureBaseline,
+    HostMethods.gitGetChanges,
+    HostMethods.gitGetFileDiff,
+    HostMethods.gitFileImages,
+    HostMethods.gitLog,
+    HostMethods.gitCreateWorktree,
+    HostMethods.gitRemoveWorktree,
+    HostMethods.gitBranches,
+    HostMethods.gitCreateBranch,
+    HostMethods.gitSwitchBranch,
+    HostMethods.gitStage,
+    HostMethods.gitUnstage,
+    HostMethods.gitStageHunk,
+    HostMethods.gitStagedFiles,
+    HostMethods.gitSuggestCommitMessage,
+    HostMethods.gitCommit,
+    HostMethods.gitPush,
+    HostMethods.fsList,
+    HostMethods.fsRead,
+    HostMethods.fsReadText,
+    HostMethods.fsWriteText,
+  };
 
   final GitEngine gitEngine;
   final HostPathPolicy pathPolicy;
+
+  /// Writes suggested commit messages; the Claude CLI by default.
+  final CommitMessageWriter? commitMessages;
 
   /// Every directory a client names must be inside a registered project.
   Future<String> _dir(Map<String, Object?> payload, String key) =>
@@ -147,6 +180,13 @@ class HostGitHandler {
           await _dir(payload, 'executionDir'),
         );
         return {'paths': paths};
+
+      case HostMethods.gitSuggestCommitMessage:
+        final message = await (commitMessages ?? CommitMessageWriter()).write(
+          await _dir(payload, 'executionDir'),
+          notes: payload['notes'] as String? ?? '',
+        );
+        return {'message': message};
 
       case HostMethods.gitCommit:
         final sha = await gitEngine.commit(

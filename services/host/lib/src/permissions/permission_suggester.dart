@@ -1,22 +1,28 @@
 import 'package:codefusion_host/src/permissions/permission_path.dart';
 import 'package:codefusion_host/src/permissions/permission_rule_matcher.dart';
+import 'package:codefusion_host/src/permissions/reader_commands.dart';
 import 'package:codefusion_host/src/permissions/redirect_policy.dart';
 import 'package:codefusion_host/src/permissions/shell_command_extractor.dart';
 import 'package:codefusion_host/src/permissions/shell_command_parser.dart';
+import 'package:codefusion_host/src/permissions/temp_remove.dart';
 import 'package:core/core.dart';
 
-/// The rules a permission prompt offers to remember: one for exactly this
-/// request, one broader rule, and (for compound shell commands) one rule per
-/// command so the user can toggle individual commands on/off.
+/// The rules a permission prompt offers to remember: one broader rule, and
+/// for shell commands one per program, variable or folder that is new, so the
+/// user can toggle them. [exact] is only for denying exactly this request.
 ///
 /// [alreadyAllowed] names the programs in the command that saved rules
 /// already allow (`git`, `tail`). They are not offered again; the prompt
 /// lists them so it is clear what is new.
+///
+/// A shell rule is never one exact command line, which would hardly ever
+/// match again. [note] says what will ask again whatever is saved, and why.
 typedef PermissionSuggestion = ({
   String exact,
   String broad,
   List<String> segmentRules,
   List<String> alreadyAllowed,
+  String? note,
 });
 
 /// Builds the "Always allow / Always deny" choices for a permission prompt.
@@ -29,7 +35,8 @@ class PermissionSuggester {
   /// For Bash, extracts one rule per actual command (ignoring parameters,
   /// heredoc bodies, quoted separators, and shell keywords). If a segment hits
   /// a provider deny rule in [overridableRules], that rule is used so allowing
-  /// it covers every command the deny rule would have blocked.
+  /// it covers every command the deny rule would have blocked. [readers]
+  /// need no rule here (see [ReaderCommands.allowedFor]).
   static PermissionSuggestion suggest(
     String toolName,
     Map<String, Object?> input, {
@@ -37,6 +44,7 @@ class PermissionSuggester {
     Iterable<PermissionRule> savedRules = const [],
     String? home,
     String? root,
+    Set<String> readers = const {},
   }) {
     if (toolName == 'Bash') {
       final command = (input['command'] as String?)?.trim() ?? '';
@@ -48,98 +56,85 @@ class PermissionSuggester {
         for (final r in savedRules)
           if (r.allow) r.pattern,
       ];
-      // Per-segment rules can never approve an opaque script or a redirect
-      // outside the project / `/tmp`. Offer the exact whole command then.
-      final needsWholeExact =
-          parsed.opaque ||
-          parsed.commands.isEmpty ||
-          !RedirectPolicy.allSafe(
+      final segmentRules = <String>[];
+      final alreadyAllowed = <String>[];
+      final notes = <String>[];
+      String? matchedOverridable;
+      void offer(String rule) {
+        if (!segmentRules.contains(rule)) segmentRules.add(rule);
+      }
+
+      final outside =
+          RedirectPolicy.unsafeTargets(
             parsed.commands,
             root: root,
             home: home,
             assignments: parsed.assignments,
+            variables: parsed.variables,
+          ).where(
+            (t) =>
+                !PermissionRuleMatcher.allowsWrite(savedRules, t, home: home),
           );
-      if (needsWholeExact) {
-        final alreadyAllowed = <String>[];
-        for (final c in parsed.commands) {
-          if (c.name.isEmpty ||
-              c.unsafe ||
-              PermissionRuleMatcher.harmlessCommands.contains(c.name)) {
-            continue;
-          }
-          if (allows.any(
-                (p) => PermissionRuleMatcher.allowsCommand(p, c.text),
-              ) &&
-              !alreadyAllowed.contains(c.name)) {
-            alreadyAllowed.add(c.name);
-          }
+      for (final target in outside) {
+        final folder = RedirectPolicy.folderToOffer(target, home);
+        if (folder != null) {
+          offer('Edit($folder/**)');
+        } else {
+          notes.add('it uses $target, outside the project');
         }
-        final over = _matchingOverridable(overridableRules, command);
-        final rule = over ?? 'Bash($command)';
-        return (
-          exact: 'Bash($command)',
-          broad: rule,
-          segmentRules: [rule],
-          alreadyAllowed: alreadyAllowed,
-        );
       }
-      final segmentRules = <String>[];
-      final alreadyAllowed = <String>[];
-      String? matchedOverridable;
+      if (parsed.opaque || parsed.commands.isEmpty) {
+        notes.add('it has shell syntax CodeFusion cannot check');
+      }
+      final tempRemoves = TempRemove.among(parsed.commands, root: root);
       for (final c in parsed.commands) {
-        if (c.unsafe) {
-          if (c.raw.isEmpty) continue;
-          if (allows.any(
-            (p) => PermissionRuleMatcher.matchesExactCommand(p, c.raw),
-          )) {
-            final label = c.name.isNotEmpty ? c.name : c.raw;
-            if (!alreadyAllowed.contains(label)) {
-              alreadyAllowed.add(label);
-            }
-            continue;
+        if (tempRemoves.contains(c)) continue;
+        for (final v in c.variables) {
+          if (!PermissionRuleMatcher.allowsVariable(allows, v, c)) {
+            offer('Bash($v=*)');
           }
-          final over = _matchingOverridable(overridableRules, c.raw);
-          final rule = over ?? 'Bash(${c.raw})';
-          matchedOverridable ??= over;
-          if (!segmentRules.contains(rule)) {
-            segmentRules.add(rule);
-          }
-          continue;
         }
-        if (c.name.isEmpty) continue;
-        if (PermissionRuleMatcher.harmlessCommands.contains(c.name)) continue;
-        // Already approved: nothing to decide about this part.
-        if (allows.any((p) => PermissionRuleMatcher.allowsCommand(p, c.text))) {
-          if (!alreadyAllowed.contains(c.name)) {
+        if (PermissionRuleMatcher.allowsProgram(allows, c, readers: readers)) {
+          final builtin =
+              c.name.isEmpty ||
+              c.name == 'export' ||
+              PermissionRuleMatcher.harmlessCommands.contains(c.name);
+          if (!builtin && !alreadyAllowed.contains(c.name)) {
             alreadyAllowed.add(c.name);
           }
           continue;
         }
         final over = _matchingOverridable(overridableRules, c.text);
-        final exactOnly = ShellCommandExtractor.exactOnlyCommands.contains(
-          c.name,
-        );
-        final rule =
-            over ?? (exactOnly ? 'Bash(${c.text})' : 'Bash(${c.name} *)');
         matchedOverridable ??= over;
-        if (!segmentRules.contains(rule)) {
-          segmentRules.add(rule);
+        if (over != null) {
+          offer(over);
+        } else if (c.unsafe) {
+          final what = c.name.isNotEmpty
+              ? 'this use of ${c.name} writes a file'
+              : 'it runs a program whose name is not clear';
+          if (!notes.contains(what)) notes.add(what);
+        } else if (ShellCommandExtractor.exactOnlyCommands.contains(c.name)) {
+          final what = '${c.name} always asks';
+          if (!notes.contains(what)) notes.add(what);
+        } else {
+          offer('Bash(${c.name} *)');
         }
       }
-      if (segmentRules.isEmpty) {
-        // Every program is allowed (or none is nameable), yet the command
-        // still asked: it writes outside the project, or uses syntax that
-        // cannot be checked. Only this exact command can be remembered.
-        segmentRules.add('Bash($command)');
-      }
+      // In syntax that cannot be checked, a word may only look like a
+      // program, and allowing it would not stop the next prompt.
+      if (parsed.opaque) segmentRules.clear();
       matchedOverridable ??= _matchingOverridable(overridableRules, command);
-      final broad =
-          matchedOverridable ?? _pickDefaultBroad(segmentRules, savedRules);
+      final exact = 'Bash($command)';
       return (
-        exact: 'Bash($command)',
-        broad: broad,
+        exact: exact,
+        broad:
+            matchedOverridable ??
+            (segmentRules.isEmpty
+                ? exact
+                : _pickDefaultBroad(segmentRules, savedRules)),
         segmentRules: segmentRules,
         alreadyAllowed: alreadyAllowed,
+        note: notes.isEmpty ? null : notes.join('; '),
       );
     }
     if (_fileTools.contains(toolName) || toolName == 'NotebookEdit') {
@@ -155,6 +150,7 @@ class PermissionSuggester {
         broad: broad,
         segmentRules: [broad],
         alreadyAllowed: const [],
+        note: null,
       );
     }
     if (toolName == 'WebFetch') {
@@ -170,6 +166,7 @@ class PermissionSuggester {
     broad: rule,
     segmentRules: [rule],
     alreadyAllowed: const [],
+    note: null,
   );
 
   static String? _matchingOverridable(

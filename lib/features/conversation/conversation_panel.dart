@@ -280,9 +280,17 @@ class _ConversationPanelState extends State<ConversationPanel> {
               changed: widget.store.changedFiles.value,
               projectRoot: widget.store.selectedProject.value?.rootPath,
             );
-        final turnFiles = knownTurnFiles ?? const <GitChangedFile>[];
-        final isAutoApprove = widget.store.autoApproveConversations.value
-            .contains(conv.id);
+        // Each turn's list is part of the transcript. This one is drawn at
+        // the end only when the Host saved none for the turn (an older Host).
+        final listed = entries.reversed
+            .takeWhile((e) => e.role != 'user')
+            .any((e) => e.role == 'files');
+        final turnFiles = listed
+            ? const <GitChangedFile>[]
+            : knownTurnFiles ?? const <GitChangedFile>[];
+        final isAutoApprove = widget.store.dangerProjects.ids.value.contains(
+          conv.projectId,
+        );
         // Tool rows show while the agent is still adding them, then fold
         // into one line so a long turn doesn't bury the conversation.
         final items = _grouper.group(
@@ -367,14 +375,14 @@ class _ConversationPanelState extends State<ConversationPanel> {
                           ),
                         ),
                         tooltip:
-                            'Approve every command in this chat without '
+                            'Approve every command in this project without '
                             'asking. rm -rf and questions still ask you; '
                             'protected commands are still refused.',
                         selected: isAutoApprove,
                         selectedColor: Theme.of(context).colorScheme.error,
                         visualDensity: VisualDensity.compact,
                         onSelected: (enabled) =>
-                            widget.store.setAutoApprove(conv.id, enabled),
+                            widget.store.setDangerMode(conv.projectId, enabled),
                       ),
                       if (compact)
                         IconButton(
@@ -434,6 +442,16 @@ class _ConversationPanelState extends State<ConversationPanel> {
                             files: turnFiles,
                             onReviewAll: () => _review(turnFiles),
                             onReviewFile: (f) => _review(turnFiles, open: f),
+                          );
+                        }
+                        if (items[i] case MessageItem(:final entry)
+                            when entry.role == 'files') {
+                          final files = entry.changedFiles;
+                          return TurnChangedFilesCard(
+                            key: ValueKey('files-${entry.id}'),
+                            files: files,
+                            onReviewAll: () => _review(files),
+                            onReviewFile: (f) => _review(files, open: f),
                           );
                         }
                         // Copied text keeps each paragraph, list item and
@@ -506,7 +524,7 @@ class _ConversationPanelState extends State<ConversationPanel> {
                       onAllowOncePermission: (perm) => widget.store
                           .respondToPermission(perm.requestId, true),
                       onAllowAlwaysPermission: (_) =>
-                          widget.store.setAutoApprove(conv.id, true),
+                          widget.store.setDangerMode(conv.projectId, true),
                       onRememberPermission: (perm, allow, remember, rules) =>
                           widget.store.respondToPermission(
                             perm.requestId,

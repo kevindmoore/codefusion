@@ -93,7 +93,7 @@ void main() {
         isNull,
       );
       expect(_bash([_rule('Bash(rm -rf build)')], 'rm -rf build'), isTrue);
-      expect(_bash([_rule('Bash(mv *)')], 'mv a ~/.zshrc'), isNull);
+      expect(_bash([_rule('Bash(chown *)')], 'chown me a'), isNull);
       // Deny rules keep their wildcard.
       expect(_bash([_rule('Bash(rm *)', allow: false)], 'rm -f a'), isFalse);
     });
@@ -249,7 +249,10 @@ void main() {
   });
 
   test('protected rules are refused by decide for every provider', () async {
-    final handler = HostPermissionHandler(store: PermissionStore(null));
+    final handler = HostPermissionHandler(
+      store: PermissionStore(null),
+      userSettings: () => const {},
+    );
     var asked = 0;
     Future<bool> decide(String tool, Map<String, Object?> input) =>
         handler.decide(

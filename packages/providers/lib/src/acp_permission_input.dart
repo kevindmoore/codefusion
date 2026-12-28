@@ -17,7 +17,13 @@ class AcpPermissionInput {
     Map<String, Object?> toolCall,
   ) {
     final title = (toolCall['title'] as String?)?.trim() ?? '';
-    final kind = (toolCall['kind'] as String?) ?? '';
+    final kind = switch (toolCall) {
+      {'kind': final String kind} => kind,
+      // Grok's first message about a call has its kind only in here.
+      {'_meta': {'x.ai/tool': {'kind': 'write'}}} => 'edit',
+      {'_meta': {'x.ai/tool': {'kind': final String kind}}} => kind,
+      _ => '',
+    };
     final raw = toolCall['rawInput'];
     final input = raw is Map
         ? raw.cast<String, Object?>()
@@ -31,10 +37,16 @@ class AcpPermissionInput {
         if (p is String && p.isNotEmpty && !found.contains(p)) found.add(p);
       }
 
-      // Antigravity names its inputs `Path`, `TargetFile`, `AbsolutePath`.
+      // Antigravity names its inputs `Path`, `TargetFile`, `AbsolutePath`;
+      // Grok reads a `target_file`.
       for (final key in const [
         'file_path', 'path', 'absolute_path', 'Path', 'TargetFile', //
-        'AbsolutePath', 'source', 'source_path', 'old_path', 'from',
+        'AbsolutePath',
+        'target_file',
+        'source',
+        'source_path',
+        'old_path',
+        'from',
         'destination', 'destination_path', 'new_path', 'target_path', 'to',
         'Destination', 'DestinationPath', 'TargetPath', 'NewPath',
       ]) {

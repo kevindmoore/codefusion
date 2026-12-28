@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:codefusion_host/src/setup/tool_locator.dart';
 import 'package:core/core.dart';
+import 'package:providers/providers.dart';
 
 /// Runs a found tool and returns its exit code and output.
 typedef SetupRun =
@@ -70,6 +71,14 @@ class SetupChecker {
       executable: 'agy',
       docsUrl: 'https://antigravity.google',
       provider: ProviderKind.antigravity,
+    ),
+    (
+      id: 'grok',
+      name: 'Grok',
+      kind: SetupItemKind.provider,
+      executable: GrokSetup.executable,
+      docsUrl: 'https://docs.x.ai',
+      provider: ProviderKind.grok,
     ),
     (
       id: 'opencode',

@@ -46,6 +46,9 @@ class FakeHostClient extends HostClient {
   Map<String, List<Conversation>> conversations = const {};
   Map<String, List<ConversationMessage>> history = const {};
 
+  /// The changed files the Host has kept, per conversation.
+  Map<String, List<GitChangedFile>> turnFiles = const {};
+
   /// Drops the connection the way a dead socket would.
   void drop() {
     connected = false;
@@ -124,8 +127,10 @@ class FakeHostClient extends HostClient {
   Future<
     ({List<ConversationMessage> messages, List<GitChangedFile>? turnFiles})
   >
-  conversationHistory(String conversationId) async =>
-      (messages: history[conversationId] ?? const [], turnFiles: null);
+  conversationHistory(String conversationId) async => (
+    messages: history[conversationId] ?? const [],
+    turnFiles: turnFiles[conversationId],
+  );
 
   @override
   Future<Conversation> createConversation({
@@ -225,12 +230,23 @@ class FakeHostClient extends HostClient {
     Map<String, Object?> payload = const {},
   ]) async => switch (method) {
     HostMethods.permissionPending => {'requests': openPermissions},
+    HostMethods.permissionDangerList => {'projectIds': ?dangerIds?.toList()},
+    HostMethods.permissionDangerSet => _setDanger(payload),
     HostMethods.gitFileImages => fileImages,
     _ => const {},
   };
 
   /// The answer to `git.fileImages`: base64 `before`/`after`, `tooLarge`.
   Map<String, Object?> fileImages = const {};
+
+  /// The projects the Host has in danger mode; `null` is an older Host.
+  Set<String>? dangerIds;
+
+  Map<String, Object?> _setDanger(Map<String, Object?> payload) {
+    final id = payload['projectId']! as String;
+    payload['enabled'] == true ? dangerIds?.add(id) : dangerIds?.remove(id);
+    return const {};
+  }
 
   /// Prompts the Host has open, for `permission.pending`.
   List<Map<String, Object?>> openPermissions = [];

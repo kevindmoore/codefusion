@@ -11,6 +11,7 @@ typedef DiscoveredModel = ({String id, String label, List<String> levels});
 class ModelDiscoveryService {
   ModelDiscoveryService({
     this.openCodeExecutable = 'opencode',
+    this.grokExecutable,
     this.environment,
     this.timeout = const Duration(seconds: 20),
     Future<List<DiscoveredModel>> Function()? claudeModels,
@@ -25,6 +26,9 @@ class ModelDiscoveryService {
 
   /// The `opencode` CLI, found on PATH by default.
   final String openCodeExecutable;
+
+  /// The `grok` CLI; `null` looks in PATH and its installer's folder.
+  final String? grokExecutable;
 
   /// The environment CLIs are started from (the Host's by default), minus
   /// [ProviderEnvironment.paidApiKeys].
@@ -63,6 +67,9 @@ class ModelDiscoveryService {
 
       case ProviderKind.antigravity:
         return _discoverAgyModels();
+
+      case ProviderKind.grok:
+        return _discoverGrokModels();
 
       case ProviderKind.openCode:
         return _discoverOpenCodeModels();
@@ -107,6 +114,31 @@ class ModelDiscoveryService {
     }
     return const [
       (id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', levels: _claudeLevels),
+    ];
+  }
+
+  /// `grok models` asks xAI for the account's models and saves them, with
+  /// their effort levels, in a file; its own output has only the ids.
+  Future<List<DiscoveredModel>> _discoverGrokModels() async {
+    final setup = GrokSetup(environment: environment);
+    final env = PlatformEnv(environment: environment);
+    try {
+      await _run(
+        grokExecutable ??
+            env.resolveExecutable(
+              GrokSetup.executable,
+              extraDirs: env.toolInstallDirs,
+            ),
+        ['models'],
+        extra: await setup.prepare(),
+      );
+      final models = await setup.cachedModels();
+      if (models.isNotEmpty) return models;
+    } catch (_) {}
+    const levels = ['low', 'medium', 'high', 'xhigh'];
+    return const [
+      (id: 'grok-4.7', label: 'Grok 4.7', levels: levels),
+      (id: 'grok-4.6', label: 'Grok 4.6', levels: levels),
     ];
   }
 
@@ -195,14 +227,15 @@ class ModelDiscoveryService {
   /// hangs is killed rather than left running.
   Future<({int exitCode, String stdout})?> _run(
     String executable,
-    List<String> args,
-  ) async {
+    List<String> args, {
+    Map<String, String> extra = const {},
+  }) async {
     final Process process;
     try {
       process = await Process.start(
         executable,
         args,
-        environment: ProviderEnvironment.forChild(environment),
+        environment: {...ProviderEnvironment.forChild(environment), ...extra},
         includeParentEnvironment: false,
         runInShell: false,
       );

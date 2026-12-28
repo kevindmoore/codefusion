@@ -52,6 +52,12 @@ class TurnFilesStore {
     if (_load().remove(conversationId) != null) _save();
   }
 
+  /// The conversations with a kept list that names files.
+  Map<String, List<Map<String, Object?>>> get nonEmpty => {
+    for (final e in _load().entries)
+      if (e.value.isNotEmpty) e.key: e.value,
+  };
+
   void _save() {
     final file = _file;
     if (file == null) return;

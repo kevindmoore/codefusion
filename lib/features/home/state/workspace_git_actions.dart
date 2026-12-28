@@ -158,6 +158,28 @@ extension WorkspaceGitActions on WorkspaceStore {
     return sha;
   }
 
+  /// Has AI describe the changes and puts the text in the commit message
+  /// box, in place of what was there (which it was given as notes). Anything
+  /// typed meanwhile is kept above it.
+  Future<void> suggestCommitMessage() async {
+    final projectId = selectedProjectId.value;
+    final dir =
+        activeBaseline.value?.executionDir ?? selectedProject.value?.rootPath;
+    if (dir == null || !client.isConnected) {
+      throw StateError('Connect to Host and select a project first.');
+    }
+    final before = commitDraftMessage.value;
+    final message = await client.suggestCommitMessage(dir, notes: before);
+    // The box is shared, so an answer for a project the user has left would
+    // end up in the wrong commit.
+    if (selectedProjectId.value != projectId || message.isEmpty) return;
+    if (commitDraftMessage.value == before) {
+      commitDraftMessage.value = message;
+    } else {
+      appendCommitNote(message);
+    }
+  }
+
   Future<String?> pushChanges() async {
     final dir =
         activeBaseline.value?.executionDir ?? selectedProject.value?.rootPath;

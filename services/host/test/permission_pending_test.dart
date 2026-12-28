@@ -24,7 +24,10 @@ void main() {
 
   setUp(() {
     db = CodeFusionDatabase(NativeDatabase.memory());
-    permissions = HostPermissionHandler(store: PermissionStore(null));
+    permissions = HostPermissionHandler(
+      store: PermissionStore(null),
+      userSettings: () => const {},
+    );
     reporter = AgentTurnReporter(
       db: db,
       emitEvent: (_, _) {},

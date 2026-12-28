@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:codefusion/app/app_shortcuts.dart';
@@ -14,6 +13,7 @@ import 'package:codefusion/features/home/presentation/host_connection_banner.dar
 import 'package:codefusion/features/home/presentation/keyboard_shortcuts_dialog.dart';
 import 'package:codefusion/features/home/presentation/mobile_workspace.dart';
 import 'package:codefusion/features/home/presentation/workspace_panel_registry.dart';
+import 'package:codefusion/features/home/state/project_panels.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/projects/projects_panel.dart';
 import 'package:codefusion/features/settings/pairing_onboarding.dart';
@@ -57,67 +57,21 @@ class _HomeScreenState extends State<HomeScreen> {
   /// a bottom dock leave each panel too narrow, so a two-column layout is
   /// used instead.
   static const _tabletBreakpoint = 1100.0;
-  final _maximizedPanelId = signal<String?>(null);
-  final _minimizedPanelIds = signal<List<String>>([]);
   final _mobilePanelId = signal<String>('conversation');
-  late final Signal<DockNode> _layoutSignal;
-
-  /// The two-column layout. It is never saved, so the user's desktop layout
-  /// is untouched when the window is narrow for a while.
-  final _tabletSignal = signal<DockNode>(_tabletLayout());
-  bool _tablet = false;
-  Signal<DockNode> get _layout => _tablet ? _tabletSignal : _layoutSignal;
-
-  static DockNode _tabletLayout() => const DockSplit(
-    axis: Axis.horizontal,
-    weights: [0.62, 0.38],
-    children: [
-      DockSplit(
-        axis: Axis.vertical,
-        weights: [0.70, 0.30],
-        children: [
-          DockTabs(panelIds: ['conversation', 'diff', 'files']),
-          DockTabs(panelIds: ['terminal', 'runners', 'logs']),
-        ],
-      ),
-      DockTabs(panelIds: ['projects', 'changes', 'history']),
-    ],
+  final _panels = ProjectPanels(
+    getIt<HostClient>(),
+    getIt<WorkspaceStore>().selectedProjectId,
+    saves: !HomeScreen.isMobileDevice(),
   );
-
-  /// Where the desktop layout is saved on the Host. Version 2 gave the
-  /// Terminal its own area and moved Settings to a window; a layout saved
-  /// before then is left alone and not loaded.
-  static const _layoutId = 'workspace-v2';
 
   /// Git state can change outside CodeFusion (another git client, a
   /// terminal), and the folder watcher may not see it, so the change list is
   /// re-read whenever the window comes back to the front.
   late final AppLifecycleListener _lifecycle;
 
-  /// Projects on the left, the conversation in the middle with the Terminal
-  /// showing under it, changes on the right. Memory and Diagnostics open
-  /// from the side bar when wanted; Settings opens in its own window.
-  DockNode _defaultLayout() => const DockSplit(
-    axis: Axis.horizontal,
-    weights: [0.20, 0.52, 0.28],
-    children: [
-      DockTabs(panelIds: ['projects']),
-      DockSplit(
-        axis: Axis.vertical,
-        weights: [0.68, 0.32],
-        children: [
-          DockTabs(panelIds: ['conversation', 'diff', 'files']),
-          DockTabs(panelIds: ['terminal', 'runners', 'logs']),
-        ],
-      ),
-      DockTabs(panelIds: ['changes', 'history']),
-    ],
-  );
-
   @override
   void initState() {
     super.initState();
-    _layoutSignal = signal<DockNode>(_defaultLayout());
     _lifecycle = AppLifecycleListener(
       // A phone's OS often closes the socket while the app is in the
       // background; reconnect at once rather than wait for the next retry.
@@ -142,7 +96,7 @@ class _HomeScreenState extends State<HomeScreen> {
         await getIt<HostLauncher>().startup;
       }
       await getIt<WorkspaceStore>().connect();
-      await _restoreLayout();
+      await _panels.load();
       await _offerFirstRunSetup();
     });
   }
@@ -174,19 +128,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _lifecycle.dispose();
+    _panels.dispose();
     super.dispose();
-  }
-
-  Future<void> _restoreLayout() async {
-    final client = getIt<HostClient>();
-    if (!client.isConnected) return;
-    try {
-      final raw = await client.loadLayoutJson(_layoutId);
-      if (raw != null && raw.isNotEmpty) {
-        final jsonMap = (jsonDecode(raw) as Map).cast<String, Object?>();
-        _layoutSignal.value = DockNode.fromJson(jsonMap);
-      }
-    } catch (_) {}
   }
 
   /// The phone layout, where Settings stays a page of its own.
@@ -203,98 +146,8 @@ class _HomeScreenState extends State<HomeScreen> {
   void _focusPanel(String panelId) {
     // On the desktop Settings is a window, never a docked tab.
     if (panelId == 'settings') return _openSettings();
-    DockNode activate(DockNode node) {
-      switch (node) {
-        case DockTabs(:final panelIds, :final activeIndex):
-          final idx = panelIds.indexOf(panelId);
-          return idx >= 0 && idx != activeIndex
-              ? DockTabs(panelIds: panelIds, activeIndex: idx)
-              : node;
-        case DockSplit(:final axis, :final weights, :final children):
-          final nextChildren = children.map(activate).toList();
-          var changed = false;
-          for (var i = 0; i < children.length; i++) {
-            if (!identical(children[i], nextChildren[i])) {
-              changed = true;
-              break;
-            }
-          }
-          return changed
-              ? DockSplit(axis: axis, weights: weights, children: nextChildren)
-              : node;
-      }
-    }
-
-    if (_maximizedPanelId.value != null) _maximizedPanelId.value = null;
-    if (_minimizedPanelIds.value.contains(panelId)) {
-      _minimizedPanelIds.value = [
-        for (final id in _minimizedPanelIds.value)
-          if (id != panelId) id,
-      ];
-    }
     _mobilePanelId.value = panelId;
-    var current = _layout.value;
-    if (!_containsPanel(current, panelId)) {
-      current = _appendPanelToRightmostTabs(current, panelId);
-    }
-    final next = activate(current);
-    if (!identical(next, _layout.value)) {
-      _layout.value = next;
-    }
-  }
-
-  void _minimizePanel(String panelId) {
-    if (_maximizedPanelId.value == panelId) {
-      _maximizedPanelId.value = null;
-    }
-    if (!_minimizedPanelIds.value.contains(panelId)) {
-      _minimizedPanelIds.value = [..._minimizedPanelIds.value, panelId];
-    }
-  }
-
-  void _restorePanel(String panelId) => _focusPanel(panelId);
-
-  void _restoreAllMinimized() {
-    _minimizedPanelIds.value = const [];
-  }
-
-  void _resetLayout() {
-    _maximizedPanelId.value = null;
-    _minimizedPanelIds.value = const [];
-    if (_tablet) {
-      _tabletSignal.value = _tabletLayout();
-      return;
-    }
-    final next = _defaultLayout();
-    _layoutSignal.value = next;
-    _persistLayout(next);
-  }
-
-  bool _containsPanel(DockNode node, String panelId) {
-    switch (node) {
-      case DockTabs(:final panelIds):
-        return panelIds.contains(panelId);
-      case DockSplit(:final children):
-        return children.any((c) => _containsPanel(c, panelId));
-    }
-  }
-
-  DockNode _appendPanelToRightmostTabs(DockNode node, String panelId) {
-    switch (node) {
-      case DockTabs(:final panelIds):
-        return DockTabs(
-          panelIds: [...panelIds, panelId],
-          activeIndex: panelIds.length,
-        );
-      case DockSplit(:final axis, :final weights, :final children):
-        if (children.isEmpty) return node;
-        final updated = [...children];
-        updated[updated.length - 1] = _appendPanelToRightmostTabs(
-          updated.last,
-          panelId,
-        );
-        return DockSplit(axis: axis, weights: weights, children: updated);
-    }
+    _panels.focus(panelId);
   }
 
   void _reviewChanges() {
@@ -303,17 +156,6 @@ class _HomeScreenState extends State<HomeScreen> {
     store.refreshChangedFiles();
     _focusPanel('changes');
     _focusPanel('diff');
-  }
-
-  Future<void> _persistLayout(DockNode node) async {
-    final client = getIt<HostClient>();
-    if (!client.isConnected) return;
-    await client.saveLayoutJson(
-      id: _layoutId,
-      name: 'Default Workspace',
-      layoutJson: jsonEncode(node.toJson()),
-      projectId: getIt<WorkspaceStore>().selectedProjectId.value,
-    );
   }
 
   Future<void> _openCommandPalette(BuildContext context) async {
@@ -325,7 +167,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ('Add Project...', () => showAddProjectDialog(context, store)),
         ('New Conversation', () => startNewConversation(store)),
         ('Review Changes', _reviewChanges),
-        ('Reset Workspace Layout', _resetLayout),
+        ('Reset Workspace Layout', _panels.reset),
       ],
       ('Focus Projects Panel', () => _focusPanel('projects')),
       ('Focus AI Conversation', () => _focusPanel('conversation')),
@@ -381,6 +223,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final registry = buildWorkspacePanelRegistry(
       store: store,
       focusPanel: _focusPanel,
+      // A phone shows one panel at a time, so it moves on to the chat. The
+      // docks go back to how the project was left instead.
+      onOpenProject: () {
+        if (_compact) _focusPanel('conversation');
+      },
       onReviewChanges: _reviewChanges,
     );
     // Running the app and reading its logs and diagnostics happen on the
@@ -396,7 +243,7 @@ class _HomeScreenState extends State<HomeScreen> {
       openCommandPalette: () => _openCommandPalette(context),
       focusPanel: _focusPanel,
       reviewChanges: _reviewChanges,
-      resetLayout: _resetLayout,
+      resetLayout: _panels.reset,
     );
     // macOS shows the menus in its menu bar, which also handles their
     // shortcuts. Elsewhere the same shortcuts are bound here (a Material
@@ -419,7 +266,8 @@ class _HomeScreenState extends State<HomeScreen> {
           final isCompact =
               HomeScreen.isMobileDevice() ||
               constraints.maxWidth < _compactBreakpoint;
-          _tablet = !isCompact && constraints.maxWidth < _tabletBreakpoint;
+          _panels.isTablet =
+              !isCompact && constraints.maxWidth < _tabletBreakpoint;
           _compact = isCompact;
           final scaffold = Scaffold(
             appBar: buildHomeAppBar(
@@ -441,34 +289,32 @@ class _HomeScreenState extends State<HomeScreen> {
                           children: [
                             PanelRail(
                               registry: registry,
-                              layoutSignal: _layout,
-                              maximizedPanelId: _maximizedPanelId,
-                              minimizedPanelIds: _minimizedPanelIds,
+                              layoutSignal: _panels.layout,
+                              maximizedPanelId: _panels.maximized,
+                              minimizedPanelIds: _panels.minimized,
                               onOpen: _focusPanel,
                               onOpenSettings: _openSettings,
                             ),
                             Expanded(
                               child: DockingWorkspace(
-                                key: ValueKey(_tablet),
-                                layoutSignal: _layout,
-                                maximizedPanelId: _maximizedPanelId,
-                                minimizedPanelIds: _minimizedPanelIds,
-                                onMinimizePanel: _minimizePanel,
-                                onRestoreAllMinimized: _restoreAllMinimized,
+                                key: ValueKey(_panels.isTablet),
+                                layoutSignal: _panels.layout,
+                                maximizedPanelId: _panels.maximized,
+                                minimizedPanelIds: _panels.minimized,
+                                onMinimizePanel: _panels.minimize,
+                                onRestoreAllMinimized:
+                                    _panels.restoreAllMinimized,
                                 registry: registry,
-                                onLayoutChanged: _tablet
-                                    ? (_) async {}
-                                    : _persistLayout,
                               ),
                             ),
                           ],
                         ),
                       ),
                       MinimizedPanelsBar(
-                        minimizedPanelIds: _minimizedPanelIds,
+                        minimizedPanelIds: _panels.minimized,
                         registry: registry,
-                        onRestore: _restorePanel,
-                        onRestoreAll: _restoreAllMinimized,
+                        onRestore: _focusPanel,
+                        onRestoreAll: _panels.restoreAllMinimized,
                       ),
                     ],
                   ),

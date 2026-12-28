@@ -1,5 +1,4 @@
 import 'package:codefusion/features/conversation/conversation_panel.dart';
-import 'package:codefusion/features/home/state/destructive_command.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:core/core.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -52,6 +51,11 @@ void main() {
         'find . -type d -exec rm -rf {} +',
         'sh -c "rm -rf out"',
         'echo \$(rm -rf x)',
+        'rm \\\n  -rf build',
+        'rm -r \\\r\n  -f build',
+        'sleep 1 &rm -rf build',
+        'rm -r build 2>&1 -f',
+        'rm -r build &>/dev/null -f',
       ]) {
         expect(isForcedRecursiveRemove(command), isTrue, reason: command);
       }
@@ -68,6 +72,7 @@ void main() {
         'grep -rf patterns.txt lib',
         'echo rm',
         'npm run format',
+        'rm -r build & grep -f patterns.txt lib',
       ]) {
         expect(isForcedRecursiveRemove(command), isFalse, reason: command);
       }
@@ -83,34 +88,37 @@ void main() {
           'description': '{"command":${_json(command)}}',
         });
 
-    testWidgets('approves commands in its chat but still asks about rm -rf', (
+    testWidgets(
+      'approves commands in its project but still asks about rm -rf',
+      (tester) async {
+        final host = FakeHostClient();
+        final store = _store(host);
+        await store.connect();
+        await store.setDangerMode('p1', true);
+
+        request(host, 'cat', 'cat lib/main.dart');
+        request(host, 'grep', 'grep -rn TODO lib');
+        request(host, 'rm', 'cd build && rm -rf ios');
+        await tester.pump(const Duration(milliseconds: 10));
+
+        expect(
+          [for (final r in host.permissionResponses) r.requestId],
+          ['cat', 'grep'],
+        );
+        expect(
+          [for (final p in store.pendingPermissions.value) p.requestId],
+          ['rm'],
+        );
+      },
+    );
+
+    testWidgets('only applies to the project it was turned on in', (
       tester,
     ) async {
       final host = FakeHostClient();
       final store = _store(host);
       await store.connect();
-      await store.setAutoApprove('c1', true);
-
-      request(host, 'cat', 'cat lib/main.dart');
-      request(host, 'grep', 'grep -rn TODO lib');
-      request(host, 'rm', 'cd build && rm -rf ios');
-      await tester.pump(const Duration(milliseconds: 10));
-
-      expect(
-        [for (final r in host.permissionResponses) r.requestId],
-        ['cat', 'grep'],
-      );
-      expect(
-        [for (final p in store.pendingPermissions.value) p.requestId],
-        ['rm'],
-      );
-    });
-
-    testWidgets('only applies to the chat it was turned on in', (tester) async {
-      final host = FakeHostClient();
-      final store = _store(host);
-      await store.connect();
-      await store.setAutoApprove('other-chat', true);
+      await store.setDangerMode('other', true);
 
       request(host, 'cat', 'cat lib/main.dart');
       await tester.pump(const Duration(milliseconds: 10));
@@ -137,7 +145,7 @@ void main() {
         ),
       ];
 
-      await store.setAutoApprove('c1', true);
+      await store.setDangerMode('p1', true);
 
       expect([for (final r in host.permissionResponses) r.requestId], ['ls']);
       expect(
@@ -160,7 +168,7 @@ void main() {
 
       await tester.tap(find.text('Danger mode'));
       await tester.pump();
-      expect(store.autoApproveConversations.value, {'c1'});
+      expect(store.dangerProjects.ids.value, {'p1'});
     });
   });
 }

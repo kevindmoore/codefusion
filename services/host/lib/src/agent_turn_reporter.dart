@@ -2,6 +2,7 @@ import 'package:codefusion_host/src/host_log.dart';
 import 'package:codefusion_host/src/permission_broker.dart';
 import 'package:codefusion_host/src/permissions/host_permission_handler.dart';
 import 'package:codefusion_host/src/permissions/permission_suggester.dart';
+import 'package:codefusion_host/src/turn_files_transcript.dart';
 import 'package:core/core.dart';
 import 'package:persistence/persistence.dart';
 
@@ -20,6 +21,7 @@ class AgentTurnReporter {
   final void Function(String method, Map<String, Object?> payload) emitEvent;
   final HostLog log;
   final HostPermissionHandler permissions;
+  late final files = TurnFilesTranscript(db);
 
   /// A short system note in the transcript (like the Auto routing line).
   Future<void> note(String convId, String text) async {
@@ -72,6 +74,7 @@ class AgentTurnReporter {
         ),
       );
     }
+    await files.record(convId, turnChangedFiles);
     final status = moreWaiting
         ? ConversationStatus.working
         : ConversationStatus.idle;
@@ -89,7 +92,12 @@ class AgentTurnReporter {
   }
 
   /// Records a turn that failed outside the provider stream.
-  Future<void> failTurn(String convId, Object e, StackTrace st) async {
+  Future<void> failTurn(
+    String convId,
+    Object e,
+    StackTrace st, {
+    List<Map<String, Object?>>? turnChangedFiles,
+  }) async {
     final errNow = DateTime.now().toUtc();
     // Keep the failure in the conversation, so it is still there after
     // the app or Host restarts.
@@ -102,6 +110,7 @@ class AgentTurnReporter {
         createdAt: errNow,
       ),
     );
+    await files.record(convId, turnChangedFiles);
     await db.updateConversationSession(
       convId,
       status: ConversationStatus.failed,
@@ -120,6 +129,7 @@ class AgentTurnReporter {
       'status': ConversationStatus.failed.name,
       'text': 'Error: $e',
       'done': true,
+      'turnChangedFiles': ?turnChangedFiles,
     });
   }
 
@@ -184,6 +194,7 @@ class AgentTurnReporter {
       'broadRule': suggestion.broad,
       'segmentRules': suggestion.segmentRules,
       'alreadyAllowed': suggestion.alreadyAllowed,
+      'note': ?suggestion.note,
     }, () => permissions.broker.requestApproval(reqId));
     emitEvent(HostMethods.eventPermissionResolved, {
       'requestId': reqId,

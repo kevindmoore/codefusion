@@ -1,4 +1,5 @@
 import 'package:codefusion_host/src/permissions/shell_simple_command.dart';
+import 'package:codefusion_host/src/permissions/shell_variables.dart';
 
 /// The commands a shell script runs.
 class ShellParseResult {
@@ -6,6 +7,7 @@ class ShellParseResult {
     this.commands, {
     required this.opaque,
     this.assignments = const {},
+    this.variables,
   });
 
   /// Every simple command, including those inside `$(...)`, backticks and
@@ -21,7 +23,10 @@ class ShellParseResult {
 
   /// Unambiguous single-assignment local variables (`B=$PWD/build/out`),
   /// used by `RedirectPolicy` to resolve paths like `> $B/test.log`.
-  /// Variables assigned more than once or with dynamic/unsafe values are
-  /// omitted so resolution always fails closed.
+  /// Variables set anywhere else too (a loop, `read`...) or with
+  /// dynamic/unsafe values are omitted so resolution always fails closed.
   final Map<String, String> assignments;
+
+  /// What the script's variables can hold; `null` when not known.
+  final ShellVariables? variables;
 }

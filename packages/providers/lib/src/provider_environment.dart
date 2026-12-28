@@ -19,6 +19,8 @@ class ProviderEnvironment {
     'OPENROUTER_API_KEY',
     'GEMINI_API_KEY',
     'GOOGLE_API_KEY',
+    'XAI_API_KEY',
+    'GROK_DEPLOYMENT_KEY',
     'CLAUDE_CODE_USE_BEDROCK',
     'CLAUDE_CODE_USE_VERTEX',
   };

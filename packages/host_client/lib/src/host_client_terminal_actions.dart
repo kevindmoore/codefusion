@@ -29,6 +29,12 @@ extension HostClientTerminalActions on HostClient {
     {'terminalId': terminalId, 'cols': cols, 'rows': rows},
   );
 
+  /// Drops the output the Host has kept for the shell, except [keep].
+  Future<void> clearTerminal(String terminalId, {String keep = ''}) => request(
+    HostMethods.terminalClear,
+    {'terminalId': terminalId, 'keep': keep},
+  );
+
   Future<void> closeTerminal(String terminalId) =>
       request(HostMethods.terminalClose, {'terminalId': terminalId});
 

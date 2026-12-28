@@ -22,7 +22,7 @@ class PermissionCard extends StatelessWidget {
   final VoidCallback onDeny;
   final VoidCallback onAllowOnce;
 
-  /// Approves every request in this conversation. Shown only when the Host
+  /// Approves every request in this project. Shown only when the Host
   /// sent no rules to save ([onRemember] cannot be offered).
   final VoidCallback onAllowAlways;
 
@@ -33,6 +33,31 @@ class PermissionCard extends StatelessWidget {
     List<String> rules,
   )?
   onRemember;
+
+  /// Which part of a longer command is the reason for asking, so a line that
+  /// starts with an allowed `cat` does not look like `cat` asking again.
+  String? get _reason {
+    if (permission.toolName != 'Bash') return null;
+    final note = permission.note;
+    if (permission.onceOnly) {
+      return note == null
+          ? 'This one can only be allowed once.'
+          : 'Can only be allowed once: $note.';
+    }
+    final names = {
+      if (permission.alreadyAllowed.isNotEmpty || note != null)
+        for (final r in permission.segmentRules)
+          r.startsWith('Bash(')
+              ? PermissionAlwaysButtons.describe(r)
+                    .split(RegExp(r'\s+|='))
+                    .first
+              : 'a file outside the project',
+    };
+    return [
+      if (names.isNotEmpty) 'Asking because of: ${names.join(', ')}',
+      if (note != null) 'Will ask again: $note',
+    ].join('. ').nullIfEmpty;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -83,10 +108,17 @@ class PermissionCard extends StatelessWidget {
                 ),
               ],
             ),
+            if (_reason case final reason?) ...[
+              const SizedBox(height: 4),
+              Text(
+                reason,
+                style: TextStyle(fontSize: 12, color: scheme.tertiary),
+              ),
+            ],
             const SizedBox(height: 8),
             PermissionCommandBox(text: summary.detail),
             const SizedBox(height: 10),
-            if (rule != null && remember != null)
+            if (rule != null && remember != null && !permission.onceOnly)
               PermissionAlwaysButtons(
                 rule: rule,
                 segmentRules: permission.segmentRules,
@@ -105,10 +137,11 @@ class PermissionCard extends StatelessWidget {
                     onPressed: onAllowOnce,
                     child: const Text('Allow once'),
                   ),
-                  FilledButton(
-                    onPressed: onAllowAlways,
-                    child: const Text('Allow for this chat'),
-                  ),
+                  if (!permission.onceOnly)
+                    FilledButton(
+                      onPressed: onAllowAlways,
+                      child: const Text('Allow for this project'),
+                    ),
                 ],
               ),
           ],
@@ -116,6 +149,10 @@ class PermissionCard extends StatelessWidget {
       ),
     );
   }
+}
+
+extension on String {
+  String? get nullIfEmpty => isEmpty ? null : this;
 }
 
 /// The command (or file) a prompt is about, in a quiet monospace box. Long

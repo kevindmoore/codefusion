@@ -60,6 +60,7 @@ dev_dependencies:
   flutter_native_splash: ^2.4.8
   flutter_driver:
     sdk: flutter
+  file_selector_platform_interface: ^2.7.0
 
 
 # The following section is specific to Flutter packages.

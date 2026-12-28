@@ -97,6 +97,12 @@ class LifeOsAdapter implements IntelligenceAdapter {
               'Wrapped via ACP systemPrompt.append + Cortex context injection',
         ),
         ProviderIntelligenceCapability(
+          provider: ProviderKind.grok,
+          supportsFullIntegration: false,
+          supportsWrappedContext: true,
+          note: 'Wrapped context, sent with the first message of a session',
+        ),
+        ProviderIntelligenceCapability(
           provider: ProviderKind.openCode,
           supportsFullIntegration: false,
           supportsWrappedContext: true,

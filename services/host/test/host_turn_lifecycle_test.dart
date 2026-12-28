@@ -93,7 +93,10 @@ void main() {
   late _FakeAdapter codex;
   late List<(String, Map<String, Object?>)> events;
   late ProviderRegistry registry;
-  final permissions = HostPermissionHandler(store: PermissionStore(null));
+  final permissions = HostPermissionHandler(
+    store: PermissionStore(null),
+    userSettings: () => const {},
+  );
 
   setUp(() async {
     db = CodeFusionDatabase(NativeDatabase.memory());

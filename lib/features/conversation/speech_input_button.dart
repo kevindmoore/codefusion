@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:codefusion/features/conversation/macos_speech_guard.dart';
@@ -16,7 +17,8 @@ abstract class SpeechEngine {
     required void Function(String error) onError,
   });
 
-  /// Streams words heard so far; `isFinal` is true for the last result.
+  /// Streams words heard so far; `isFinal` is true for the last result. The
+  /// recognizer may end a session by itself, reported as a status.
   Future<void> listen(void Function(String words, bool isFinal) onWords);
 
   Future<void> stop();
@@ -33,12 +35,6 @@ class SpeechBlocked implements Exception {
 class DeviceSpeechEngine implements SpeechEngine {
   DeviceSpeechEngine({MacosSpeechGuard? macosGuard})
     : _macosGuard = macosGuard ?? MacosSpeechGuard();
-
-  /// Quiet this long after speaking ends dictation.
-  static const silenceTimeout = Duration(seconds: 5);
-
-  /// Longest single dictation, however much is said.
-  static const maxListen = Duration(seconds: 60);
 
   final _speech = SpeechToText();
   final MacosSpeechGuard _macosGuard;
@@ -69,11 +65,8 @@ class DeviceSpeechEngine implements SpeechEngine {
       _speech.listen(
         onResult: (SpeechRecognitionResult r) =>
             onWords(r.recognizedWords, r.finalResult),
-        // Stops once you stop talking, not at a fixed clock, so a long
-        // request is not cut off mid-sentence; the cap ends a mic left on.
+        // No time limits: the user decides when dictation is over.
         listenOptions: SpeechListenOptions(
-          pauseFor: silenceTimeout,
-          listenFor: maxListen,
           partialResults: true,
           cancelOnError: true,
           listenMode: ListenMode.dictation,
@@ -85,7 +78,11 @@ class DeviceSpeechEngine implements SpeechEngine {
 }
 
 /// A small mic at the right of the composer. Tap to speak; the words land in
-/// [controller] after whatever is already typed. Tap again to stop.
+/// [controller] after whatever is already typed.
+///
+/// It listens through pauses until the user taps it again, types, or sends
+/// the message (or leaves the app). Phones end a session after a short
+/// silence whatever they are asked, so a new one is started each time.
 class SpeechInputButton extends StatefulWidget {
   const SpeechInputButton({super.key, required this.controller, this.engine});
 
@@ -103,20 +100,63 @@ class _SpeechInputButtonState extends State<SpeechInputButton> {
   bool? _available;
   bool _listening = false;
 
-  /// The draft as it was when listening began; heard words go after it.
+  /// Lets the recognizer shut down before the next session starts.
+  static const _restartDelay = Duration(milliseconds: 300);
+
+  /// Failures in a row, with nothing heard between, that end dictation.
+  static const _maxFailures = 3;
+
+  /// Errors that only mean nobody spoke.
+  static const _silence = {'error_no_match', 'error_speech_timeout'};
+
+  /// The draft as it was when this session began; heard words go after it.
   String _prefix = '';
+
+  /// What dictation last left in the box. Different text there means the
+  /// user typed or sent it. Null when heard words are no longer wanted.
+  String? _expected;
+  Timer? _restart;
+  int _failures = 0;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onDraftChanged);
+    // Never keep the mic on for an app that is not on screen. Desktops only
+    // report hidden (minimized, say); phones report it before paused.
+    _lifecycle = AppLifecycleListener(
+      onHide: () {
+        if (_listening) _stop();
+      },
+    );
+  }
 
   @override
   void didUpdateWidget(SpeechInputButton old) {
     super.didUpdateWidget(old);
-    // Another conversation's draft: stop writing into the old one.
-    if (old.controller != widget.controller && _listening) _stop();
+    if (old.controller == widget.controller) return;
+    old.controller.removeListener(_onDraftChanged);
+    widget.controller.addListener(_onDraftChanged);
+    // Another conversation's draft: what is heard belongs to the old one.
+    _expected = null;
+    if (_listening) _stop();
   }
 
   @override
   void dispose() {
+    _restart?.cancel();
+    _lifecycle.dispose();
+    widget.controller.removeListener(_onDraftChanged);
     if (_listening) _engine.stop();
     super.dispose();
+  }
+
+  /// Typing or sending ends dictation, and late words are dropped.
+  void _onDraftChanged() {
+    if (_expected == null || widget.controller.text == _expected) return;
+    _expected = null;
+    if (_listening) _stop();
   }
 
   Future<void> _toggle() async {
@@ -128,7 +168,7 @@ class _SpeechInputButtonState extends State<SpeechInputButton> {
       try {
         _available = await _engine.initialize(
           onStatus: _onStatus,
-          onError: (_) => _setListening(false),
+          onError: _onError,
         );
       } on SpeechBlocked catch (e) {
         _available = false;
@@ -147,35 +187,79 @@ class _SpeechInputButtonState extends State<SpeechInputButton> {
           ?.showSnackBar(SnackBar(content: Text(problem)));
       return;
     }
+    _failures = 0;
+    _setListening(true);
+    await _listen();
+  }
+
+  /// Starts one session, adding to whatever is in the box now.
+  Future<void> _listen() async {
     final text = widget.controller.text;
+    _expected = text;
     _prefix = text.isEmpty || text.endsWith(' ') || text.endsWith('\n')
         ? text
         : '$text ';
-    _setListening(true);
     try {
       await _engine.listen(_onWords);
-    } on PlatformException {
-      _setListening(false);
+      // Stopped while it was starting.
+      if (!_listening) await _engine.stop();
+    } on Exception {
+      _giveUp();
     }
   }
 
   Future<void> _stop() async {
+    _restart?.cancel();
     _setListening(false);
     await _engine.stop();
   }
 
   void _onStatus(String status) {
-    if (status == 'done' || status == 'notListening') _setListening(false);
+    if (status == 'done' || status == 'notListening') _listenAgain();
+  }
+
+  void _listenAgain() {
+    if (!mounted || !_listening || (_restart?.isActive ?? false)) return;
+    _restart = Timer(_restartDelay, () {
+      if (mounted && _listening) _listen();
+    });
+  }
+
+  void _onError(String error) {
+    if (!mounted || !_listening) return;
+    if (!_silence.contains(error) && ++_failures >= _maxFailures) {
+      return _giveUp();
+    }
+    _listenAgain();
+  }
+
+  void _giveUp() {
+    if (!mounted || !_listening) return;
+    _stop();
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(
+        content: Text('Dictation stopped: speech recognition is not working.'),
+      ),
+    );
   }
 
   void _onWords(String words, bool isFinal) {
-    if (!mounted || words.isEmpty) return;
-    final text = '$_prefix$words';
-    widget.controller.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: text.length),
-    );
-    if (isFinal) _setListening(false);
+    if (!mounted || _expected == null) return;
+    if (words.isNotEmpty) {
+      _failures = 0;
+      final text = '$_prefix$words';
+      _expected = text;
+      widget.controller.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+    }
+    if (isFinal && _listening) {
+      // This session is over; end it now rather than wait to be told, so
+      // less is missed before the next one.
+      _engine.stop();
+      _listenAgain();
+    }
   }
 
   void _setListening(bool value) {

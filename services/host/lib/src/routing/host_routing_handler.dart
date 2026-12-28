@@ -14,6 +14,14 @@ import 'package:dio/dio.dart';
 /// Auto can run, list the local server's models, and send one sample
 /// prompt as a connection test.
 class HostRoutingHandler {
+  static const methods = {
+    HostMethods.routerGetConfig,
+    HostMethods.routerSaveConfig,
+    HostMethods.routerListModels,
+    HostMethods.routerLocalModels,
+    HostMethods.routerTest,
+  };
+
   HostRoutingHandler({
     required this.configStore,
     OpenAiCompatClassifier? classifier,

@@ -51,6 +51,7 @@ abstract class RoutingDecision with _$RoutingDecision {
     ProviderKind.claudeCode: 'Claude',
     ProviderKind.codex: 'Codex',
     ProviderKind.antigravity: 'Antigravity',
+    ProviderKind.grok: 'Grok',
     ProviderKind.openCode: 'OpenCode',
     ProviderKind.lmStudio: 'LM Studio',
   };

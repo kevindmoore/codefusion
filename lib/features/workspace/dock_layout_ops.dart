@@ -143,3 +143,51 @@ DockTabs _firstLeaf(DockNode node) =>
 
 DockTabs _lastLeaf(DockNode node) =>
     node is DockSplit ? _lastLeaf(node.children.last) : node as DockTabs;
+
+/// Returns [root] with [panelId] in front of its dock, added to the last
+/// dock when it is in none. Returns [root] itself when nothing changes.
+DockNode showPanel(DockNode root, String panelId) {
+  DockNode walk(DockNode node) {
+    switch (node) {
+      case DockTabs(:final panelIds, :final activeIndex):
+        final index = panelIds.indexOf(panelId);
+        return index < 0 || index == activeIndex
+            ? node
+            : DockTabs(panelIds: panelIds, activeIndex: index);
+      case DockSplit(:final axis, :final weights, :final children):
+        final next = children.map(walk).toList();
+        for (var i = 0; i < next.length; i++) {
+          if (!identical(next[i], children[i])) {
+            return DockSplit(axis: axis, weights: weights, children: next);
+          }
+        }
+        return node;
+    }
+  }
+
+  if (_containsPanel(root, panelId)) return walk(root);
+  final last = _lastLeaf(root);
+  return replaceDockNode(
+    root,
+    last,
+    DockTabs(
+      panelIds: [...last.panelIds, panelId],
+      activeIndex: last.panelIds.length,
+    ),
+  );
+}
+
+/// Returns [root] with the first tab of every dock in front.
+DockNode withFirstTabs(DockNode root) => switch (root) {
+  DockTabs(:final panelIds) => DockTabs(panelIds: panelIds),
+  DockSplit(:final axis, :final weights, :final children) => DockSplit(
+    axis: axis,
+    weights: weights,
+    children: children.map(withFirstTabs).toList(),
+  ),
+};
+
+bool _containsPanel(DockNode node, String panelId) => switch (node) {
+  DockTabs(:final panelIds) => panelIds.contains(panelId),
+  DockSplit(:final children) => children.any((c) => _containsPanel(c, panelId)),
+};

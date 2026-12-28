@@ -277,13 +277,15 @@ class AgentTurnStream {
             ended = true;
             await _completed(convId, assistantBuf.toString(), toolErrors);
             recordOutcome(failed: false);
+            final files = await turnChangedFiles();
+            await reporter.files.record(convId, files);
             emitEvent(HostMethods.eventAgentDelta, {
               'conversationId': convId,
               'role': 'assistant',
               'status': _endStatus(convId).name,
               'text': '',
               'done': true,
-              'turnChangedFiles': ?await turnChangedFiles(),
+              'turnChangedFiles': ?files,
             });
           case AgentEventKind.cancelled:
             await stopped();
@@ -315,6 +317,7 @@ class AgentTurnStream {
             convId,
             StateError('The provider ended the turn without a result'),
             StackTrace.current,
+            turnChangedFiles: await turnChangedFiles(),
           );
         }
       }
@@ -323,7 +326,12 @@ class AgentTurnStream {
         if (!ended) await stopped();
       } else {
         recordOutcome(failed: true);
-        await reporter.failTurn(convId, e, st);
+        await reporter.failTurn(
+          convId,
+          e,
+          st,
+          turnChangedFiles: await turnChangedFiles(),
+        );
       }
     } finally {
       claim.end();
@@ -375,6 +383,7 @@ class AgentTurnStream {
         createdAt: errNow,
       ),
     );
+    await reporter.files.record(convId, files);
     await db.updateConversationSession(
       convId,
       status: ConversationStatus.failed,

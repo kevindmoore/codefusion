@@ -4,6 +4,7 @@ typedef NormalizedShellCommand = ({
   String name,
   bool unsafe,
   bool opaque,
+  Set<String> variables,
 });
 
 /// Finds where the executable starts in one simple command, and flags
@@ -71,6 +72,11 @@ class ShellCommandNormalizer {
   static bool _riskyAssignment(String word) =>
       _assignment.hasMatch(word) && !_harmlessVar.hasMatch(word);
 
+  static final _variableName = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*');
+
+  /// The variable [word] (`NAME=value` or `NAME`) sets.
+  static String _nameOf(String word) => _variableName.stringMatch(word)!;
+
   /// Whether `export`/`declare`... argument [word] puts a variable outside
   /// the allowlist into the environment (`export X=1` or `export X`).
   static bool _riskyDeclaration(String word) =>
@@ -92,30 +98,94 @@ class ShellCommandNormalizer {
     );
   }
 
+  static final _duration = RegExp(r'^\d+(\.\d+)?[smhd]?$');
+
+  /// Where the command that `timeout` at [k] runs starts, so `timeout 60
+  /// flutter test` is judged as `flutter test`: a rule for `timeout *` would
+  /// allow any program. `null` when it is not in a form read here.
+  static int? _afterTimeout(List<({String value, int start})> words, int k) {
+    var j = k + 1;
+    while (j < words.length && words[j].value.startsWith('-')) {
+      final option = words[j].value;
+      if (option == '-k' || option == '-s') {
+        j += 2;
+      } else if (option == '--foreground' ||
+          option == '--preserve-status' ||
+          option.startsWith('--kill-after=') ||
+          option.startsWith('--signal=')) {
+        j++;
+      } else {
+        return null;
+      }
+    }
+    if (j + 1 >= words.length || !_duration.hasMatch(words[j].value)) {
+      return null;
+    }
+    // What follows is an argument, never shell syntax: `timeout 5 X=1 cmd`
+    // would run a program named `X=1`.
+    final program = words[j + 1].value;
+    return _validName.hasMatch(program) && !_prefixes.contains(program)
+        ? j + 1
+        : null;
+  }
+
+  /// Whether [words] after a closing keyword are only redirections, as in
+  /// `done < list.txt` (the parser has already recorded their targets).
+  static bool _onlyRedirects(Iterable<({String value, int start})> words) {
+    var isTarget = false;
+    for (final w in words) {
+      if (isTarget) {
+        isTarget = false;
+      } else if (_standaloneRedirect.hasMatch(w.value)) {
+        isTarget = true;
+      } else if (!_attachedRedirect.hasMatch(w.value)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /// `null` when the segment runs nothing (keywords only, a loop header).
   static NormalizedShellCommand? normalize(String raw) {
     final words = _words(raw);
     var unsafe = false;
+    final variables = <String>{};
     final assignments = <String>[];
     var k = 0;
     while (k < words.length) {
       final w = words[k].value;
       if (_opaqueWords.contains(w)) {
-        return (text: raw, name: '', unsafe: true, opaque: true);
+        return (
+          text: raw,
+          name: '',
+          unsafe: true,
+          opaque: true,
+          variables: const {},
+        );
       }
       if (k == 0 && _headers.contains(w)) return null;
-      if (_syntaxOnly.contains(w) && k == words.length - 1) return null;
+      if (_syntaxOnly.contains(w) && _onlyRedirects(words.skip(k + 1))) {
+        return null;
+      }
       // `command -v x` only looks a program up; it is the command itself.
       if (w == 'command' &&
           k + 1 < words.length &&
           (words[k + 1].value == '-v' || words[k + 1].value == '-V')) {
         break;
       }
+      if (w == 'timeout' || w == 'gtimeout') {
+        final inner = _afterTimeout(words, k);
+        if (inner == null) break;
+        k = inner;
+        continue;
+      }
       if (_prefixes.contains(w)) {
         k++;
         if (w == 'env') {
           while (k < words.length && _assignment.hasMatch(words[k].value)) {
-            if (_riskyAssignment(words[k].value)) unsafe = true;
+            if (_riskyAssignment(words[k].value)) {
+              variables.add(_nameOf(words[k].value));
+            }
             k++;
           }
           if (k < words.length && words[k].value.startsWith('-')) {
@@ -144,25 +214,53 @@ class ShellCommandNormalizer {
     if (k >= words.length) {
       // Assignments on their own only reach programs through variables the
       // environment already exports.
-      if (assignments.any(_exportedRisk.hasMatch)) unsafe = true;
-      return unsafe ? (text: '', name: '', unsafe: true, opaque: false) : null;
+      variables.addAll(assignments.where(_exportedRisk.hasMatch).map(_nameOf));
+      return unsafe || variables.isNotEmpty
+          ? (
+              text: '',
+              name: '',
+              unsafe: unsafe,
+              opaque: false,
+              variables: variables,
+            )
+          : null;
     }
     // `NAME=value cmd` exports NAME to cmd: only allowlisted names are safe.
-    if (assignments.any(_riskyAssignment)) unsafe = true;
+    variables.addAll(assignments.where(_riskyAssignment).map(_nameOf));
     final name = words[k].value;
     final text = raw.substring(words[k].start).trim();
-    if (_declarations.contains(name) &&
-        words.skip(k + 1).any((w) => _riskyDeclaration(w.value))) {
-      unsafe = true;
+    if (_declarations.contains(name)) {
+      variables.addAll([
+        for (final w in words.skip(k + 1))
+          if (_riskyDeclaration(w.value)) _nameOf(w.value),
+      ]);
     }
     if (name == 'git' && _gitWritesFile(words.skip(k + 1))) unsafe = true;
-    if (name == '[') {
-      return (text: text, name: name, unsafe: unsafe, opaque: false);
+    if (name == '[' || name == ':') {
+      return (
+        text: text,
+        name: name,
+        unsafe: unsafe,
+        opaque: false,
+        variables: variables,
+      );
     }
     if (!_validName.hasMatch(name) || RegExp(r'^\d+$').hasMatch(name)) {
-      return (text: text, name: '', unsafe: true, opaque: false);
+      return (
+        text: text,
+        name: '',
+        unsafe: true,
+        opaque: false,
+        variables: variables,
+      );
     }
-    return (text: text, name: name, unsafe: unsafe, opaque: false);
+    return (
+      text: text,
+      name: name,
+      unsafe: unsafe,
+      opaque: false,
+      variables: variables,
+    );
   }
 
   /// Splits on unquoted blanks, keeping each word's start offset. A `$(...)`

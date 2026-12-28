@@ -1,5 +1,5 @@
-import 'package:codefusion/features/home/state/workspace_permission_events.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
+import 'package:core/core.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_host_client.dart';
@@ -10,6 +10,21 @@ Map<String, Object?> _prompt(String id, {String tool = 'Bash'}) => {
   'toolName': tool,
   'description': '{"command":"flutter test"}',
 };
+
+void _inDanger(WorkspaceStore store) {
+  store.conversationsByProject.value = {
+    'p1': [
+      Conversation(
+        id: 'c1',
+        projectId: 'p1',
+        title: 'Chat',
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026),
+      ),
+    ],
+  };
+  store.dangerProjects.ids.value = {'p1'};
+}
 
 void main() {
   test('a prompt sent before the app connected shows on connect', () async {
@@ -42,7 +57,7 @@ void main() {
   test('auto-approve still answers a caught-up prompt', () async {
     final host = FakeHostClient()..openPermissions = [_prompt('r1')];
     final store = WorkspaceStore(host);
-    store.autoApproveConversations.value = {'c1'};
+    _inDanger(store);
     await store.syncPendingPermissions();
     expect(store.pendingPermissions.value, isEmpty);
   });
@@ -51,7 +66,7 @@ void main() {
     final host = FakeHostClient()
       ..openPermissions = [_prompt('q1', tool: PendingPermission.questionTool)];
     final store = WorkspaceStore(host);
-    store.autoApproveConversations.value = {'c1'};
+    _inDanger(store);
     await store.syncPendingPermissions();
     expect(store.pendingPermissions.value.map((p) => p.requestId), ['q1']);
   });

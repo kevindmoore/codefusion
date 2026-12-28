@@ -8,6 +8,7 @@ All four target CLIs were verified locally in an early prototype (`verify_provid
 | **Claude Code** | `2.1.334` | `claude -p --output-format stream-json --verbose` (NDJSON events: `system:init`, `assistant`, `result:success`); `--resume <id>` | Uses existing Claude subscription OAuth; never inject `ANTHROPIC_API_KEY` silently. |
 | **OpenAI Codex** | `codex-cli 0.167.0` | `codex app-server` (JSON-RPC stdio `initialize` verified; `thread/start`, `turn/start`, `item/*/requestApproval`) & `codex exec --json` | Uses existing `~/.codex` auth. |
 | **Antigravity CLI** | `1.5.19` | `agy acp` (ACP v1 JSON-RPC stdio verified: `loadSession`, `resume`, `_meta.antigravity.systemPrompt.append`) & `agy -p --output-format stream-json` | Supports `oauth-personal` / `oauth-business` / `agent-platform`. |
+| **Grok** | `1.0.116` | `grok agent stdio` (ACP v1 JSON-RPC stdio verified: `session/new`, `session/load`, `reasoning_effort`, permission requests) | Uses the `grok login` sign-in; never passes on `XAI_API_KEY`. Runs with its own settings folder, `~/.codefusion/grok`, so the allow rules in `~/.claude` don't apply. |
 | **OpenCode** | `v2.2.6` | `opencode acp` (ACP v1 JSON-RPC stdio verified: `loadSession`, `fork`, `resume`, `list`) & `opencode serve` | Uses `opencode auth` credentials. |
 | **LM Studio** | `lms` CLI present | Local OpenAI-compatible HTTP server (`lms server`) via `dio` | Local inference; zero paid API cost. |
 
