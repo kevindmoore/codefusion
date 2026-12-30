@@ -45,6 +45,18 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
   String? _accessError;
   List<String> _lines = const [];
 
+  /// [_lines] says why the open file can't be shown, not what is in it.
+  bool _readFailed = false;
+
+  /// The line a link pointed at, and a count so that following the same link
+  /// again scrolls back to it.
+  int? _line;
+  int _jump = 0;
+
+  /// A file to scroll the tree to once its folders are listed.
+  String? _revealPath;
+  final _treeScroll = ScrollController();
+
   /// Markdown files show rendered unless the user asks for the source.
   bool _showMarkdownSource = false;
   final Map<String, List<_FsEntry>> _dirCache = {};
@@ -65,6 +77,7 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
     // that is going away (leaving Files with a file open crashed).
     _disposing = true;
     _removeFileBackEntry();
+    _treeScroll.dispose();
     super.dispose();
   }
 
@@ -206,6 +219,7 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
       final isExpanded = _expandedDirs.contains(e.path);
       rows.add(
         InkWell(
+          key: ValueKey(e.path),
           onTap: () {
             if (e.isDir) {
               setState(() {
@@ -259,6 +273,46 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
       }
     }
     return rows;
+  }
+
+  /// Opens the file a chat link named and unfolds the tree down to it.
+  Future<void> _showLinkedFile(String root, String path, int? line) async {
+    await _openFile(path, line: line);
+    // Still editing another file: the user chose to stay with it.
+    if (!mounted || _selectedFilePath != path) return;
+    setState(() {
+      if (path.startsWith(root)) {
+        for (var i = root.length + 1; i < path.length; i++) {
+          if (path[i] == '/' || path[i] == r'\') {
+            _expandedDirs.add(path.substring(0, i));
+          }
+        }
+      }
+      _revealPath = path;
+    });
+  }
+
+  /// Height of every row in the tree: a line of text and its padding.
+  double get _rowHeight => MediaQuery.textScalerOf(context).scale(17) + 8;
+
+  /// Scrolls the tree to [_revealPath] once it is among [rows].
+  void _revealIn(List<Widget> rows) {
+    final path = _revealPath;
+    if (path == null) return;
+    final index = rows.indexWhere((r) => r.key == ValueKey(path));
+    if (index < 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_treeScroll.hasClients) return;
+      _revealPath = null;
+      final at = _treeScroll.position;
+      final top = _rowHeight * index;
+      if (top < at.pixels ||
+          top > at.pixels + at.viewportDimension - _rowHeight) {
+        _treeScroll.jumpTo(
+          (top - at.viewportDimension / 3).clamp(0, at.maxScrollExtent),
+        );
+      }
+    });
   }
 
   /// The file being edited, when it is the one on screen.
@@ -323,7 +377,7 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
     return true;
   }
 
-  Future<void> _openFile(String path) async {
+  Future<void> _openFile(String path, {int? line}) async {
     // Another file: the one being edited is left first.
     if (_view.edit != null && _view.edit!.path != path) {
       if (!await _finishEditing()) return;
@@ -347,6 +401,11 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
         setState(() {
           _selectedFilePath = path;
           _lines = lines;
+          _readFailed = false;
+          _line = line;
+          _jump++;
+          // The preview has no line numbers to go to.
+          if (line != null) _showMarkdownSource = true;
         });
         _pushFileBackEntry();
       }
@@ -359,6 +418,7 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
           _lines = [
             'Cannot read file: ${e is FileSystemException ? e.message : e}',
           ];
+          _readFailed = true;
         });
         _pushFileBackEntry();
       }
@@ -382,13 +442,21 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
           _dirCache.clear();
           // Reopen the file that was open when the panel was last shown.
           final reopen = _selectedFilePath;
-          if (reopen != null) {
+          if (reopen != null && widget.store.fileToShow.value == null) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted && _selectedFilePath == reopen) {
                 unawaited(_openFile(reopen));
               }
             });
           }
+        }
+        final show = widget.store.fileToShow.value;
+        if (show != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || widget.store.fileToShow.value != show) return;
+            widget.store.fileToShow.value = null;
+            unawaited(_showLinkedFile(project.rootPath, show.path, show.line));
+          });
         }
         // Files were added or removed somewhere: list the open folders again.
         final treeRevision = widget.store.fileTreeRevision.value;
@@ -402,6 +470,7 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
           }
         }
         final treeRows = _buildTreeRows(project.rootPath, 0);
+        _revealIn(treeRows);
 
         return LayoutBuilder(
           builder: (context, constraints) {
@@ -454,7 +523,15 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
                             ),
                           ),
                         )
-                      : ListView(children: treeRows),
+                      : ListView(
+                          controller: _treeScroll,
+                          // A new builder each time makes the list measure itself
+                          // again; without it, rows added below the visible ones
+                          // were not counted and _revealIn could not reach them.
+                          itemExtentBuilder: (i, _) =>
+                              i < treeRows.length ? _rowHeight : null,
+                          children: treeRows,
+                        ),
                 ),
               ],
             );
@@ -489,6 +566,12 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
   /// The open file's header and contents: rendered Markdown, the source, or
   /// the editor.
   Widget _viewer(bool compact, bool isMarkdown, FileEditSession? edit) {
+    // What is on screen, unsaved edits included.
+    final contents = edit?.file != null
+        ? edit!.controller.text
+        : _readFailed
+        ? ''
+        : _lines.join('\n');
     final scheme = Theme.of(context).colorScheme;
     final editing = edit != null;
     final dirty = edit?.dirty ?? false;
@@ -501,7 +584,12 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
               text: _lines.join('\n'),
               onOpenFile: (path) => unawaited(_openFile(path)),
             )
-          : SourceTextView(filePath: _selectedFilePath!, lines: _lines);
+          : SourceTextView(
+              filePath: _selectedFilePath!,
+              lines: _lines,
+              line: _line,
+              jump: _jump,
+            );
     } else if (edit.error != null) {
       body = Center(
         child: Padding(
@@ -596,6 +684,12 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
                     () => _showMarkdownSource = !_showMarkdownSource,
                   ),
                 ),
+              if (contents.isNotEmpty)
+                CopyIconButton(
+                  text: contents,
+                  tooltip: 'Copy Contents',
+                  icon: Icons.copy_all_outlined,
+                ),
               CopyIconButton(
                 text: _selectedFilePath!,
                 tooltip: FileReference.copyTooltip,
@@ -604,8 +698,10 @@ class _FileExplorerPanelState extends State<FileExplorerPanel> {
                 IconButton(
                   tooltip: 'Open in ${widget.store.externalEditorName}',
                   icon: const Icon(Icons.open_in_new, size: 16),
-                  onPressed: () =>
-                      widget.store.openInExternalEditor(_selectedFilePath!),
+                  onPressed: () => widget.store.openInExternalEditor(
+                    _selectedFilePath!,
+                    line: _line,
+                  ),
                 ),
             ],
           ),

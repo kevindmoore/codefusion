@@ -14,7 +14,7 @@ class FileReference {
   static const copyTooltip = 'Copy file path';
 
   static final _whitespace = RegExp(r'\s');
-  static final _lineSuffix = RegExp(r':(\d+)(?::\d+)?$');
+  static final _lineSuffix = RegExp(r':(\d+)(?:[:-]\d+)?$');
   static final _extension = RegExp(r'\.([A-Za-z][A-Za-z0-9]{0,11})$');
   static final _dotfile = RegExp(r'^\.[A-Za-z][\w.-]*$');
 

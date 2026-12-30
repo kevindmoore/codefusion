@@ -24,9 +24,7 @@ class FileLinkChip extends StatelessWidget {
       children: [
         Flexible(
           child: ActionChip(
-            avatar: onOpen == null
-                ? const Icon(Icons.description_outlined, size: 12)
-                : const Icon(Icons.open_in_new, size: 12),
+            avatar: const Icon(Icons.description_outlined, size: 12),
             label: Text(
               label,
               maxLines: 1,

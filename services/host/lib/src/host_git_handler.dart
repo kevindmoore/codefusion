@@ -5,6 +5,7 @@ import 'package:codefusion_host/src/file_text_editor.dart';
 import 'package:codefusion_host/src/git_engine.dart';
 import 'package:codefusion_host/src/git_image_reader.dart';
 import 'package:codefusion_host/src/host_path_policy.dart';
+import 'package:codefusion_host/src/project_file_finder.dart';
 import 'package:core/core.dart';
 import 'package:path/path.dart' as p;
 
@@ -36,6 +37,7 @@ class HostGitHandler {
     HostMethods.gitPush,
     HostMethods.fsList,
     HostMethods.fsRead,
+    HostMethods.fsFind,
     HostMethods.fsReadText,
     HostMethods.fsWriteText,
   };
@@ -234,6 +236,14 @@ class HostGitHandler {
             'lines': ['Cannot read file: $e'],
           };
         }
+
+      case HostMethods.fsFind:
+        return {
+          'paths': await ProjectFileFinder.find(
+            await _dir(payload, 'dirPath'),
+            payload['name'] as String,
+          ),
+        };
 
       case HostMethods.fsReadText:
         return FileTextEditor.read(

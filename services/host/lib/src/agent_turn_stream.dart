@@ -8,6 +8,7 @@ import 'package:codefusion_host/src/permissions/host_permission_handler.dart';
 import 'package:codefusion_host/src/turn_attribution.dart';
 import 'package:codefusion_host/src/turn_files_store.dart';
 import 'package:codefusion_host/src/turn_queue.dart';
+import 'package:codefusion_host/src/turn_reply_text.dart';
 import 'package:codefusion_host/src/usage/claude_limits_store.dart';
 import 'package:core/core.dart';
 import 'package:persistence/persistence.dart';
@@ -71,7 +72,11 @@ class AgentTurnStream {
     final convId = plan.convId;
     final workingDir = plan.workingDir;
     final adapter = plan.adapter;
-    final assistantBuf = StringBuffer();
+    final reply = TurnReplyText(
+      wholeMessages: TurnReplyText.sendsWholeMessages(
+        adapter.capabilities.kind,
+      ),
+    );
     var toolErrors = 0;
     var ended = false;
     var cancelSent = false;
@@ -138,7 +143,7 @@ class AgentTurnStream {
       }
       await reporter.stopped(
         convId,
-        partialReply: assistantBuf.toString(),
+        partialReply: reply.text,
         moreWaiting: turnQueue.waitingCount(convId) > 0,
         turnChangedFiles: await turnChangedFiles(),
       );
@@ -244,6 +249,7 @@ class AgentTurnStream {
             // Kept for the usage pop-up between Claude replies.
             unawaited(claudeLimits.record(event.usage!));
           case AgentEventKind.toolCall:
+            reply.toolCalled();
             claim.noteToolCall(event.toolName, event.toolInput);
             await db.appendMessage(
               ConversationMessage(
@@ -266,16 +272,16 @@ class AgentTurnStream {
             toolErrors++;
             _toolError(convId, event);
           case AgentEventKind.textDelta when event.text != null:
-            assistantBuf.write(event.text);
+            final gap = reply.add(event.text!);
             emitEvent(HostMethods.eventAgentDelta, {
               'conversationId': convId,
               'role': 'assistant',
-              'text': event.text,
+              'text': '$gap${event.text}',
               'done': false,
             });
           case AgentEventKind.completed:
             ended = true;
-            await _completed(convId, assistantBuf.toString(), toolErrors);
+            await _completed(convId, reply.text, toolErrors);
             recordOutcome(failed: false);
             final files = await turnChangedFiles();
             await reporter.files.record(convId, files);

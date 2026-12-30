@@ -1,6 +1,7 @@
 import 'package:codefusion/features/conversation/conversation_panel.dart';
 import 'package:codefusion/features/diagnostics/diagnostics_panel.dart';
 import 'package:codefusion/features/files/file_explorer_panel.dart';
+import 'package:codefusion/features/files/open_in_files.dart';
 import 'package:codefusion/features/git/changed_files_panel.dart';
 import 'package:codefusion/features/git/git_history_panel.dart';
 import 'package:codefusion/features/git/graphical_diff_viewer.dart';
@@ -36,8 +37,15 @@ Map<String, WorkspacePanelDescriptor> buildWorkspacePanelRegistry({
       title: 'AI Conversation',
       label: 'Chat',
       icon: Icons.chat_outlined,
-      builder: (_) => ConversationPanel(
+      builder: (context) => ConversationPanel(
         store: store,
+        onOpenFile: (path, line) => openInFiles(
+          context,
+          store,
+          path,
+          line: line,
+          showFiles: () => focusPanel('files'),
+        ),
         onOpenTerminal: () => focusPanel('terminal'),
         onReviewChanges:
             onReviewChanges ??

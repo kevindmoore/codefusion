@@ -31,6 +31,7 @@ class ConversationPanel extends StatefulWidget {
     required this.store,
     required this.onReviewChanges,
     this.onOpenTerminal,
+    this.onOpenFile,
     this.attachments,
     this.pickFiles,
   });
@@ -40,6 +41,9 @@ class ConversationPanel extends StatefulWidget {
 
   /// Brings the Terminal panel forward after a command is typed into it.
   final VoidCallback? onOpenTerminal;
+
+  /// Shows a file named in a message, at a line when it has one.
+  final void Function(String path, int? line)? onOpenFile;
 
   /// Overrides for tests; by default phones upload through the Host client
   /// and files come from the platform file picker.
@@ -464,10 +468,7 @@ class _ConversationPanelState extends State<ConversationPanel> {
                           ToolRunItem run => ToolRunTile(
                             key: ValueKey('tools-${run.id}'),
                             run: run,
-                            onOpenFileLink: PlatformInfo.isMobile
-                                ? null
-                                : (path, line) => widget.store
-                                      .openInExternalEditor(path, line: line),
+                            onOpenFileLink: widget.onOpenFile,
                           ),
                           MessageItem(:final entry) => MessageBubble(
                             key: ValueKey('message-${entry.id}'),
@@ -476,10 +477,7 @@ class _ConversationPanelState extends State<ConversationPanel> {
                                 entry.role == 'user' || PlatformInfo.isMobile
                                 ? null
                                 : (command) => _runInTerminal(command),
-                            onOpenFileLink: PlatformInfo.isMobile
-                                ? null
-                                : (path, line) => widget.store
-                                      .openInExternalEditor(path, line: line),
+                            onOpenFileLink: widget.onOpenFile,
                           ),
                         };
                         return LineJoinedSelection(

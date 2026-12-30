@@ -92,6 +92,10 @@ abstract final class HostMethods {
   static const fsList = 'fs.list';
   static const fsRead = 'fs.read';
 
+  /// Finds the file a chat reply names, which may be shortened. Payload:
+  /// `{'dirPath', 'name'}`; returns `{'paths'}`, absolute.
+  static const fsFind = 'fs.find';
+
   /// A text file's exact content for editing, with its modified time.
   static const fsReadText = 'fs.readText';
 

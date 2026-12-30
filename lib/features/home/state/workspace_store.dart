@@ -200,6 +200,10 @@ class WorkspaceStore {
   /// The Files panel's open file and expanded folders for [rootPath].
   FilesViewState filesViewFor(String rootPath) =>
       _filesViews.putIfAbsent(rootPath, FilesViewState.new);
+
+  /// A file the Files panel should open, at a line when given. The panel
+  /// takes it, now or when it is next shown.
+  final fileToShow = signal<({String path, int? line})?>(null);
   final reviewedFilePaths = signal<Set<String>>({});
   final stagedFilePaths = signal<Set<String>>({});
 

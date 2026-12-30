@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:codefusion/app/app_fonts.dart';
 import 'package:codefusion/app/app_shortcuts.dart';
+import 'package:codefusion/features/conversation/code_block_bubble.dart';
 import 'package:codefusion/features/files/file_edit_session.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:flutter/services.dart';
@@ -208,6 +209,12 @@ class _FileEditorDialogState extends State<FileEditorDialog> {
                     '● Unsaved',
                     style: muted.copyWith(color: scheme.tertiary),
                   ),
+                ),
+              if (file != null && _session.controller.text.isNotEmpty)
+                CopyIconButton(
+                  text: _session.controller.text,
+                  tooltip: 'Copy Contents',
+                  icon: Icons.copy_all_outlined,
                 ),
               IconButton(
                 tooltip: 'Close',

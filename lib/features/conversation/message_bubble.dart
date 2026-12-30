@@ -3,6 +3,7 @@ import 'package:codefusion/features/conversation/code_block_bubble.dart';
 import 'package:codefusion/features/conversation/file_link_chip.dart';
 import 'package:codefusion/features/conversation/formatted_message_text.dart';
 import 'package:codefusion/features/conversation/permission_summary.dart';
+import 'package:codefusion/features/conversation/sentence_gaps.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -155,15 +156,16 @@ class MessageBubble extends StatelessWidget {
         ),
       );
     }
-    final segments = _splitSegments(entry.text);
-    final fileMatches = _fileRefRegex.allMatches(entry.text).toList();
+    final text = isUser ? entry.text : restoreSentenceGaps(entry.text);
+    final segments = _splitSegments(text);
+    final fileMatches = _fileRefRegex.allMatches(text).toList();
 
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final seg in segments)
           if (!seg.isCode)
-            FormattedMessageText(text: seg.content)
+            FormattedMessageText(text: seg.content, onOpenFile: onOpenFileLink)
           else
             CodeBlockBubble(
               lang: seg.lang,
@@ -277,7 +279,7 @@ class MessageBubble extends StatelessWidget {
                         top: 0,
                         right: 0,
                         child: CopyIconButton(
-                          text: entry.text,
+                          text: text,
                           tooltip: 'Copy reply',
                         ),
                       ),

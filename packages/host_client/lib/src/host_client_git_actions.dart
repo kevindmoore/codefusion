@@ -138,6 +138,16 @@ extension HostClientGitActions on HostClient {
     ];
   }
 
+  /// The files below [dirPath] that [name], perhaps a shortened path, can
+  /// mean.
+  Future<List<String>> findFiles(String dirPath, String name) async {
+    final res = await request(HostMethods.fsFind, {
+      'dirPath': dirPath,
+      'name': name,
+    });
+    return ((res['paths'] as List?) ?? const []).whereType<String>().toList();
+  }
+
   Future<List<String>> readFileLines(String filePath) async {
     final res = await request(HostMethods.fsRead, {'filePath': filePath});
     return ((res['lines'] as List?) ?? const []).whereType<String>().toList();

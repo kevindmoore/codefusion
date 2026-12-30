@@ -15,12 +15,16 @@ import 'paragraph_breaker.dart';
 /// and messages. A [SelectableText] per paragraph would stop it at the
 /// paragraph's edge.
 ///
-/// Inline code (paths, commands, ids) copies whole with one click: a drag
-/// still selects as usual, but double-click stops at `/`, `.` and `-`.
+/// Inline code (commands, ids) copies whole with one click: a drag still
+/// selects as usual, but double-click stops at `/`, `.` and `-`. A file name
+/// opens the file instead; the button after it copies the path.
 class FormattedMessageText extends StatefulWidget {
-  const FormattedMessageText({super.key, required this.text});
+  const FormattedMessageText({super.key, required this.text, this.onOpenFile});
 
   final String text;
+
+  /// Opens a file named in inline code. Null copies the name instead.
+  final void Function(String path, int? line)? onOpenFile;
 
   /// Shown briefly after a click copies an inline code span.
   static const copiedMessage = 'Copied';
@@ -46,6 +50,13 @@ class _FormattedMessageTextState extends State<FormattedMessageText> {
       r.dispose();
     }
     _recognizers.clear();
+  }
+
+  TapGestureRecognizer _openOnTap(FileReference file) {
+    final r = TapGestureRecognizer()
+      ..onTap = () => widget.onOpenFile?.call(file.path, file.line);
+    _recognizers.add(r);
+    return r;
   }
 
   TapGestureRecognizer _copyOnTap(String code) {
@@ -248,10 +259,13 @@ class _FormattedMessageTextState extends State<FormattedMessageText> {
       final token = match.group(0)!;
       if (token.startsWith('`') && token.endsWith('`')) {
         final code = token.substring(1, token.length - 1);
+        final file = FileReference.tryParse(code);
         spans.add(
           TextSpan(
             text: code,
-            recognizer: _copyOnTap(code),
+            recognizer: file != null && widget.onOpenFile != null
+                ? _openOnTap(file)
+                : _copyOnTap(code),
             mouseCursor: SystemMouseCursors.click,
             style: base.copyWith(
               fontFamily: 'monospace',
@@ -263,7 +277,6 @@ class _FormattedMessageTextState extends State<FormattedMessageText> {
           ),
         );
         // A file name in code style gets a copy button right after it.
-        final file = FileReference.tryParse(code);
         if (file != null) {
           spans.add(
             WidgetSpan(

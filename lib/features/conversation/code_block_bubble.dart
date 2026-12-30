@@ -140,11 +140,13 @@ class CopyIconButton extends StatefulWidget {
     super.key,
     required this.text,
     required this.tooltip,
+    this.icon = Icons.copy_outlined,
     this.dense = false,
   });
 
   final String text;
   final String tooltip;
+  final IconData icon;
 
   /// Smaller icon and tap area, for use inside a line of text.
   final bool dense;
@@ -180,7 +182,7 @@ class _CopyIconButtonState extends State<CopyIconButton> {
     return IconButton(
       tooltip: _copied ? 'Copied' : widget.tooltip,
       icon: Icon(
-        _copied ? Icons.check : Icons.copy_outlined,
+        _copied ? Icons.check : widget.icon,
         size: dense ? 12 : 14,
         color: _copied ? scheme.primary : scheme.onSurfaceVariant,
       ),
