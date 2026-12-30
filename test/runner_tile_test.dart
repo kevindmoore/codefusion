@@ -74,6 +74,48 @@ void main() {
     expect(find.byTooltip('Run'), findsNothing);
   });
 
+  // A split window makes the panel this narrow.
+  for (final width in [200.0, 260.0, 320.0, 600.0]) {
+    testWidgets('fits a ${width.toInt()}px wide panel', (tester) async {
+      final store = _store();
+      store.flutterDevices.value = const [
+        TargetDeviceInfo(id: 'chrome', name: 'Chrome', targetPlatform: 'web'),
+        TargetDeviceInfo(
+          id: 'windows',
+          name: 'Windows',
+          targetPlatform: 'windows-x64',
+        ),
+      ];
+      store.runnerStatuses.value = {
+        'r1': ProcessStatus.running,
+        'r1:analyze': ProcessStatus.running,
+        'r1:test': ProcessStatus.failed,
+      };
+      store.runnerLogs.value = [
+        _log('r1', 'App URL: http://localhost:51234/some/long/devtools/path/'),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(width: width, child: RunnerPanel(store: store)),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      // Still reachable, as an icon when narrow.
+      expect(
+        width < 420
+            ? find.byTooltip('New Runner')
+            : find.text('New Runner'),
+        findsOneWidget,
+      );
+    });
+  }
+
   testWidgets('shows progress from Run until the app has started', (
     tester,
   ) async {

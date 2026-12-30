@@ -37,6 +37,9 @@ Map<String, WorkspacePanelDescriptor> buildWorkspacePanelRegistry({
       title: 'AI Conversation',
       label: 'Chat',
       icon: Icons.chat_outlined,
+      // The header and composer, wrapped onto more lines in a narrow
+      // split, plus a few lines of the chat.
+      minHeight: 420,
       builder: (context) => ConversationPanel(
         store: store,
         onOpenFile: (path, line) => openInFiles(

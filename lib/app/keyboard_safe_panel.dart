@@ -20,17 +20,22 @@ class KeyboardSafePanel extends StatefulWidget {
     required this.child,
     this.minHeight = 480,
     this.onlyWithKeyboard = false,
+    this.minHeightWithoutKeyboard = 0,
     this.pinBottom = false,
     super.key,
   });
+
+  /// With [onlyWithKeyboard], the smallest height the panel is laid out at
+  /// while the keyboard is closed: a short desktop split scrolls below it.
+  final double minHeightWithoutKeyboard;
 
   final Widget child;
 
   /// The smallest height the panel is laid out at.
   final double minHeight;
 
-  /// Applies [minHeight] only while the on-screen keyboard is open, so
-  /// desktop panels in short splits keep shrinking as before.
+  /// Applies [minHeight] only while the on-screen keyboard is open; other
+  /// times [minHeightWithoutKeyboard] applies.
   final bool onlyWithKeyboard;
 
   /// Keeps the panel's bottom edge in view while the keyboard is open. For
@@ -70,8 +75,11 @@ class _KeyboardSafePanelState extends State<KeyboardSafePanel> {
           builder: (context, box) {
             final available = box.maxHeight;
             final enforce = !widget.onlyWithKeyboard || keyboardOpen;
+            final minHeight = enforce
+                ? widget.minHeight
+                : widget.minHeightWithoutKeyboard;
             final height = available.isFinite
-                ? (enforce ? math.max(available, widget.minHeight) : available)
+                ? math.max(available, minHeight)
                 : widget.minHeight;
             final scrolls = height > available;
             return SingleChildScrollView(

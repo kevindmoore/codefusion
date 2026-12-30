@@ -104,7 +104,14 @@ class _RunnerLogsPanelState extends State<RunnerLogsPanel> {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _runnerPicker(),
+                    // Shrinks, cutting a long runner name short, so a
+                    // narrow panel keeps Clear in view.
+                    Flexible(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 220),
+                        child: _runnerPicker(),
+                      ),
+                    ),
                     TextButton(
                       onPressed: _clearRunnerLogs,
                       child: const Text(
@@ -173,10 +180,19 @@ class _RunnerLogsPanelState extends State<RunnerLogsPanel> {
         final shown = _shownRunnerId(runners);
         if (shown == null) return const SizedBox.shrink();
         final statuses = widget.store.runnerStatuses.value;
+        String label(RunnerConfig r) => statuses[r.id] == ProcessStatus.running
+            ? '${r.name} (running)'
+            : r.name;
         return DropdownButton<String>(
           key: const ValueKey('runner-log-picker'),
           value: shown,
           isDense: true,
+          // Lets the shown name shrink to the room the header has.
+          isExpanded: true,
+          selectedItemBuilder: (_) => [
+            for (final r in runners)
+              Text(label(r), maxLines: 1, overflow: TextOverflow.ellipsis),
+          ],
           underline: const SizedBox.shrink(),
           style: TextStyle(
             fontSize: 11,
@@ -184,14 +200,7 @@ class _RunnerLogsPanelState extends State<RunnerLogsPanel> {
           ),
           items: [
             for (final r in runners)
-              DropdownMenuItem(
-                value: r.id,
-                child: Text(
-                  statuses[r.id] == ProcessStatus.running
-                      ? '${r.name} (running)'
-                      : r.name,
-                ),
-              ),
+              DropdownMenuItem(value: r.id, child: Text(label(r))),
           ],
           onChanged: (id) => widget.store.logRunnerId.value = id,
         );

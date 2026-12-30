@@ -217,7 +217,13 @@ class RunnerTile extends StatelessWidget {
                     children: [
                       Icon(Icons.link, size: 14, color: colors.info),
                       const SizedBox(width: 4),
-                      SelectableText(url, style: const TextStyle(fontSize: 11)),
+                      // A long address wraps in a narrow panel.
+                      Flexible(
+                        child: SelectableText(
+                          url,
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                      ),
                     ],
                   ),
               ],

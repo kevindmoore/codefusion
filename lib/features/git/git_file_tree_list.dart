@@ -5,6 +5,7 @@ import 'package:codefusion/features/conversation/code_block_bubble.dart';
 import 'package:codefusion/features/conversation/file_reference.dart';
 import 'package:codefusion/features/git/git_status_badge.dart';
 import 'package:core/core.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 class GitFileTreeList extends StatelessWidget {
@@ -184,34 +185,47 @@ class GitFileTreeList extends StatelessWidget {
       alwaysShow: isSelected,
       builder: (context, revealed) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-        child: ListTile(
-          dense: true,
-          visualDensity: const VisualDensity(vertical: -3),
-          contentPadding: EdgeInsets.only(left: 6.0 + depth * 12.0, right: 4),
-          selected: isSelected,
-          leading: GitStatusBadge(
-            label: isStagedSection ? 'S' : file.status,
-            color: badgeColor,
+        child: LayoutBuilder(
+          builder: (context, box) => ListTile(
+            dense: true,
+            visualDensity: const VisualDensity(vertical: -3),
+            contentPadding: EdgeInsets.only(left: 6.0 + depth * 12.0, right: 4),
+            selected: isSelected,
+            leading: GitStatusBadge(
+              label: isStagedSection ? 'S' : file.status,
+              color: badgeColor,
+            ),
+            minLeadingWidth: 18,
+            title: Text(
+              name,
+              style: const TextStyle(fontSize: 12),
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: _fileTrailing(
+              context,
+              file,
+              isReviewed,
+              revealed,
+              narrow: box.maxWidth < _narrowRowWidth,
+            ),
+            onTap: () => onSelectFile(file.path),
           ),
-          minLeadingWidth: 18,
-          title: Text(
-            name,
-            style: const TextStyle(fontSize: 12),
-            overflow: TextOverflow.ellipsis,
-          ),
-          trailing: _fileTrailing(context, file, isReviewed, revealed),
-          onTap: () => onSelectFile(file.path),
         ),
       ),
     );
   }
 
+  /// Narrower than this, a file row keeps only its Stage button and puts
+  /// its other actions in a menu, so the name still has room.
+  static const _narrowRowWidth = 360.0;
+
   Widget _fileTrailing(
     BuildContext context,
     GitChangedFile file,
     bool isReviewed,
-    bool revealed,
-  ) {
+    bool revealed, {
+    required bool narrow,
+  }) {
     final cf = context.cfColors;
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -245,11 +259,57 @@ class GitFileTreeList extends StatelessWidget {
           revealed: revealed,
           child: Row(
             mainAxisSize: MainAxisSize.min,
-            children: _fileActions(file),
+            children: narrow ? _narrowFileActions(file) : _fileActions(file),
           ),
         ),
       ],
     );
+  }
+
+  /// Stage (or Unstage), then the rest of [_fileActions] in a menu.
+  List<Widget> _narrowFileActions(GitChangedFile file) {
+    final editable = file.status != 'D';
+    final paths = [file.path];
+    return [
+      _stageActions(
+        paths: paths,
+        stageTooltip: isStagedSection ? 'Unstage staged file' : 'Stage',
+        commentTooltip: 'Stage with Comment',
+      ).first,
+      PopupMenuButton<VoidCallback>(
+        tooltip: 'More actions',
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 160),
+        icon: const Icon(Icons.more_vert, size: 15),
+        style: IconButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.all(4),
+          minimumSize: const Size(26, 26),
+        ),
+        onSelected: (action) => action(),
+        itemBuilder: (_) => [
+          PopupMenuItem(
+            value: () => Clipboard.setData(ClipboardData(text: file.path)),
+            child: const Text(FileReference.copyTooltip),
+          ),
+          if (onOpenExternal != null && editable)
+            PopupMenuItem(
+              value: () => onOpenExternal!(file.path),
+              child: Text('Open in $externalEditorName'),
+            ),
+          if (onEditFile != null && editable)
+            PopupMenuItem(
+              value: () => onEditFile!(file.path),
+              child: const Text('Quick Edit in CodeFusion'),
+            ),
+          if (!isStagedSection && onStageWithComment != null)
+            PopupMenuItem(
+              value: () => onStageWithComment!(paths),
+              child: const Text('Stage with Comment'),
+            ),
+        ],
+      ),
+    ];
   }
 
   List<Widget> _fileActions(GitChangedFile file) {

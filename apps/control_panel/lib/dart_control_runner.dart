@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:codefusion_control/control_script.dart';
@@ -14,7 +15,9 @@ class DartControlRunner {
     String? homeDir,
     Map<String, String>? environment,
     PlatformCommands? platform,
+    Future<bool> Function()? isAppRunning,
   }) : _platform = platform ?? PlatformCommands.current,
+       _appRunningOverride = isAppRunning,
        _baseEnv = environment ?? Platform.environment {
     final home = homeDir ?? _platform.env.home;
     _homeDir = home.isEmpty ? Directory.systemTemp.path : home;
@@ -25,6 +28,9 @@ class DartControlRunner {
   late final String _homeDir;
   final Map<String, String> _baseEnv;
 
+  /// Replaces the check for the desktop app's process in tests.
+  final Future<bool> Function()? _appRunningOverride;
+
   static const _maxLogBytes = 5 * 1024 * 1024;
 
   String get _sep => Platform.pathSeparator;
@@ -32,6 +38,9 @@ class DartControlRunner {
   File get _hostPidFile => File('$_logDir${_sep}host.pid');
   File get _appPidFile => File('$_logDir${_sep}app_flutter_run.pid');
   File get _hostLogFile => File('$_logDir${_sep}host.log');
+
+  /// What the last `flutter run` printed.
+  File get _appLogFile => File('$_logDir${_sep}app.log');
 
   /// Parses simple `KEY=VALUE` lines from a `.env` file.
   static Map<String, String> parseDotEnv(String content) {
@@ -204,6 +213,7 @@ class DartControlRunner {
     final hostUp = await checkHostHealth(_port(env));
     final appRunning = await _isAppRunning();
     final String appState;
+    String? appError;
     if (appRunning) {
       appState = 'up';
     } else if (await _isPidAlive(_readPid(_appPidFile))) {
@@ -211,12 +221,67 @@ class DartControlRunner {
     } else {
       // `flutter run` ended without the app (a build error, or it was
       // quit): forget it, so the panel stops saying "Starting…".
+      if (_appPidFile.existsSync()) appError = _appStartError();
       _deleteQuietly(_appPidFile);
       appState = 'down';
     }
     return (
       exitCode: 0,
-      output: 'server=${hostUp ? 'up' : 'down'} app=$appState',
+      output: [
+        'server=${hostUp ? 'up' : 'down'} app=$appState',
+        if (appError != null)
+          'app-error=The app did not start (see ${_appLogFile.path}): '
+              '$appError',
+      ].join('\n'),
+    );
+  }
+
+  String? _appStartError() {
+    try {
+      final log = _appLogFile.readAsBytesSync();
+      return startErrorIn(utf8.decode(log, allowMalformed: true));
+    } catch (_) {
+      return 'no output was saved.';
+    }
+  }
+
+  /// Why the `flutter run` that printed [log] ended before the app was up,
+  /// or `null` when the app did start (and was quit later).
+  static String? startErrorIn(String log) {
+    if (log.contains('Flutter run key commands.')) return null;
+    final lines = log
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    if (lines.isEmpty) return 'flutter run printed nothing.';
+    final error = RegExp(r'\b(error|exception)\b', caseSensitive: false);
+    return lines.firstWhere(error.hasMatch, orElse: () => lines.last);
+  }
+
+  /// [command] with everything it prints added to [log].
+  ProcessCommand _loggedTo(File log, ProcessCommand command) {
+    final line = command.environment[ProcessCommand.lineVariable];
+    if (line != null) {
+      // `flutter.bat` already runs through `cmd.exe`, which can redirect.
+      return ProcessCommand(
+        command.executable,
+        command.arguments,
+        environment: {
+          ...command.environment,
+          ProcessCommand.lineVariable: '$line >>"${log.path}" 2>&1',
+        },
+      );
+    }
+    final (executable, arguments) = _platform.backgroundCommand(
+      command.executable,
+      command.arguments,
+      log.path,
+    );
+    return ProcessCommand(
+      executable,
+      arguments,
+      environment: command.environment,
     );
   }
 
@@ -287,15 +352,29 @@ class DartControlRunner {
     if (await _isPidAlive(_readPid(_appPidFile))) {
       return (exitCode: 0, output: 'App is already starting.');
     }
-    final flutter = _command('flutter', ['run', '-d', _flutterDevice], env);
+    _appLogFile.writeAsStringSync('');
+    final flutter = _loggedTo(
+      _appLogFile,
+      _command('flutter', ['run', '-d', _flutterDevice], env),
+    );
     final proc = await Process.start(
       flutter.executable,
       flutter.arguments,
       workingDirectory: checkout,
       environment: flutter.environmentFor(env),
-      mode: ProcessStartMode.detached,
+      // A detached process on Windows has no console, so Windows gives the
+      // `dart.exe` that flutter.bat starts a new one and its output never
+      // reaches the log. A normal child also outlives this panel there.
+      mode: _platform.env.isWindows
+          ? ProcessStartMode.normal
+          : ProcessStartMode.detached,
       runInShell: false,
     );
+    if (_platform.env.isWindows) {
+      unawaited(proc.stdin.close().catchError((_) {}));
+      unawaited(proc.stdout.drain<void>());
+      unawaited(proc.stderr.drain<void>());
+    }
     _appPidFile.writeAsStringSync('${proc.pid}\n');
     return (exitCode: 0, output: 'App is starting…');
   }
@@ -341,6 +420,8 @@ class DartControlRunner {
   static const macAppPattern = r'CodeFusion\.app/Contents/MacOS/CodeFusion$';
 
   Future<bool> _isAppRunning() async {
+    final override = _appRunningOverride;
+    if (override != null) return override();
     try {
       if (Platform.isWindows) {
         final r = await Process.run('tasklist', [

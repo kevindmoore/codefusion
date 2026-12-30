@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:codefusion/app/app_theme.dart';
 import 'package:codefusion/app/keyboard_safe_panel.dart';
 import 'package:codefusion/features/workspace/dock_header_bar.dart';
@@ -14,6 +16,11 @@ export 'workspace_panel_descriptor.dart';
 
 /// Smallest docked panel body while the on-screen keyboard is open.
 const _keyboardMinPanelHeight = 320.0;
+
+/// Smallest docked panel body otherwise. A shorter split (a small or
+/// half-screen window) scrolls the panel instead of overflowing it. A
+/// panel can ask for more ([WorkspacePanelDescriptor.minHeight]).
+const dockPanelMinHeight = 240.0;
 
 class DockingWorkspace extends StatelessWidget {
   const DockingWorkspace({
@@ -34,6 +41,20 @@ class DockingWorkspace extends StatelessWidget {
   final ValueChanged<String>? onMinimizePanel;
   final VoidCallback? onRestoreAllMinimized;
   final ValueChanged<DockNode>? onLayoutChanged;
+
+  /// A docked panel's body: at least [desc]'s minimum height (by default
+  /// [dockPanelMinHeight]) tall, and taller while the on-screen keyboard is
+  /// open (unfolded tablets dock panels too), scrolling when the split is
+  /// shorter.
+  static Widget panelBody(BuildContext context, WorkspacePanelDescriptor desc) {
+    final min = desc.minHeight ?? dockPanelMinHeight;
+    return KeyboardSafePanel(
+      minHeight: math.max(min, _keyboardMinPanelHeight),
+      onlyWithKeyboard: true,
+      minHeightWithoutKeyboard: min,
+      child: desc.builder(context),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -66,13 +87,7 @@ class DockingWorkspace extends StatelessWidget {
                         : () => onMinimizePanel!(desc.id),
                     onToggleMaximize: () => maximizedPanelId.value = null,
                   ),
-                  Expanded(
-                    child: KeyboardSafePanel(
-                      minHeight: _keyboardMinPanelHeight,
-                      onlyWithKeyboard: true,
-                      child: desc.builder(context),
-                    ),
-                  ),
+                  Expanded(child: panelBody(context, desc)),
                 ],
               ),
             );
@@ -202,11 +217,7 @@ class DockingWorkspace extends StatelessWidget {
                       key: ValueKey('dock-panel-${activeDesc.id}'),
                       // Unfolded tablets dock panels too; keep them usable
                       // when the on-screen keyboard shrinks the splits.
-                      child: KeyboardSafePanel(
-                        minHeight: _keyboardMinPanelHeight,
-                        onlyWithKeyboard: true,
-                        child: activeDesc.builder(context),
-                      ),
+                      child: panelBody(context, activeDesc),
                     ),
                   ),
                 ],

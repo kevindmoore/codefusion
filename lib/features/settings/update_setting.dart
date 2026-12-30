@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:codefusion/features/settings/setting_tile.dart';
 import 'package:codefusion/services/update_checker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals/signals_flutter.dart';
@@ -40,17 +41,15 @@ class _UpdateSettingState extends State<UpdateSetting> {
             'Version ${update?.version} is available.',
           UpdateCheckState.failed => "Couldn't check for updates.",
         };
-        return ListTile(
+        return SettingTile(
           key: const ValueKey('settings-updates'),
-          dense: true,
-          contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.system_update_alt, size: 18),
           title: Text(
             installed == null ? 'Updates' : 'Updates · version $installed',
             style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
           ),
           subtitle: Text(status, style: const TextStyle(fontSize: 11)),
-          trailing: update != null
+          action: update != null
               ? FilledButton.tonal(
                   onPressed: () => unawaited(checker.openDownload()),
                   child: const Text('Download'),

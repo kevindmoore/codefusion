@@ -10,6 +10,7 @@ import 'package:codefusion/features/settings/host_connection_dialog.dart';
 import 'package:codefusion/features/settings/host_settings_section.dart';
 import 'package:codefusion/features/settings/permission_rules_dialog.dart';
 import 'package:codefusion/features/settings/router_settings_dialog.dart';
+import 'package:codefusion/features/settings/setting_tile.dart';
 import 'package:codefusion/features/settings/setup_dialog.dart';
 import 'package:codefusion/features/settings/update_setting.dart';
 import 'package:codefusion/services/host_launcher.dart';
@@ -78,9 +79,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
             ),
             const SizedBox(height: 6),
-            ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
+            SettingTile(
               leading: Icon(
                 widget.store.isConnected.value
                     ? Icons.cloud_done
@@ -99,7 +98,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 ),
                 overflow: TextOverflow.ellipsis,
               ),
-              trailing: OutlinedButton(
+              action: OutlinedButton(
                 onPressed: () =>
                     showHostConnectionDialog(context, widget.store),
                 child: Text(
@@ -132,9 +131,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 ),
               )
             else
-              ListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
+              SettingTile(
                 leading: const Icon(Icons.qr_code_2, size: 18),
                 title: const Text(
                   'Connect phone',
@@ -144,7 +141,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                   'Show a QR code to scan with CodeFusion on your phone',
                   style: TextStyle(fontSize: 11),
                 ),
-                trailing: OutlinedButton(
+                action: OutlinedButton(
                   onPressed: widget.store.isConnected.value
                       ? () => showConnectPhoneDialog(context, widget.store)
                       : null,
@@ -163,9 +160,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
             const SizedBox(height: 12),
             const Divider(),
             const SizedBox(height: 8),
-            ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
+            SettingTile(
               leading: const Icon(Icons.build_circle_outlined, size: 18),
               title: const Text(
                 'Setup',
@@ -175,16 +170,14 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 'AI coding tools, local model server, git and Flutter',
                 style: TextStyle(fontSize: 11),
               ),
-              trailing: OutlinedButton(
+              action: OutlinedButton(
                 onPressed: widget.store.isConnected.value
                     ? () => showSetupDialog(context, widget.store)
                     : null,
                 child: const Text('Check'),
               ),
             ),
-            ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
+            SettingTile(
               leading: const Icon(Icons.alt_route, size: 18),
               title: const Text(
                 'Router model (Auto)',
@@ -194,16 +187,14 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 'Your local model that picks Claude models in Auto mode',
                 style: TextStyle(fontSize: 11),
               ),
-              trailing: OutlinedButton(
+              action: OutlinedButton(
                 onPressed: widget.store.isConnected.value
                     ? () => showRouterSettingsDialog(context, widget.store)
                     : null,
                 child: const Text('Configure'),
               ),
             ),
-            ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
+            SettingTile(
               leading: const Icon(Icons.gpp_good_outlined, size: 18),
               title: const Text(
                 'Tool permissions',
@@ -213,7 +204,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 'Commands you chose to always allow or always deny',
                 style: TextStyle(fontSize: 11),
               ),
-              trailing: OutlinedButton(
+              action: OutlinedButton(
                 onPressed: widget.store.isConnected.value
                     ? () => showPermissionRulesDialog(context, widget.store)
                     : null,

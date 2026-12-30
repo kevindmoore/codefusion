@@ -72,6 +72,9 @@ class _ConversationComposerState extends State<ConversationComposer> {
   /// Bar widths below this show Stop, Queue and Send now as icons.
   static const _iconOnlyBelow = 440.0;
 
+  /// Bar widths below this put the pickers above the action buttons.
+  static const _stackBelow = 300.0;
+
   final _field = FocusNode(debugLabel: 'composer text');
 
   /// Desktop puts the cursor in the box on its own; phones would pop up the
@@ -251,24 +254,39 @@ class _ConversationComposerState extends State<ConversationComposer> {
               ),
             const SizedBox(height: 8),
             LayoutBuilder(
-              builder: (context, box) => Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(child: pickers),
-                  // The action buttons never take focus from the text box.
-                  ExcludeFocus(
-                    child: ComposerActionButtons(
-                      onAttach: onAttach,
-                      onStop: _keepingFocus(widget.onStop),
-                      onQueue: onQueue,
-                      onSubmit: onSubmit,
-                      // A phone while a turn runs: labels would squeeze
-                      // the model pickers down to nothing.
-                      iconOnly: box.maxWidth < _iconOnlyBelow,
-                    ),
+              builder: (context, box) {
+                // The action buttons never take focus from the text box.
+                final actions = ExcludeFocus(
+                  child: ComposerActionButtons(
+                    onAttach: onAttach,
+                    onStop: _keepingFocus(widget.onStop),
+                    onQueue: onQueue,
+                    onSubmit: onSubmit,
+                    // A phone while a turn runs: labels would squeeze
+                    // the model pickers down to nothing.
+                    iconOnly: box.maxWidth < _iconOnlyBelow,
                   ),
-                ],
-              ),
+                );
+                // Too narrow for a picker beside the buttons (a split
+                // window): the pickers get their own line above them.
+                if (box.maxWidth < _stackBelow) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      pickers,
+                      const SizedBox(height: 6),
+                      Align(alignment: Alignment.centerRight, child: actions),
+                    ],
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(child: pickers),
+                    actions,
+                  ],
+                );
+              },
             ),
           ],
         ),

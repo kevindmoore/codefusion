@@ -116,45 +116,64 @@ class RunnerPanel extends StatelessWidget {
           children: [
             Padding(
               padding: const EdgeInsets.all(8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Run Configurations · ${project.name}',
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
-                  if (devices.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: Chip(
-                        avatar: const Icon(Icons.devices, size: 14),
-                        label: Text(
-                          '${devices.length} devices',
-                          style: const TextStyle(fontSize: 11),
+              // A narrow panel (a split window) keeps the buttons and lets
+              // the title shrink: the device count moves into the refresh
+              // button's tooltip and "New Runner" becomes an icon.
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final narrow = constraints.maxWidth < 420;
+                  void addRunner() => _showRunnerDialog(context, project.id);
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Run Configurations · ${project.name}',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                          ),
                         ),
-                        visualDensity: VisualDensity.compact,
                       ),
-                    ),
-                  IconButton(
-                    tooltip: 'Refresh Flutter Devices',
-                    icon: Icon(
-                      Icons.devices,
-                      size: 18,
-                      color: context.cfColors.info,
-                    ),
-                    onPressed: store.refreshFlutterDevices,
-                  ),
-                  FilledButton.tonalIcon(
-                    onPressed: () => _showRunnerDialog(context, project.id),
-                    icon: const Icon(Icons.add, size: 16),
-                    label: const Text('New Runner'),
-                  ),
-                ],
+                      if (devices.isNotEmpty && !narrow)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: Chip(
+                            avatar: const Icon(Icons.devices, size: 14),
+                            label: Text(
+                              '${devices.length} devices',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ),
+                      IconButton(
+                        tooltip: narrow && devices.isNotEmpty
+                            ? 'Refresh Flutter Devices '
+                                  '(${devices.length} found)'
+                            : 'Refresh Flutter Devices',
+                        icon: Icon(
+                          Icons.devices,
+                          size: 18,
+                          color: context.cfColors.info,
+                        ),
+                        onPressed: store.refreshFlutterDevices,
+                      ),
+                      if (narrow)
+                        IconButton.filledTonal(
+                          tooltip: 'New Runner',
+                          onPressed: addRunner,
+                          icon: const Icon(Icons.add, size: 18),
+                        )
+                      else
+                        FilledButton.tonalIcon(
+                          onPressed: addRunner,
+                          icon: const Icon(Icons.add, size: 16),
+                          label: const Text('New Runner'),
+                        ),
+                    ],
+                  );
+                },
               ),
             ),
             Expanded(

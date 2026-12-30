@@ -299,6 +299,66 @@ SINGLE='value'
     );
   });
 
+  test('a failed app start reports what flutter run printed', () async {
+    final home = await Directory.systemTemp.createTemp('cf panel & ');
+    addTearDown(() => home.delete(recursive: true));
+    final sep = Platform.pathSeparator;
+    final bin = Directory('${home.path}${sep}bin')..createSync();
+    if (Platform.isWindows) {
+      File('${bin.path}\\flutter.bat').writeAsStringSync(
+        '@echo off\r\necho Launching %*\r\n'
+        'cmd.exe /d /c "echo main.cpp: error C1083: no such file" 1>&2\r\nexit /b 1\r\n',
+      );
+    } else {
+      final script = File('${bin.path}/flutter')
+        ..writeAsStringSync(
+          '#!/bin/sh\necho "Launching \$@"\n'
+          'echo "main.cpp: error C1083: no such file" >&2\nexit 1\n',
+        );
+      Process.runSync('chmod', ['+x', script.path]);
+    }
+    final path = Platform.environment.entries
+        .firstWhere((e) => e.key.toUpperCase() == 'PATH')
+        .value;
+    final runner = DartControlRunner(
+      home.path,
+      homeDir: home.path,
+      environment: {
+        for (final e in Platform.environment.entries)
+          if (e.key.toUpperCase() != 'PATH') e.key: e.value,
+        'PATH': '${bin.path}${Platform.isWindows ? ';' : ':'}$path',
+        'CODEFUSION_HOST_PORT': '1',
+      },
+      isAppRunning: () async => false,
+    );
+    expect((await runner('app-start')).exitCode, 0);
+    final panel = ControlPanelController(runner.call);
+    addTearDown(panel.dispose);
+    for (var i = 0; i < 50 && !panel.failed; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await panel.refresh();
+    }
+    expect(panel.message, contains('error C1083: no such file'));
+    expect(panel.message, contains('app.log'));
+    expect(panel.appStarting, isFalse);
+    final log = File('${home.path}$sep.codefusion${sep}app.log');
+    expect(log.readAsStringSync(), contains('Launching run -d'));
+  }, timeout: const Timeout(Duration(seconds: 40)));
+
+  test('an app that started and was quit is not a failed start', () {
+    expect(
+      DartControlRunner.startErrorIn(
+        'Built codefusion.exe\nFlutter run key commands.\nError: later\n',
+      ),
+      isNull,
+    );
+    expect(
+      DartControlRunner.startErrorIn('Launching\nBuild process failed.\n'),
+      'Build process failed.',
+    );
+    expect(DartControlRunner.startErrorIn(''), isNotNull);
+  });
+
   test('status forgets an app pid file whose process is gone', () async {
     final home = await Directory.systemTemp.createTemp('cf_panel_');
     addTearDown(() => home.delete(recursive: true));

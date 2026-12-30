@@ -3,6 +3,7 @@ import 'dart:ui' show AppExitType;
 
 import 'package:codefusion/app/platform_info.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
+import 'package:codefusion/features/settings/setting_tile.dart';
 import 'package:codefusion/services/host_launch_state.dart';
 import 'package:codefusion/services/host_launcher.dart';
 import 'package:codefusion/services/host_service_channel.dart';
@@ -182,9 +183,7 @@ class _HostSettingsSectionState extends State<HostSettingsSection> {
                   child: const Text('Open Login Items'),
                 ),
               ),
-            ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
+            SettingTile(
               leading: const Icon(Icons.restart_alt, size: 18),
               title: const Text('Restart Host', style: title),
               subtitle: const Text(
@@ -192,14 +191,12 @@ class _HostSettingsSectionState extends State<HostSettingsSection> {
                 'the one bundled with CodeFusion',
                 style: small,
               ),
-              trailing: OutlinedButton(
+              action: OutlinedButton(
                 onPressed: busy ? null : () => unawaited(_restart()),
                 child: Text(busy ? 'Working…' : 'Restart'),
               ),
             ),
-            ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
+            SettingTile(
               leading: const Icon(Icons.power_settings_new, size: 18),
               title: const Text('Quit and stop Host', style: title),
               subtitle: const Text(
@@ -207,7 +204,7 @@ class _HostSettingsSectionState extends State<HostSettingsSection> {
                 'CodeFusion. Opening the app starts it again.',
                 style: small,
               ),
-              trailing: OutlinedButton(
+              action: OutlinedButton(
                 key: const ValueKey('quit-stop-host'),
                 onPressed: busy ? null : () => unawaited(_quitAndStop()),
                 child: Text(_stopping ? 'Stopping…' : 'Quit and Stop'),

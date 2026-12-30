@@ -53,6 +53,9 @@ class ConversationPanel extends StatefulWidget {
   /// Below this screen width (phones) the header and composer compact.
   static const compactWidth = 760.0;
 
+  /// Below this panel width the header's buttons drop their labels.
+  static const iconOnlyBelow = 520.0;
+
   @override
   State<ConversationPanel> createState() => _ConversationPanelState();
 }
@@ -321,94 +324,107 @@ class _ConversationPanelState extends State<ConversationPanel> {
             screen.height - MediaQuery.viewInsetsOf(context).bottom;
         return Column(
           children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
-              decoration: BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(color: scheme.outlineVariant),
-                ),
-              ),
-              child: Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  // On a phone-width screen the top bar names the chat.
-                  if (!compact)
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 320),
-                      child: Text(
-                        conv.title,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
+            LayoutBuilder(
+              // A narrow panel (a split window) gets the phone's icon-only
+              // buttons, but keeps the title the phone's top bar shows.
+              builder: (context, box) {
+                final iconOnly =
+                    compact || box.maxWidth < ConversationPanel.iconOnlyBelow;
+                return Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(color: scheme.outlineVariant),
                     ),
-                  Wrap(
-                    spacing: 8,
+                  ),
+                  child: Wrap(
+                    spacing: 12,
                     runSpacing: 8,
+                    alignment: WrapAlignment.spaceBetween,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      if (conv.status != ConversationStatus.idle)
-                        TurnStatusChip(status: conv.status),
-                      FilterChip(
-                        // No room for the icon on a phone; red says it.
-                        avatar: compact
-                            ? null
-                            : Icon(
-                                Icons.warning_amber_rounded,
-                                size: 16,
-                                color: isAutoApprove
-                                    ? Theme.of(context).colorScheme.onError
-                                    : Theme.of(context)
-                                          .colorScheme
-                                          .onSurfaceVariant,
-                              ),
-                        showCheckmark: false,
-                        label: Text(
-                          'Danger mode',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: isAutoApprove
-                                ? Theme.of(context).colorScheme.onError
-                                : null,
+                      // On a phone-width screen the top bar names the chat.
+                      if (!compact)
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 320),
+                          child: Text(
+                            conv.title,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                            ),
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        tooltip:
-                            'Approve every command in this project without '
-                            'asking. rm -rf and questions still ask you; '
-                            'protected commands are still refused.',
-                        selected: isAutoApprove,
-                        selectedColor: Theme.of(context).colorScheme.error,
-                        visualDensity: VisualDensity.compact,
-                        onSelected: (enabled) =>
-                            widget.store.setDangerMode(conv.projectId, enabled),
-                      ),
-                      if (compact)
-                        IconButton(
-                          tooltip: 'Review Changes',
-                          icon: const Icon(Icons.difference, size: 18),
-                          onPressed: () => _review(knownTurnFiles),
-                        )
-                      else
-                        FilledButton.tonalIcon(
-                          onPressed: () => _review(knownTurnFiles),
-                          icon: const Icon(Icons.difference, size: 16),
-                          label: const Text('Review Changes'),
-                        ),
-                      IconButton(
-                        tooltip: 'New Conversation',
-                        icon: const Icon(Icons.add_comment_outlined, size: 18),
-                        onPressed: _newConversation,
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (conv.status != ConversationStatus.idle)
+                            TurnStatusChip(status: conv.status),
+                          FilterChip(
+                            // No room for the icon on a phone; red says it.
+                            avatar: iconOnly
+                                ? null
+                                : Icon(
+                                    Icons.warning_amber_rounded,
+                                    size: 16,
+                                    color: isAutoApprove
+                                        ? Theme.of(context).colorScheme.onError
+                                        : Theme.of(context)
+                                              .colorScheme
+                                              .onSurfaceVariant,
+                                  ),
+                            showCheckmark: false,
+                            label: Text(
+                              'Danger mode',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: isAutoApprove
+                                    ? Theme.of(context).colorScheme.onError
+                                    : null,
+                              ),
+                            ),
+                            tooltip:
+                                'Approve every command in this project without '
+                                'asking. rm -rf and questions still ask you; '
+                                'protected commands are still refused.',
+                            selected: isAutoApprove,
+                            selectedColor: Theme.of(context).colorScheme.error,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (enabled) => widget.store.setDangerMode(
+                              conv.projectId,
+                              enabled,
+                            ),
+                          ),
+                          if (iconOnly)
+                            IconButton(
+                              tooltip: 'Review Changes',
+                              icon: const Icon(Icons.difference, size: 18),
+                              onPressed: () => _review(knownTurnFiles),
+                            )
+                          else
+                            FilledButton.tonalIcon(
+                              onPressed: () => _review(knownTurnFiles),
+                              icon: const Icon(Icons.difference, size: 16),
+                              label: const Text('Review Changes'),
+                            ),
+                          IconButton(
+                            tooltip: 'New Conversation',
+                            icon: const Icon(
+                              Icons.add_comment_outlined,
+                              size: 18,
+                            ),
+                            onPressed: _newConversation,
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                ],
-              ),
+                );
+              },
             ),
             // A waiting question needs the room for its choices and buttons.
             if (!hasQuestion)

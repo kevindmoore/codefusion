@@ -95,6 +95,11 @@ class ControlPanelController extends ChangeNotifier {
       serverUp = server == 'up';
       appUp = app == 'up';
       appStarting = app == 'starting';
+      final error = RegExp(r'app-error=(.+)').firstMatch(out)?.group(1);
+      if (error != null) {
+        message = error.trim();
+        failed = true;
+      }
       notifyListeners();
     } catch (_) {
       // A failed check leaves the last known state.
