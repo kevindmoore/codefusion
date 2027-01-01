@@ -191,8 +191,10 @@ without an access token. Its data lives in `~/.codefusion/` (database, log
 - **Control Panel** (`apps/control_panel`): a small desktop app with separate
   **Server (Host)** and **Desktop App** cards (each with **Start**, **Restart**,
   and **Stop** buttons plus a live status badge) and **Start All** / **Stop All**
-  actions. It runs in pure Dart (no `zsh` or shell script required). Build it
-  once with `cd apps/control_panel && flutter build macos` and open
+  actions. On macOS/Linux, **Hot Restart** loads Dart changes into an app
+  started from the panel without rebuilding it; plugin, native and version
+  changes still need **Restart**. It runs in pure Dart (no `zsh` or shell script
+  required). Build it once with `cd apps/control_panel && flutter build macos` and open
   `build/macos/Build/Products/Release/CodeFusion Control.app` (drag it to the
   Dock to keep it handy). Host output goes to `~/.codefusion/host.log`. For
   terminal use on macOS/Linux, `scripts/codefusion_ctl.sh` provides the same

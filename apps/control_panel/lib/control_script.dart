@@ -17,6 +17,7 @@ enum ControlAction {
   appStart('app-start', 'Starting the app…'),
   appStop('app-stop', 'Stopping the app…'),
   appRestart('app-restart', 'Restarting the app…'),
+  appHotRestart('app-hot-restart', 'Hot restarting the app…'),
   startAll('start', 'Starting server and app…'),
   restartAll('restart', 'Restarting server and app…'),
   stopAll('stop', 'Stopping app and server…');
@@ -71,6 +72,10 @@ class ControlPanelController extends ChangeNotifier {
   bool? appUp;
   bool appStarting = false;
 
+  /// Whether the running app can be hot restarted; null where that isn't
+  /// supported (Windows).
+  bool? canHotRestart;
+
   /// The action in progress, if any. Buttons are disabled meanwhile.
   ControlAction? busy;
 
@@ -95,6 +100,8 @@ class ControlPanelController extends ChangeNotifier {
       serverUp = server == 'up';
       appUp = app == 'up';
       appStarting = app == 'starting';
+      final hot = RegExp(r'hot=(yes|no)').firstMatch(out)?.group(1);
+      canHotRestart = hot == null ? null : hot == 'yes';
       final error = RegExp(r'app-error=(.+)').firstMatch(out)?.group(1);
       if (error != null) {
         message = error.trim();

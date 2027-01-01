@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:codefusion_control/control_script.dart';
+import 'package:codefusion_control/hot_restarter.dart';
 import 'package:core/io.dart';
 
 /// Pure-Dart cross-platform controller for starting, stopping, and checking
@@ -41,6 +42,11 @@ class DartControlRunner {
 
   /// What the last `flutter run` printed.
   File get _appLogFile => File('$_logDir${_sep}app.log');
+
+  late final _hotRestarter = HotRestarter(
+    pidFile: File('$_logDir${_sep}app_hot_restart.pid'),
+    logFile: _appLogFile,
+  );
 
   /// Parses simple `KEY=VALUE` lines from a `.env` file.
   static Map<String, String> parseDotEnv(String content) {
@@ -171,6 +177,7 @@ class DartControlRunner {
       'app-start' => _startApp(env),
       'app-stop' => _stopApp(),
       'app-restart' || 'app' => _chain([_stopApp, () => _startApp(env)]),
+      'app-hot-restart' => _hotRestarter.restart(),
       'start' => _chain([() => _startHost(env), () => _startApp(env)]),
       'restart' => _chain([
         () => _stopAll(env),
@@ -225,10 +232,12 @@ class DartControlRunner {
       _deleteQuietly(_appPidFile);
       appState = 'down';
     }
+    final hot = appRunning && await _hotRestarter.isReady();
     return (
       exitCode: 0,
       output: [
         'server=${hostUp ? 'up' : 'down'} app=$appState',
+        if (HotRestarter.isSupported) 'hot=${hot ? 'yes' : 'no'}',
         if (appError != null)
           'app-error=The app did not start (see ${_appLogFile.path}): '
               '$appError',
@@ -353,9 +362,15 @@ class DartControlRunner {
       return (exitCode: 0, output: 'App is already starting.');
     }
     _appLogFile.writeAsStringSync('');
+    _hotRestarter.clear();
     final flutter = _loggedTo(
       _appLogFile,
-      _command('flutter', ['run', '-d', _flutterDevice], env),
+      _command('flutter', [
+        'run',
+        '-d',
+        _flutterDevice,
+        ..._hotRestarter.runArguments,
+      ], env),
     );
     final proc = await Process.start(
       flutter.executable,

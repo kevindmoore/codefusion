@@ -3,6 +3,7 @@ import 'package:codefusion/app/hover_reveal.dart';
 import 'package:codefusion/features/conversation/provider_display.dart';
 import 'package:codefusion/features/home/state/workspace_store.dart';
 import 'package:codefusion/features/projects/add_project_dialog.dart';
+import 'package:codefusion/features/projects/project_title.dart';
 import 'package:codefusion/features/projects/rename_title_dialog.dart';
 import 'package:core/core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -122,6 +123,8 @@ class ProjectsPanel extends StatelessWidget {
                   physics: const AlwaysScrollableScrollPhysics(),
                   children: [
                     for (final project in projectList) ...[
+                      if (project != projectList.first)
+                        const Divider(height: 9),
                       HoverReveal.row(
                         selected: store.selectedProjectId.value == project.id,
                         builder: (context, revealed) => ListTile(
@@ -136,25 +139,7 @@ class ProjectsPanel extends StatelessWidget {
                             onPressed: () =>
                                 store.toggleProjectCollapsed(project.id),
                           ),
-                          title: Row(
-                            children: [
-                              if (project.isFavorite)
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 4),
-                                  child: Icon(
-                                    Icons.star,
-                                    size: 14,
-                                    color: context.cfColors.modified,
-                                  ),
-                                ),
-                              Expanded(
-                                child: Text(
-                                  project.name,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
+                          title: ProjectTitle(project: project),
                           subtitle: Text(
                             project.rootPath,
                             maxLines: 1,

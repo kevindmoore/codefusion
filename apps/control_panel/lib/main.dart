@@ -1,5 +1,6 @@
 import 'package:codefusion_control/control_script.dart';
 import 'package:codefusion_control/dart_control_runner.dart';
+import 'package:codefusion_control/hot_restart_button.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -136,6 +137,7 @@ class ControlPanel extends StatelessWidget {
               const SizedBox(height: 12),
               _ServiceCard(
                 title: 'Desktop App',
+                titleAction: HotRestartButton(controller: controller),
                 icon: Icons.desktop_mac_outlined,
                 up: appUp,
                 starting: appStarting,
@@ -240,6 +242,7 @@ class ControlPanel extends StatelessWidget {
 class _ServiceCard extends StatelessWidget {
   const _ServiceCard({
     required this.title,
+    this.titleAction,
     required this.icon,
     required this.up,
     this.starting = false,
@@ -256,6 +259,9 @@ class _ServiceCard extends StatelessWidget {
   });
 
   final String title;
+
+  /// Shown between the title and the status badge.
+  final Widget? titleAction;
   final IconData icon;
   final bool? up;
   final bool starting;
@@ -305,6 +311,7 @@ class _ServiceCard extends StatelessWidget {
                   ),
                 ),
               ),
+              ?titleAction,
               const SizedBox(width: 8),
               _StatusBadge(up: up, starting: starting),
             ],
